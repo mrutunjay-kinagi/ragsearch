@@ -65,6 +65,26 @@ jobs:
       - name: Run tests (includes the ChromaDB strict xfails for #76)
         run: poetry run pytest -rsx
 
+  tests-mcp:
+    name: Tests with the mcp extra
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Poetry
+        run: pipx install "poetry==${POETRY_VERSION}"
+      - name: Install dependencies with the mcp extra
+        run: |
+          poetry env use "${{ steps.python.outputs.python-path }}"
+          poetry install --no-interaction --extras mcp
+      - name: Run tests (includes the MCP server tests, #145)
+        run: poetry run pytest -rsx
+
   docs:
     name: Docs build
     runs-on: ubuntu-latest
