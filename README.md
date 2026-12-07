@@ -260,6 +260,20 @@ HTTP API:
 
 ## Advanced usage
 
+### Retrieval only: no LLM
+
+If you only need `search()`, for example because an agent or your own code writes the answer, pass `llm_provider=None`. No LLM client is created and no LLM key is needed. The embedding provider still needs its key, in `embedding_api_key`:
+
+```python
+search_engine = setup(data_path, llm_provider=None, embedding_api_key=os.environ["COHERE_API_KEY"])
+
+print(search_engine.search("Which claims involve water damage?", top_k=1)[0]["citation"])
+```
+
+With a local embedding model, no key is needed at all: `setup(data_path, llm_provider=None, embedding_provider="sentence_transformers")` (requires `pip install sentence-transformers`).
+
+On a retrieval-only engine, `answer()` raises `LLMNotConfiguredError`, and the HTTP `/answer` route returns status 501.
+
 ### Changing the embedding model
 
 Embedding providers, selected with `setup()` parameters:
@@ -321,13 +335,14 @@ mixed_engine = setup(
 )
 ```
 
-When the providers differ and `embedding_api_key` is missing, `setup()` raises a `ValueError` instead of sending your OpenAI key to Cohere. The one exception is an LLM provider that needs no key (`ollama`): `llm_api_key` is then still used for the embedding provider, with a `DeprecationWarning`. Pass `embedding_api_key` instead, because this fallback will be removed.
+When the providers differ and `embedding_api_key` is missing, `setup()` raises a `ValueError` instead of sending your OpenAI key to Cohere. The one exception is an LLM provider that needs no key (`ollama`): if you pass `llm_api_key` anyway, it is still used for the embedding provider, with a `DeprecationWarning`. Pass `embedding_api_key` instead, because this fallback will be removed.
 
-**Fully local with Ollama** (requires `pip install ollama` and a running [Ollama](https://ollama.com) server with the models pulled, e.g. `ollama pull llama3.1` and `ollama pull nomic-embed-text`). `setup()` still requires an `llm_api_key` argument even though Ollama doesn't use one, so pass any placeholder. Making it optional is tracked in [#79](https://github.com/mrutunjay-kinagi/ragsearch/issues/79).
+`llm_api_key` is required for `cohere` and `openai`. Without it, `setup()` raises a `ValueError` before contacting any provider.
+
+**Fully local with Ollama** (requires `pip install ollama` and a running [Ollama](https://ollama.com) server with the models pulled, e.g. `ollama pull llama3.1` and `ollama pull nomic-embed-text`). Ollama needs no API key, so `llm_api_key` is left out.
 ```python
 ollama_engine = setup(
     data_path,
-    "not-used-by-ollama",  # placeholder: llm_api_key is currently required (#79)
     llm_provider="ollama",
     llm_model_name="llama3.1",
     embedding_provider="ollama",

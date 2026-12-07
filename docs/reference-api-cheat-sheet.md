@@ -13,7 +13,7 @@ from ragsearch import setup
 
 setup(
   data_path: Path,
-  llm_api_key: str,
+  llm_api_key: str = None,
   use_chromadb: bool = False,
   chromadb_sqlite_path: str = None,
   chromadb_collection_name: str = None,
@@ -25,7 +25,7 @@ setup(
   embedding_model_name: str = None,
   embedding_api_key: str = None,
   embedding_base_url: str = None,
-  llm_provider: str = "cohere",
+  llm_provider: str | None = "cohere",
   llm_model_name: str = None,
   llm_base_url: str = None,
 ) -> RagSearchEngine
@@ -36,9 +36,9 @@ setup(
 | Parameter | Type | Default | Notes |
 |-----------|------|---------|-------|
 | `data_path` | Path | required | Structured (CSV/JSON/Parquet) or supported unstructured file path |
-| `llm_api_key` | str | required | Required by the current setup contract |
+| `llm_api_key` | str | None | LLM provider API key. Required for `cohere` and `openai`; not needed for `ollama` or when `llm_provider` is `None` |
 | `embedding_provider` | str | "cohere" | Options: "cohere", "sentence_transformers", "openai", "ollama" |
-| `llm_provider` | str | "cohere" | Options: "cohere", "openai", "ollama" |
+| `llm_provider` | str or None | "cohere" | Options: "cohere", "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
 | `use_chromadb` | bool | False | Use ChromaDB instead of FAISS; needs `pip install 'ragsearch[chromadb]'` (`search()`/`answer()` currently fail in this mode, [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)) |
 | `embeddings_dir` | str | None | Directory for embedding manifests and cache files |
 | `chunking_strategy` | ChunkingStrategy | None | Chunking strategy. Default: 150-word windows with 30-word overlap for unstructured files, one chunk per row for structured files |
