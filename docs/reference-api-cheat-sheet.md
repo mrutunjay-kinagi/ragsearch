@@ -184,6 +184,9 @@ Returns a `ragsearch.tools.RagSearchToolkit`: the engine as tools for an LLM age
 | `max_calls` | `None` | Cap on calls per session |
 | `max_total_result_tokens` | `None` | Cap on estimated result tokens per session |
 | `max_call_log` | `1000` | Per-call records kept in `call_log` |
+| `include_sql` | `False` | Tables only: also offer `query_table`, one read-only SQL `SELECT` over the table `data`. Needs `pip install 'ragsearch[sql]'` |
+| `sql_max_rows` | `1000` | Row limit of one SQL query |
+| `sql_timeout_seconds` | `10` | Time limit of one SQL query |
 
 | Member | Purpose |
 | --- | --- |
@@ -191,6 +194,21 @@ Returns a `ragsearch.tools.RagSearchToolkit`: the engine as tools for an LLM age
 | `call(name, arguments)`, `call_json(name, arguments)` | Run one tool; errors are returned as `{"error": {...}}` |
 | `anthropic_tool_results(content)`, `openai_tool_messages(tool_calls)` | Run a model's tool calls and build the reply messages |
 | `usage`, `call_log`, `estimated_cost(...)`, `reset_usage()` | Session totals, per-call records, cost estimate, new session |
+
+### `ragsearch.sql.run_readonly_query(data, sql, *, max_rows=1000, timeout_seconds=10.0, memory_limit="1GB", threads=2)`
+
+Runs one read-only `SELECT` over a DataFrame, visible to the query as the table `data`, in a locked-down in-memory DuckDB database (optional extra: `pip install 'ragsearch[sql]'`). This is what the toolkit's `query_table` tool calls.
+
+```python
+from ragsearch.sql import run_readonly_query
+
+result = run_readonly_query(engine.data, "SELECT status, count(*) FROM data GROUP BY status")
+result.columns       # ['status', 'count_star()']
+result.rows          # [('approved', 4), ...]
+result.truncated     # True when max_rows cut the result
+```
+
+Raises `ragsearch.sql.SqlQueryError` (`.kind` is `rejected`, `failed`, `timeout` or `resources`) and, without the extra, `MissingOptionalDependencyError`. `describe_table(data)` returns the `(column, DuckDB type)` pairs; `validate_query(data, sql)` checks a query without running it. Security model: [agent tools guide](./agent-tools.md).
 
 ---
 

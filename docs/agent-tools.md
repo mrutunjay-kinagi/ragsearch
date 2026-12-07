@@ -26,6 +26,7 @@ print(toolkit.call("get_record", {"record_id": 99}))
 | `get_record` | `record_id`, optional `field` and `offset` | One full record, or one slice of a long value |
 | `describe_index` | none | The source, the record count and, for tables, the columns and their types |
 | `answer` | `query`, `top_k` | An answer written by the engine's own LLM, with citations. Only with `as_tools(include_answer=True)` |
+| `query_table` | `sql` | The rows of one read-only SQL query over the table. Only with `as_tools(include_sql=True)`; see "Filters, counts and aggregates with SQL" below |
 
 A record from a table (CSV, JSON, Parquet) has `fields`, the row's columns. A record from a document (PDF, DOCX, HTML, Markdown, text) is a passage: it has `text`, `source` (the file name) and `chunk_index`, and `get_record` adds `prev_record_id` and `next_record_id` so the model can read on either side of a hit.
 
@@ -130,7 +131,7 @@ print(round(cost["total"], 6))
 
 | `type` | When |
 | --- | --- |
-| `invalid_arguments` | A missing, unknown or wrongly typed argument |
+| `invalid_arguments` | A missing, unknown or wrongly typed argument; for `query_table`, SQL that is refused, fails or times out |
 | `unknown_tool` | No tool with that name; the hint lists the tools |
 | `not_found` | No record with that id; the hint gives the valid range |
 | `budget_exhausted` | A session budget is used up |
@@ -154,8 +155,67 @@ An agent that reads the search results itself does not need ragsearch's own LLM.
 
 To give the same tools to an agent you do not write yourself, see [Serving an index over MCP](./mcp-server.md).
 
+## Filters, counts and aggregates with SQL
+
+Semantic search finds rows by meaning. It cannot count them, filter on a column exactly, sort or aggregate. For a table (CSV, JSON, Parquet), `include_sql=True` adds a `query_table` tool that runs one read-only SQL query. It needs the optional `sql` extra, which installs [DuckDB](https://duckdb.org):
+
+```bash
+pip install 'ragsearch[sql]'
+```
+
+```py
+toolkit = rag_engine.as_tools(include_sql=True)
+
+print([tool["name"] for tool in toolkit.anthropic_tools()])
+# ['search', 'get_record', 'describe_index', 'query_table']
+
+result = toolkit.call("query_table", {"sql": "SELECT status, count(*) AS claims FROM data GROUP BY status ORDER BY status"})
+print(result["columns"], result["rows"])
+# ['status', 'claims'] [['approved', 4], ['denied', 2], ['under review', 2]]
+
+print(toolkit.call("query_table", {"sql": "DELETE FROM data"})["error"]["message"])
+# DELETE statements are not allowed. Only one read-only SELECT statement over the table 'data' is allowed (...)
+```
+
+The table is always named `data`. The tool's description gives the model that name and every column with its DuckDB type (`claim_id VARCHAR, amount BIGINT, ...`), so it can write the query without a first call to look them up. `DESCRIBE data` and `SUMMARIZE data` (per-column minimum, maximum, distinct count and nulls) are also accepted.
+
+A result looks like this:
+
+| Key | Meaning |
+| --- | --- |
+| `columns` | The result's column names |
+| `rows` | One list of values per row, in the order of `columns`, as plain JSON |
+| `rows_returned` | How many rows are in `rows` |
+| `rows_total` | How many rows the query produced, or `null` when it was stopped at the row limit |
+| `truncated` | `true` when rows were left out or a long value was cut; `hint` then says what to change |
+
+Rows are returned while they fit `max_result_tokens`, so the model should aggregate or use `LIMIT` rather than read many rows. `query_table` counts against `max_calls` and `max_total_result_tokens`, and appears in `usage`, `call_log` and the observability events like the other tools. It makes no embedding or LLM request.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `include_sql` | `False` | Offer `query_table`. Raises `ValueError` for a document engine, or when the extra is not installed |
+| `sql_max_rows` | 1000 | A query that produces more rows is stopped there |
+| `sql_timeout_seconds` | 10 | A query that runs longer is interrupted |
+
+A query that is refused, fails, or runs out of time comes back as an `invalid_arguments` error with DuckDB's message and a hint, so the model can correct it and try again.
+
+### What a query can and cannot do
+
+The SQL comes from a model, so ragsearch treats it as untrusted: it can be wrong, and text in your data can try to steer it. Each query runs in its own in-memory DuckDB database, which is discarded afterwards, and is held by several independent checks:
+
+1. **One `SELECT`.** Exactly one statement, and it must read: `SELECT`, `WITH ... SELECT`, `DESCRIBE data` or `SUMMARIZE data`. `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `DROP`, `COPY`, `ATTACH`, `INSTALL`, `LOAD`, `PRAGMA`, `SET`, `EXPORT` and several statements in one call are refused, also when hidden behind comments.
+2. **Only `data`.** The query's syntax tree may refer to the table `data` and its own CTEs, and to five table functions (`range`, `generate_series`, `unnest`, `json_each`, `json_tree`). `read_csv`, `read_parquet`, file names used as tables, DuckDB's system tables and settings are refused.
+3. **A sandbox underneath.** DuckDB's external access and its local file system are switched off, extensions cannot be installed or loaded, there is no temporary directory, and the configuration is locked. Reading or writing a file or the network fails even for a query that got past the first two checks.
+4. **Bounds.** The row limit, the timeout, and a 1 GB memory limit.
+
+Your DataFrame is never changed: DuckDB scans it and has no way to write to it.
+
+What the tool does not do: it does not restrict which columns or rows of the table the model can read. If the table holds data the agent's user must not see, do not offer the tool. A query can also use CPU for up to the timeout. See [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md) for the design.
+
+To run a query from your own code with the same protections, use `ragsearch.sql.run_readonly_query(rag_engine.data, "SELECT ...")`.
+
 ## Limits
 
-- Search is semantic only. Exact-match lookups ("claim CLM-1003"), filters and aggregates over table columns are not reliable; see [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md).
+- Search is semantic only. For exact-match lookups ("claim CLM-1003"), filters, counts and aggregates over table columns, add the SQL tool described above (`include_sql=True`, tables only); without it they are not reliable.
 - One engine covers one file.
 - ChromaDB mode is not supported ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)); `as_tools()` raises `ValueError` for such an engine.

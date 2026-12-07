@@ -170,6 +170,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-result-tokens", type=int, help="Cap on estimated tokens per tool result (default 2000)")
     parser.add_argument("--max-top-k", type=int, help="Largest top_k a search may use (default 20)")
     parser.add_argument("--full-source-paths", action="store_true", help="Report full source paths, not file names")
+    parser.add_argument(
+        "--sql",
+        action="store_true",
+        help="Tables only: also offer query_table, a read-only SQL tool (needs pip install 'ragsearch[sql]')",
+    )
     parser.add_argument("--server-name", default="ragsearch", help="MCP server name (default: ragsearch)")
     parser.add_argument("--verbose", action="store_true", help="Log progress to stderr")
     return parser
@@ -215,6 +220,8 @@ def build_toolkit(args: argparse.Namespace):
         options["max_result_tokens"] = args.max_result_tokens
     if args.max_top_k is not None:
         options["max_top_k"] = args.max_top_k
+    if args.sql:
+        options["include_sql"] = True
     return engine.as_tools(**options)
 
 

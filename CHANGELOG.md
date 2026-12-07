@@ -10,6 +10,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Read-only SQL tool for agents: filter, count and aggregate over a table.**
+  `pip install 'ragsearch[sql]'` (DuckDB) and `engine.as_tools(include_sql=True)` add a
+  `query_table(sql)` tool for CSV, JSON and Parquet engines; `ragsearch-mcp --sql` serves it over
+  MCP. The table is named `data`, and the tool description gives the model its columns and types.
+  Only one `SELECT` over that table is accepted. Each query runs in its own in-memory DuckDB
+  database with external access and the local file system disabled, no extension loading, a locked
+  configuration, a row limit (`sql_max_rows`, 1000), a timeout (`sql_timeout_seconds`, 10) and a
+  memory limit; the DataFrame is never modified. Results are JSON rows that fit
+  `max_result_tokens`, with `rows_returned`, `rows_total` and `truncated`; SQL errors come back as
+  `invalid_arguments` with DuckDB's message. `ragsearch.sql.run_readonly_query(data, sql)` runs a
+  query from Python with the same protections. The base install is unchanged. See
+  `docs/agent-tools.md` and ADR-0009.
+  ([#148](https://github.com/mrutunjay-kinagi/ragsearch/issues/148))
+
 - **MCP server.** `pip install 'ragsearch[mcp]'` adds the `ragsearch-mcp` command, which indexes a
   file and serves the agent toolkit's tools (`search`, `get_record`, `describe_index`, and `answer`
   with `--llm-provider`) to Model Context Protocol clients over stdio. It is retrieval-only by

@@ -43,6 +43,10 @@ chromadb = {version = "^1.0.20", optional = true}
 # Optional extra (#145): pip install 'ragsearch[mcp]', for the ragsearch-mcp server. Version 2 of the
 # SDK replaced the decorator-based server API that version 1 had, so the two are not interchangeable.
 mcp = {version = ">=2.0,<3.0", optional = true}
+# Optional extra (#148): pip install 'ragsearch[sql]', for the read-only SQL tool (ADR-0009).
+# The sandbox tests (libs/tests/test_sql.py) pass on 1.4.0 and on the locked release; re-run them
+# before raising the upper bound, because the tool relies on DuckDB's own access controls.
+duckdb = {version = ">=1.4.0,<2.0", optional = true}
 fastavro = "^1.12.0"
 # Used directly (vector_db). Split by Python so every supported version gets a release with wheels:
 # numpy 2.3+ requires Python 3.11 and ships 3.14 wheels (2.3.3+); 2.2.x is the last line for 3.10.
@@ -60,6 +64,7 @@ beautifulsoup4 = ">=4.9.0"
 [tool.poetry.extras]
 chromadb = ["chromadb"]
 mcp = ["mcp"]
+sql = ["duckdb"]
 
 [tool.poetry.scripts]
 ragsearch-mcp = "ragsearch.mcp_server:main"

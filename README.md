@@ -154,6 +154,8 @@ print(toolkit.usage["calls"], toolkit.usage["result_tokens"])
 - `toolkit.usage`, `toolkit.call_log` and `toolkit.estimated_cost(...)` report what the agent's calls consumed.
 - `toolkit.anthropic_tool_results(response.content)` and `toolkit.openai_tool_messages(message.tool_calls)` run a model's tool calls and build the messages to send back.
 
+For a table, `as_tools(include_sql=True)` adds `query_table`: one read-only SQL `SELECT` over the table, so the agent can filter, count and aggregate exactly ("how many open home claims?"). It needs `pip install 'ragsearch[sql]'` (DuckDB) and runs each query in a sandbox with no file or network access, a row limit and a timeout; see [the guide](./docs/agent-tools.md#filters-counts-and-aggregates-with-sql).
+
 The [agent tools guide](./docs/agent-tools.md) has complete tool loops for the Anthropic and OpenAI APIs, and the budget, usage and error reference.
 
 For agents you do not write yourself, the same tools are available over the Model Context Protocol:
@@ -163,7 +165,7 @@ pip install 'ragsearch[mcp]'
 COHERE_API_KEY=... ragsearch-mcp /data/claims.csv
 ```
 
-See [Serving an index over MCP](./docs/mcp-server.md) for client configuration.
+See [Serving an index over MCP](./docs/mcp-server.md) for client configuration. `ragsearch-mcp /data/claims.csv --sql` also serves the SQL tool (`pip install 'ragsearch[mcp,sql]'`).
 
 ## Diagnostics and incremental indexing
 
@@ -482,7 +484,7 @@ poetry install
 poetry run pytest
 ```
 
-The ChromaDB tests are skipped unless the extra is installed: `poetry install --extras chromadb`. CI (`.github/workflows/ci.yml`) runs the suite on Python 3.10–3.14, once more with the chromadb extra, builds the docs, and installs the built wheel into a clean environment to run the quickstart offline on a CSV, a PDF and a DOCX. It never calls real provider APIs.
+The ChromaDB tests are skipped unless the extra is installed: `poetry install --extras chromadb`. The same goes for the MCP server and SQL tool tests: `poetry install --extras "mcp sql"`. CI (`.github/workflows/ci.yml`) runs the suite on Python 3.10–3.14, once more with the chromadb extra, builds the docs, and installs the built wheel into a clean environment to run the quickstart offline on a CSV, a PDF and a DOCX. It never calls real provider APIs.
 
 Changes are recorded in [CHANGELOG.md](./CHANGELOG.md).
 
