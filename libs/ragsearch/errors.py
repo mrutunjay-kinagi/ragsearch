@@ -49,6 +49,10 @@ class MissingOptionalDependencyError(RagSearchError, ImportError):
     """Raised when a feature needs an optional extra that is not installed (e.g. ragsearch[chromadb])."""
 
 
+class LLMNotConfiguredError(RagSearchError):
+    """Raised when answer() is called on a retrieval-only engine (built with llm_provider=None)."""
+
+
 class ModelNotFoundError(RagSearchError):
     """Raised when a provider rejects the configured model name as unknown or retired."""
 

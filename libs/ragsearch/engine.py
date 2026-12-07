@@ -11,7 +11,7 @@ import math
 from time import perf_counter
 from typing import Any, Dict, List, Optional
 import pandas as pd
-from .errors import NoDataFoundError
+from .errors import LLMNotConfiguredError, NoDataFoundError
 from .embedding_models import EmbeddingModel, describe_embedding_model, extract_embeddings
 from .llm_clients import LLMClient
 from .chunking import ChunkingStrategy, RowChunkingStrategy, describe_chunking_strategy
@@ -74,7 +74,7 @@ class RagSearchEngine:
     def __init__(self,
                  data: pd.DataFrame,
                  embedding_model: EmbeddingModel,
-                 llm_client: LLMClient,
+                 llm_client: Optional[LLMClient],
                  vector_db: VectorBackend = None,
                  batch_size: int = 100,
                  save_dir: str = "embeddings",
@@ -91,7 +91,9 @@ class RagSearchEngine:
         Args:
             data (pd.DataFrame): The input data containing structured information.
             embedding_model (EmbeddingModel): Embedding provider implementing the embedding contract.
-            llm_client (LLMClient): Baseline generation client implementing the LLM contract.
+            llm_client (LLMClient): Baseline generation client implementing the LLM contract, or None
+                for a retrieval-only engine: search() works, answer() raises
+                LLMNotConfiguredError.
             vector_db (VectorDB): The vector database for storing and querying embeddings.
             batch_size (int): Number of rows to process in each batch.
             save_dir (str): Directory to save intermediate embeddings.
@@ -593,6 +595,13 @@ class RagSearchEngine:
         are added in score order; ``context_truncated`` reports whether any were left out or cut,
         and ``citations`` lists only the sources the LLM actually received.
         """
+        if self.llm_client is None:
+            # Checked before searching, so a retrieval-only engine spends nothing on a call that cannot finish.
+            raise LLMNotConfiguredError(
+                "This engine has no LLM (it was built with llm_provider=None), so answer() is not available. "
+                "search() still works. To generate answers, call setup() with llm_provider and, "
+                "for cohere or openai, llm_api_key."
+            )
         generation_started = perf_counter()
         results = self.search(query, top_k=top_k)
         budget = self.max_context_tokens if max_context_tokens is None else max_context_tokens
@@ -695,7 +704,10 @@ class RagSearchEngine:
                 return jsonify({"error": "Query parameter is required"}), 400
 
             top_k = int(request_data.get('top_k', 5))
-            return jsonify(self.answer(query, top_k=top_k))
+            try:
+                return jsonify(self.answer(query, top_k=top_k))
+            except LLMNotConfiguredError as error:
+                return jsonify({"error": error.message}), 501
 
         # Run the Flask app on a separate thread
         threading.Thread(target=app.run, kwargs={"host": host, "port": port, "use_reloader": False}).start()
