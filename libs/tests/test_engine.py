@@ -679,3 +679,45 @@ def test_cache_reused_when_model_and_dimension_unchanged(tmp_path, caplog):
     assert engine.indexing_diagnostics["reused_records"] == 2
     assert engine.indexing_diagnostics["cache_invalidated_reason"] == ""
     assert not [record for record in caplog.records if "re-embedding" in record.getMessage()]
+
+
+# --- text_columns (#119) -----------------------------------------------------------------
+
+
+def _text_columns_engine(tmp_path, **kwargs):
+    data = pd.DataFrame(
+        [
+            {"title": "alpha report", "body": "beta findings", "owner": "gamma team"},
+            {"title": "beta memo", "body": "alpha notes", "owner": "delta team"},
+        ]
+    )
+    return RagSearchEngine(
+        data=data,
+        embedding_model=DummyEmbeddingModel(),
+        llm_client=DummyLLMClient(),
+        vector_db=VectorDB(embedding_dim=4),
+        save_dir=str(tmp_path / "embeddings"),
+        **kwargs,
+    )
+
+
+def test_text_columns_selects_which_columns_are_indexed(tmp_path):
+    default = _text_columns_engine(tmp_path / "a")
+    chosen = _text_columns_engine(tmp_path / "b", text_columns=["body"])
+
+    assert list(default.index_data["combined_text"]) == [
+        "alpha report | beta findings | gamma team",
+        "beta memo | alpha notes | delta team",
+    ]
+    assert list(chosen.index_data["combined_text"]) == ["beta findings", "alpha notes"]
+    # Columns left out of the index are still returned with each result.
+    assert chosen.search("alpha", top_k=1)[0]["metadata"]["title"] == "beta memo"
+
+
+def test_text_columns_must_name_existing_columns(tmp_path):
+    import pytest
+
+    with pytest.raises(ValueError, match="not found: summary"):
+        _text_columns_engine(tmp_path / "a", text_columns=["body", "summary"])
+    with pytest.raises(ValueError, match="at least one column"):
+        _text_columns_engine(tmp_path / "b", text_columns=[])

@@ -21,8 +21,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   quickstart's `eval_cases.json` now carries expectations.
   ([#142](https://github.com/mrutunjay-kinagi/ragsearch/issues/142))
 
+- **Agent toolkit: use an engine as tools for an LLM agent.** `engine.as_tools()` returns a
+  `ragsearch.tools.RagSearchToolkit` with `search`, `get_record` and `describe_index` tools (and an
+  opt-in `answer`), their definitions in Anthropic and OpenAI formats, and helpers that run a
+  model's tool calls and build the reply messages. Results are plain JSON and capped at
+  `max_result_tokens` per call, with paging for long values; `max_calls` and
+  `max_total_result_tokens` cap a session. Failures the model can act on are returned as
+  `{"error": {"type", "message", "hint"}}`. `usage`, `call_log` and `estimated_cost()` report what
+  the calls consumed, and each call emits a `tool_call_completed` observability event. No new
+  dependencies. See [Using ragsearch as an agent tool](./docs/agent-tools.md) and ADR-0011.
+  ([#139](https://github.com/mrutunjay-kinagi/ragsearch/issues/139))
+
+- **Retrieval-only engines, and no placeholder key for local providers.** `setup(...,
+  llm_provider=None)` builds an engine with no LLM client: `search()` works, no LLM key is needed,
+  and `answer()` raises the new `LLMNotConfiguredError` (the HTTP `/answer` route returns 501). With
+  a local embedding model it needs no key at all:
+  `setup(path, llm_provider=None, embedding_provider="sentence_transformers")`. `llm_api_key` is now
+  optional, so `setup(path, llm_provider="ollama", embedding_provider="ollama")` works without a
+  dummy string. Existing calls that pass the key, positionally or by name, are unchanged.
+  For `cohere` and `openai`, a missing key now raises a `ValueError` naming the fix before any
+  provider is contacted. ([#79](https://github.com/mrutunjay-kinagi/ragsearch/issues/79))
+
 ### Fixed
 
+- **Document text no longer ends with the file path and parser name.** For PDF, DOCX, HTML, Markdown
+  and text files, the indexed text was the document's text followed by its metadata, source path and
+  parser name, e.g. `... | {} | docs/report.pdf | fallback/pypdf`. That tail landed in the last chunk
+  of every document, in its embedding and in the context sent to the LLM. Documents are now indexed
+  by their text only; the path and parser are still in each citation. Control characters that
+  parsers leave in extracted text (pypdf emits NULs for some PDFs) are removed; form feeds and
+  vertical tabs become newlines. **On upgrade, the last chunk of each document, and any chunk that
+  held control characters, is re-embedded once.** `RagSearchEngine` gains `text_columns` to choose
+  which columns are indexed when you build an engine yourself.
+  ([#119](https://github.com/mrutunjay-kinagi/ragsearch/issues/119))
 - **Pull requests can add CHANGELOG entries again.** A packaging test written for the 0.2.0 release
   required the `Unreleased` section to be empty, so after the release every pull request that added
   an entry there (as this file asks) failed CI. That rule now runs only when a release is published

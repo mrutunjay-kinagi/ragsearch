@@ -11,7 +11,7 @@ import math
 from time import perf_counter
 from typing import Any, Dict, List, Optional
 import pandas as pd
-from .errors import NoDataFoundError
+from .errors import LLMNotConfiguredError, NoDataFoundError
 from .embedding_models import EmbeddingModel, describe_embedding_model, extract_embeddings
 from .llm_clients import LLMClient
 from .chunking import ChunkingStrategy, RowChunkingStrategy, describe_chunking_strategy
@@ -74,7 +74,7 @@ class RagSearchEngine:
     def __init__(self,
                  data: pd.DataFrame,
                  embedding_model: EmbeddingModel,
-                 llm_client: LLMClient,
+                 llm_client: Optional[LLMClient],
                  vector_db: VectorBackend = None,
                  batch_size: int = 100,
                  save_dir: str = "embeddings",
@@ -84,17 +84,23 @@ class RagSearchEngine:
                  observability_max_events: Optional[int] = 1000,
                  chromadb_sqlite_path: str = None,
                  chromadb_collection_name: str = None,
-                 max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS):
+                 max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS,
+                 text_columns: Optional[List[str]] = None):
         """
         Initializes the RAG Search Engine with data, an LLM client, and a vector database.
 
         Args:
             data (pd.DataFrame): The input data containing structured information.
             embedding_model (EmbeddingModel): Embedding provider implementing the embedding contract.
-            llm_client (LLMClient): Baseline generation client implementing the LLM contract.
+            llm_client (LLMClient): Baseline generation client implementing the LLM contract, or None
+                for a retrieval-only engine: search() works, answer() raises
+                LLMNotConfiguredError.
             vector_db (VectorDB): The vector database for storing and querying embeddings.
             batch_size (int): Number of rows to process in each batch.
             save_dir (str): Directory to save intermediate embeddings.
+            text_columns (list[str]): Columns whose text is embedded and searched. Defaults to every
+                text (object dtype) column. setup() passes ["text"] for parsed documents, so their
+                metadata, source path and parser name stay out of the indexed text (#119).
         """
         logging.info("Initializing RAG Search Engine...")
         self.data = data
@@ -138,8 +144,17 @@ class RagSearchEngine:
         # Log data summary
         log_data_summary(self.data)
 
-        # Extract textual columns
-        textual_columns = extract_textual_columns(data)
+        # Columns whose text is embedded: the caller's choice, or every textual column.
+        if text_columns is None:
+            textual_columns = extract_textual_columns(data)
+        else:
+            textual_columns = list(text_columns)
+            missing = [column for column in textual_columns if column not in data.columns]
+            if not textual_columns or missing:
+                raise ValueError(
+                    "text_columns must name at least one column of the data"
+                    + (f"; not found: {', '.join(map(str, missing))}" if missing else "")
+                )
 
         # Build index rows before embedding so chunking strategy can expand records.
         if self.vector_db is not None:
@@ -593,6 +608,13 @@ class RagSearchEngine:
         are added in score order; ``context_truncated`` reports whether any were left out or cut,
         and ``citations`` lists only the sources the LLM actually received.
         """
+        if self.llm_client is None:
+            # Checked before searching, so a retrieval-only engine spends nothing on a call that cannot finish.
+            raise LLMNotConfiguredError(
+                "This engine has no LLM (it was built with llm_provider=None), so answer() is not available. "
+                "search() still works. To generate answers, call setup() with llm_provider and, "
+                "for cohere or openai, llm_api_key."
+            )
         generation_started = perf_counter()
         results = self.search(query, top_k=top_k)
         budget = self.max_context_tokens if max_context_tokens is None else max_context_tokens
@@ -626,6 +648,17 @@ class RagSearchEngine:
             "context_truncated": bool(truncated),
             "context_tokens_estimate": estimate_tokens(context),
         }
+
+    def as_tools(self, **options):
+        """Return a ``RagSearchToolkit``: this engine as tools an LLM agent can call.
+
+        The toolkit gives tool definitions in Anthropic and OpenAI formats, a dispatcher that returns
+        JSON-safe results and structured errors, per-call and per-session budgets, and usage totals.
+        ``options`` are passed to ``ragsearch.tools.RagSearchToolkit``.
+        """
+        from .tools import RagSearchToolkit
+
+        return RagSearchToolkit(self, **options)
 
     def run(self, host: str = "127.0.0.1", port: int = 8080):
         """
@@ -695,7 +728,10 @@ class RagSearchEngine:
                 return jsonify({"error": "Query parameter is required"}), 400
 
             top_k = int(request_data.get('top_k', 5))
-            return jsonify(self.answer(query, top_k=top_k))
+            try:
+                return jsonify(self.answer(query, top_k=top_k))
+            except LLMNotConfiguredError as error:
+                return jsonify({"error": error.message}), 501
 
         # Run the Flask app on a separate thread
         threading.Thread(target=app.run, kwargs={"host": host, "port": port, "use_reloader": False}).start()
