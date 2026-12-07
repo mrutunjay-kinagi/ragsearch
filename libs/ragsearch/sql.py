@@ -18,8 +18,18 @@ is checked and contained in layers:
    functions are the ones in ``ALLOWED_TABLE_FUNCTIONS``, and a few scalar functions are refused.
 3. Sandbox: external access is disabled, the local file system is disabled, there is no temporary
    directory, extensions cannot be installed or loaded, memory and threads are capped, and the
-   configuration is locked. This holds even if checks 1 and 2 are bypassed.
-4. Bounds: a row limit and a wall-clock timeout.
+   configuration is locked. For files, network, extensions and settings this holds even if checks
+   1 and 2 are bypassed; keeping DuckDB's own logging off stdout relies on checks 1 and 2.
+4. Bounds: a row limit, a wall-clock timeout, a limit on the length of the query text and on how
+   deeply subqueries and lambdas nest, and no functions whose cost grows without bound in one
+   call (``repeat``, the edit-distance functions).
+
+The timeout interrupts a running query, but DuckDB cannot be interrupted while it plans a query or
+inside one function call on one value. The length, nesting and function limits exist to keep those
+phases short; they make a long stall unlikely, not impossible (sorting a very large generated
+list is one remaining way to run several seconds past the limit). A caller that needs a hard
+bound should run the tool in a process it can kill. The memory limit covers DuckDB; converting a
+very large value to JSON afterwards can use about as much again.
 
 The DataFrame is registered as a scan, which DuckDB cannot write to, so it is never modified.
 ``duckdb`` is an optional extra; nothing here is imported by the base install.
@@ -28,6 +38,7 @@ The DataFrame is registered as a scan, which DuckDB cannot write to, so it is ne
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
 from dataclasses import dataclass
@@ -43,16 +54,32 @@ DEFAULT_MAX_ROWS = 1000
 DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_MEMORY_LIMIT = "1GB"
 DEFAULT_THREADS = 2
-# Longest DuckDB error message passed on to the caller.
+# Longest error message passed on to the caller, and the longest name quoted inside one.
 MAX_ERROR_CHARS = 600
+_MAX_NAME_CHARS = 60
+# Longest query text. DuckDB's parser is slower than linear on some inputs (nested comments), and
+# parsing cannot be interrupted.
+MAX_SQL_CHARS = 10_000
+# Deepest nesting of subqueries in expressions (scalar, EXISTS, IN) and of lambdas. DuckDB's planning
+# time doubles with each level and cannot be interrupted; at this depth it is a few milliseconds.
+MAX_SUBQUERY_DEPTH = 8
+# Deepest nesting of anything in the syntax tree (function calls, parentheses, list literals).
+MAX_TREE_DEPTH = 400
+MAX_TIMEOUT_SECONDS = 3600.0
 
 # Table functions a query may call. Everything else that DuckDB offers as a table function reads
 # files, lists system state or changes the session (read_csv, glob, duckdb_settings, enable_logging,
 # query, ...), so this is an allowlist.
 ALLOWED_TABLE_FUNCTIONS = frozenset({"range", "generate_series", "unnest", "json_each", "json_tree"})
 # Scalar functions refused by name: they read the process environment or DuckDB's settings (which
-# hold local directory names), write to DuckDB's log, or only burn time.
-DENIED_SCALAR_FUNCTIONS = frozenset({"getenv", "current_setting", "write_log", "sleep_ms"})
+# hold local directory names), write to DuckDB's log, or only burn time. The second group can run
+# for minutes inside one call, where the timeout cannot interrupt: text built to any length, and
+# edit distances, whose cost is the product of both lengths.
+DENIED_SCALAR_FUNCTIONS = frozenset(
+    {"getenv", "current_setting", "write_log", "sleep_ms"}
+    | {"repeat", "rpad", "lpad"}
+    | {"levenshtein", "editdist3", "damerau_levenshtein", "jaro_similarity", "jaro_winkler_similarity"}
+)
 _ALLOWED_FIRST_KEYWORDS = frozenset({"select", "with", "from", "values", "describe", "summarize"})
 _ALLOWED_SHOW_TYPES = frozenset({"DESCRIBE", "SUMMARY"})
 
@@ -78,6 +105,8 @@ class SqlQueryError(RagSearchError):
     """A query that was refused or that failed. ``kind`` is ``rejected``, ``failed``, ``timeout`` or ``resources``."""
 
     def __init__(self, message: str, kind: str = "failed", cause: Optional[Exception] = None):
+        if len(message) > MAX_ERROR_CHARS:
+            message = message[:MAX_ERROR_CHARS] + " ..."
         super().__init__(message, cause=cause)
         self.kind = kind
 
@@ -111,8 +140,13 @@ def _connect(data, memory_limit: str, threads: int):
     duckdb = import_duckdb()
     connection = duckdb.connect(":memory:", config={**_CONNECT_CONFIG, "memory_limit": memory_limit, "threads": threads})
     try:
-        # A scan over the caller's frame: DuckDB reads it and has no way to write to it.
-        connection.register(TABLE_NAME, data)
+        try:
+            # A scan over the caller's frame: DuckDB reads it and has no way to write to it.
+            connection.register(TABLE_NAME, data)
+        except duckdb.Error as error:
+            raise SqlQueryError(
+                f"The table cannot be queried with SQL: {_message(error)}", kind="failed", cause=error
+            ) from error
         # Timestamps with a time zone are returned in UTC, not in the machine's zone.
         connection.execute("SET TimeZone = 'UTC'")
         connection.execute("SET disabled_filesystems = 'LocalFileSystem'")
@@ -161,50 +195,70 @@ def _catalog_relations(connection) -> set:
     return {row[0] for row in rows}
 
 
-def _check_tree(node: Any, cte_names: set, problems: List[str]) -> None:
-    """Walk DuckDB's serialized syntax tree and record every reference that is not allowed."""
-    if isinstance(node, list):
-        for item in node:
-            _check_tree(item, cte_names, problems)
-        return
-    if not isinstance(node, dict):
-        return
-    node_type = node.get("type")
-    if node_type == "BASE_TABLE":
-        name = str(node.get("table_name") or "")
-        qualified = node.get("catalog_name") or node.get("schema_name")
-        if qualified or (name.lower() != TABLE_NAME and name.lower() not in cte_names):
-            problems.append(f"table '{name}' cannot be queried")
-    elif node_type == "TABLE_FUNCTION":
-        function = node.get("function") if isinstance(node.get("function"), dict) else {}
-        name = str(function.get("function_name") or "")
-        if name.lower() not in ALLOWED_TABLE_FUNCTIONS or function.get("schema") or function.get("catalog"):
-            problems.append(f"table function '{name or '?'}' is not allowed")
-        # The function's arguments, filter and ordering are ordinary expressions.
-        _check_tree({key: value for key, value in function.items() if key != "function_name"}, cte_names, problems)
-        for key, value in node.items():
-            if key != "function":
-                _check_tree(value, cte_names, problems)
-        return
-    elif node_type == "SHOW_REF":
-        if node.get("show_type") not in _ALLOWED_SHOW_TYPES or node.get("table_name") or node.get("schema_name"):
-            problems.append(f"SHOW is not available; use DESCRIBE {TABLE_NAME}")
-    elif node.get("class") == "FUNCTION" and str(node.get("function_name") or "").lower() in DENIED_SCALAR_FUNCTIONS:
-        problems.append(f"function '{node['function_name']}' is not allowed")
-    for value in node.values():
-        _check_tree(value, cte_names, problems)
+def _short(name: str) -> str:
+    return name if len(name) <= _MAX_NAME_CHARS else name[:_MAX_NAME_CHARS] + "..."
 
 
-def _collect_cte_names(node: Any, names: set) -> None:
-    if isinstance(node, list):
-        for item in node:
-            _collect_cte_names(item, names)
-    elif isinstance(node, dict):
+def _check_tree(tree: Any, problems: List[str]) -> set:
+    """Walk DuckDB's serialized syntax tree, record every reference that is not allowed, and return
+    the lower-cased names of the query's CTEs.
+
+    The walk uses its own stack: a query can nest deeper than Python's recursion limit. Raises
+    ``SqlQueryError`` when the query nests too deeply.
+    """
+    cte_names: set = set()
+    tables: List[str] = []
+    # Entries: (node, depth in the tree, depth of expression subqueries and lambdas).
+    stack: List[Tuple[Any, int, int]] = [(tree, 0, 0)]
+    while stack:
+        node, depth, nested = stack.pop()
+        if depth > MAX_TREE_DEPTH:
+            raise SqlQueryError("The query is nested too deeply. Simplify it.", kind="rejected")
+        if isinstance(node, list):
+            stack.extend((item, depth + 1, nested) for item in node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        if node.get("class") in ("SUBQUERY", "LAMBDA"):
+            nested += 1
+            if nested > MAX_SUBQUERY_DEPTH:
+                raise SqlQueryError(
+                    f"Subqueries and lambdas may nest at most {MAX_SUBQUERY_DEPTH} levels deep. Use joins "
+                    "or WITH (common table expressions) instead of nesting.",
+                    kind="rejected",
+                )
         cte_map = node.get("cte_map")
         if isinstance(cte_map, dict):
-            names.update(str(entry.get("key", "")).lower() for entry in cte_map.get("map") or [])
-        for value in node.values():
-            _collect_cte_names(value, names)
+            for entry in cte_map.get("map") or []:
+                if isinstance(entry, dict):
+                    cte_names.add(str(entry.get("key", "")).lower())
+        node_type = node.get("type")
+        if node_type == "BASE_TABLE":
+            name = str(node.get("table_name") or "")
+            if node.get("catalog_name") or node.get("schema_name"):
+                problems.append(f"table '{_short(name)}' cannot be queried")
+            else:
+                tables.append(name)
+        elif node_type == "TABLE_FUNCTION":
+            function = node.get("function") if isinstance(node.get("function"), dict) else {}
+            name = str(function.get("function_name") or "")
+            if name.lower() not in ALLOWED_TABLE_FUNCTIONS or function.get("schema") or function.get("catalog"):
+                problems.append(f"table function '{_short(name) or '?'}' is not allowed")
+            # The function's arguments, filter and ordering are ordinary expressions.
+            stack.append(({key: value for key, value in function.items() if key != "function_name"}, depth + 1, nested))
+            stack.extend((value, depth + 1, nested) for key, value in node.items() if key != "function")
+            continue
+        elif node_type == "SHOW_REF":
+            if node.get("show_type") not in _ALLOWED_SHOW_TYPES or node.get("table_name") or node.get("schema_name"):
+                problems.append(f"SHOW is not available; use DESCRIBE {TABLE_NAME}")
+        elif node.get("class") == "FUNCTION" and str(node.get("function_name") or "").lower() in DENIED_SCALAR_FUNCTIONS:
+            problems.append(f"function '{node['function_name']}' is not allowed")
+        stack.extend((value, depth + 1, nested) for value in node.values())
+    # Tables are judged once every CTE name is known, wherever in the query the CTE is defined.
+    for name in reversed(tables):
+        if name.lower() != TABLE_NAME and name.lower() not in cte_names:
+            problems.append(f"table '{_short(name)}' cannot be queried")
+    return cte_names
 
 
 def _validated_statement(connection, sql: str):
@@ -216,10 +270,25 @@ def _validated_statement(connection, sql: str):
     duckdb = import_duckdb()
     if not isinstance(sql, str) or not sql.strip():
         raise SqlQueryError("The query is empty. " + _ONLY_SELECT, kind="rejected")
+    if len(sql) > MAX_SQL_CHARS:
+        raise SqlQueryError(
+            f"The query is {len(sql)} characters long; the limit is {MAX_SQL_CHARS}. Write a shorter query.",
+            kind="rejected",
+        )
+    try:
+        sql.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise SqlQueryError(
+            "The query holds a character that is not valid text (half of a surrogate pair). Remove it.",
+            kind="rejected",
+            cause=error,
+        ) from error
     try:
         statements = connection.extract_statements(sql)
     except duckdb.Error as error:
         raise SqlQueryError(_message(error), kind="failed", cause=error) from error
+    except (TypeError, ValueError, RecursionError) as error:
+        raise SqlQueryError("The query could not be read. " + _ONLY_SELECT, kind="rejected", cause=error) from error
     if len(statements) != 1:
         pivot = (
             " DuckDB runs PIVOT without an IN (...) list as two statements; list the values with IN, "
@@ -241,21 +310,24 @@ def _validated_statement(connection, sql: str):
     try:
         serialized = connection.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0]
         tree = json.loads(serialized)
-    except (duckdb.Error, ValueError, TypeError) as error:
-        raise SqlQueryError("The query could not be analysed. " + _ONLY_SELECT, kind="rejected", cause=error) from error
+    except (duckdb.Error, ValueError, TypeError, RecursionError) as error:
+        raise SqlQueryError(
+            "The query could not be analysed (it may be nested too deeply). " + _ONLY_SELECT,
+            kind="rejected",
+            cause=error,
+        ) from error
     if not isinstance(tree, dict) or tree.get("error") or len(tree.get("statements") or []) != 1:
         detail = str(tree.get("error_message") or "") if isinstance(tree, dict) else ""
         raise SqlQueryError(
             ("This form of query is not supported" + (f" ({detail})" if detail else "") + ". ") + _ONLY_SELECT,
             kind="rejected",
         )
-    cte_names: set = set()
-    _collect_cte_names(tree, cte_names)
+    problems: List[str] = []
+    cte_names = _check_tree(tree, problems)
     # A CTE may not take the name of a system view: outside the CTE's scope that name would
     # still reach the system view.
     shadowing = sorted((cte_names & _catalog_relations(connection)) - {TABLE_NAME})
-    problems: List[str] = [f"a CTE cannot be named '{name}'" for name in shadowing]
-    _check_tree(tree, cte_names, problems)
+    problems = [f"a CTE cannot be named '{_short(name)}'" for name in shadowing] + problems
     if problems:
         unique = list(dict.fromkeys(problems))
         raise SqlQueryError(
@@ -284,17 +356,49 @@ def check_limits(max_rows: int, timeout_seconds: float) -> None:
     """Raise ``ValueError`` unless ``max_rows`` and ``timeout_seconds`` are usable limits."""
     if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 1:
         raise ValueError("max_rows must be an integer >= 1")
-    if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or timeout_seconds <= 0:
-        raise ValueError("timeout_seconds must be a number > 0")
+    if (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or not math.isfinite(timeout_seconds)
+        or not 0 < timeout_seconds <= MAX_TIMEOUT_SECONDS
+    ):
+        raise ValueError(f"timeout_seconds must be a number > 0 and at most {MAX_TIMEOUT_SECONDS:g}")
 
 
 def describe_table(data, *, memory_limit: str = DEFAULT_MEMORY_LIMIT, threads: int = DEFAULT_THREADS) -> List[Tuple[str, str]]:
-    """The ``(column name, DuckDB type)`` pairs of ``data`` as queries see them."""
+    """The ``(column name, DuckDB type)`` pairs of ``data`` as queries see them.
+
+    Raises ``SqlQueryError`` when DuckDB cannot read the frame (no columns, or a column type it
+    does not support).
+    """
+    duckdb = import_duckdb()
     connection = _connect(data, memory_limit, threads)
     try:
         return [(str(row[0]), str(row[1])) for row in connection.execute(f"DESCRIBE {TABLE_NAME}").fetchall()]
+    except duckdb.Error as error:
+        raise SqlQueryError(
+            f"The table cannot be queried with SQL: {_message(error)}", kind="failed", cause=error
+        ) from error
     finally:
         connection.close()
+
+
+_RESERVED_WORDS: Optional[frozenset] = None
+
+
+def reserved_words() -> frozenset:
+    """DuckDB's reserved words, lower-cased: a column with one of these names must be quoted."""
+    global _RESERVED_WORDS
+    if _RESERVED_WORDS is None:
+        connection = import_duckdb().connect(":memory:")
+        try:
+            rows = connection.execute(
+                "SELECT lower(keyword_name) FROM duckdb_keywords() WHERE keyword_category = 'reserved'"
+            ).fetchall()
+        finally:
+            connection.close()
+        _RESERVED_WORDS = frozenset(row[0] for row in rows)
+    return _RESERVED_WORDS
 
 
 def validate_query(data, sql: str, *, memory_limit: str = DEFAULT_MEMORY_LIMIT, threads: int = DEFAULT_THREADS) -> None:
@@ -338,8 +442,12 @@ def run_readonly_query(
     timer = threading.Timer(timeout_seconds, interrupt)
     timer.daemon = True
     try:
+        timer.start()  # the limit covers checking the query as well as running it
         statement = _validated_statement(connection, sql)
-        timer.start()
+        if timed_out.is_set():
+            raise SqlQueryError(
+                f"The query was stopped after the time limit of {timeout_seconds:g} seconds.", kind="timeout"
+            )
         try:
             # Results are streamed, so fetching max_rows + 1 rows does not compute the rest.
             cursor = connection.execute(statement)

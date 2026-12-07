@@ -162,6 +162,8 @@ What is not covered:
 
 - The tool can read every row and column of the table. There are no column or row permissions.
 - A query can use two threads of CPU until the timeout.
+- The timeout is not a hard bound. `connection.interrupt()` takes effect only while a query executes: not while DuckDB parses or plans it, and not inside one scalar function call. Review found queries of a few hundred characters that ran for minutes that way (30 nested scalar subqueries, whose planning time doubles per level; `levenshtein` over two long `repeat` strings; thousands of nested comments). So the query text is limited to 10,000 characters, expression subqueries and lambdas to 8 levels, the syntax tree to 400 levels, and `repeat`, `rpad`, `lpad` and the edit-distance functions are refused. These make a long stall unlikely, not impossible; a hard bound needs a process that can be killed, which is left to the caller.
+- Keeping DuckDB's logging and profiling off stdout relies on the statement and syntax-tree checks, not on the sandbox: on a raw connection `PRAGMA enable_profiling` is not stopped by the locked configuration.
 - The scalar-function denylist names the four functions found to matter; it is not a proof that
   no other scalar function has an effect. File and network access do not depend on it.
 - The sandbox is DuckDB's. `libs/tests/test_sql.py` runs every attack below against the installed

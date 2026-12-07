@@ -779,3 +779,114 @@ def test_sql_tool_is_refused_for_a_document_engine(tmp_path):
 def test_invalid_sql_options_are_rejected(claims, options, message):
     with pytest.raises(ValueError, match=message):
         claims.as_tools(include_sql=True, **options)
+
+
+# --- Review fixes ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT " + "(SELECT " * 32 + "1" + ")" * 32,  # planning time doubles per level; ran past 45 s
+        "SELECT " + "EXISTS (SELECT 1 WHERE " * 30 + "true" + ")" * 30,
+        "SELECT " + "list_transform([1], x -> " * 24 + "x" + ")" * 24,
+        "SELECT levenshtein(repeat('a', 60000), repeat('b', 60000))",
+        "SELECT damerau_levenshtein(claim_id, status) FROM data",
+        "SELECT rpad('', 2000000000, 'x')",
+        "SELECT REPEAT('x', 100000000) FROM range(1000)",
+        "/*" * 8000 + "*/" * 8000 + "SELECT 1",  # the parser is quadratic on nested comments
+        "SELECT 1 WHERE " + " OR ".join(["claim_id = 'x'"] * 2000),
+    ],
+)
+def test_queries_that_outran_the_time_limit_in_review_are_refused_quickly(frame, query):
+    started = time.perf_counter()
+    with pytest.raises(SqlQueryError) as refused:
+        run_readonly_query(frame, query, timeout_seconds=2)
+
+    assert refused.value.kind == "rejected"
+    assert time.perf_counter() - started < 2
+
+
+def test_ordinary_nesting_is_still_allowed(frame):
+    nested = "SELECT " + "(SELECT " * 6 + "count(*) FROM data" + ")" * 6
+    derived = "SELECT * FROM " + "(SELECT * FROM " * 20 + "data" + ")" * 20 + " LIMIT 1"
+    both = (
+        "WITH open AS (SELECT * FROM data WHERE status = 'open') "
+        "SELECT claim_id FROM open WHERE amount > (SELECT avg(amount) FROM data) "
+        "AND EXISTS (SELECT 1 FROM data d WHERE d.status = 'closed')"
+    )
+
+    assert run_readonly_query(frame, nested).rows == [(6,)]
+    assert len(run_readonly_query(frame, derived).rows) == 1
+    assert run_readonly_query(frame, both).rows == [("CLM-3",)]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT * FROM " + "(SELECT * FROM " * 400 + "data" + ")" * 400,
+        "SELECT " + "abs(" * 900 + "1" + ")" * 900,
+        "SELECT " + "NOT " * 500 + "true",
+        "SELECT " + "[" * 900 + "1" + "]" * 900,
+        "SELECT '\ud83d'",  # half of a surrogate pair, which JSON can carry
+    ],
+)
+def test_deeply_nested_or_malformed_queries_are_structured_errors(claims, query):
+    toolkit = claims.as_tools(include_sql=True)
+
+    result = toolkit.call("query_table", {"sql": query})
+
+    assert result["error"]["type"] == "invalid_arguments", result
+    assert len(json.dumps(result)) < 1500
+
+
+@pytest.mark.parametrize("query", ['SELECT * FROM "' + "t" * 50_000 + '"', "SELECT * FROM " + "t" * 9_000 + "()"])
+def test_a_refusal_does_not_echo_a_long_name(claims, query):
+    toolkit = claims.as_tools(include_sql=True)
+
+    result = toolkit.call("query_table", {"sql": query})
+
+    assert result["error"]["type"] == "invalid_arguments"
+    assert len(json.dumps(result)) < 1500
+
+
+@pytest.mark.parametrize("timeout", [float("nan"), float("inf"), 0, 10**6])
+def test_a_timeout_that_would_not_limit_is_rejected(claims, frame, timeout):
+    with pytest.raises(ValueError):
+        run_readonly_query(frame, "SELECT 1", timeout_seconds=timeout)
+    with pytest.raises(ValueError):
+        claims.as_tools(include_sql=True, sql_timeout_seconds=timeout)
+
+
+def test_a_table_duckdb_cannot_read_is_reported_not_raised_raw(tmp_path):
+    odd = pd.DataFrame({"when": pd.period_range("2026-01", periods=3, freq="M"), "note": ["a", "b", "c"]})
+
+    with pytest.raises(SqlQueryError):
+        describe_table(odd)
+    with pytest.raises(SqlQueryError):
+        run_readonly_query(odd, "SELECT count(*) FROM data")
+
+
+def test_the_time_limit_covers_checking_the_query(frame, monkeypatch):
+    real = sql_module._validated_statement
+
+    def slow_check(connection, sql):
+        time.sleep(0.4)
+        return real(connection, sql)
+
+    monkeypatch.setattr(sql_module, "_validated_statement", slow_check)
+
+    with pytest.raises(SqlQueryError) as stopped:
+        run_readonly_query(frame, "SELECT count(*) FROM data", timeout_seconds=0.1)
+
+    assert stopped.value.kind == "timeout"
+
+
+def test_columns_named_like_keywords_are_shown_quoted(tmp_path):
+    data = pd.DataFrame({"select": [1, 2], "from": [3, 4], "amount": [5, 6]})
+    toolkit = _engine(tmp_path, data).as_tools(include_sql=True)
+
+    description = {spec.name: spec.description for spec in toolkit.specs}["query_table"]
+
+    assert '"select" BIGINT, "from" BIGINT, amount BIGINT' in description
+    assert toolkit.call("query_table", {"sql": 'SELECT sum("select") FROM data'})["rows"] == [[3]]

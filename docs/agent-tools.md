@@ -314,11 +314,11 @@ The SQL comes from a model, so ragsearch treats it as untrusted: it can be wrong
 1. **One `SELECT`.** Exactly one statement, and it must read: `SELECT`, `WITH ... SELECT`, `DESCRIBE data` or `SUMMARIZE data`. `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `DROP`, `COPY`, `ATTACH`, `INSTALL`, `LOAD`, `PRAGMA`, `SET`, `EXPORT` and several statements in one call are refused, also when hidden behind comments.
 2. **Only `data`.** The query's syntax tree may refer to the table `data` and its own CTEs, and to five table functions (`range`, `generate_series`, `unnest`, `json_each`, `json_tree`). `read_csv`, `read_parquet`, file names used as tables, DuckDB's system tables and settings are refused.
 3. **A sandbox underneath.** DuckDB's external access and its local file system are switched off, extensions cannot be installed or loaded, there is no temporary directory, and the configuration is locked. Reading or writing a file or the network fails even for a query that got past the first two checks.
-4. **Bounds.** The row limit, the timeout, and a 1 GB memory limit.
+4. **Bounds.** The row limit, the timeout, and a 1 GB memory limit. Because DuckDB cannot be interrupted while it plans a query or inside one function call, the query text is limited to 10,000 characters, subqueries in expressions and lambdas may nest 8 levels deep, and functions whose cost in one call is unbounded are refused (`repeat`, `rpad`, `lpad`, `levenshtein` and the other edit-distance functions).
 
 Your DataFrame is never changed: DuckDB scans it and has no way to write to it.
 
-What the tool does not do: it does not restrict which columns or rows of the table the model can read. If the table holds data the agent's user must not see, do not offer the tool. A query can also use CPU for up to the timeout. See [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md) for the design.
+What the tool does not do: it does not restrict which columns or rows of the table the model can read. If the table holds data the agent's user must not see, do not offer the tool. A query can also use CPU for up to the timeout, and the timeout is not a hard bound: the limits in point 4 keep the phases that cannot be interrupted short, but one function call on a very large generated value (sorting a list of a hundred million numbers) can still run several seconds past it. The memory limit covers DuckDB; turning a very large value into JSON can use about as much again. If you need hard bounds, run the toolkit in a process you can kill. See [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md) for the design.
 
 To run a query from your own code with the same protections, use `ragsearch.sql.run_readonly_query(rag_engine.data, "SELECT ...")`.
 

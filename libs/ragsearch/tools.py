@@ -35,7 +35,15 @@ from . import _grep
 from .engine import CHARS_PER_TOKEN, RagSearchEngine, estimate_tokens
 from .lexical import RRF_K, SEARCH_MODES, tokenize, validate_search_mode
 from .errors import MissingOptionalDependencyError
-from .sql import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_SECONDS, SqlQueryError, check_limits, describe_table, run_readonly_query
+from .sql import (
+    DEFAULT_MAX_ROWS,
+    DEFAULT_TIMEOUT_SECONDS,
+    SqlQueryError,
+    check_limits,
+    describe_table,
+    reserved_words,
+    run_readonly_query,
+)
 from .sql import TABLE_NAME as SQL_TABLE_NAME
 
 logger = logging.getLogger(__name__)
@@ -1189,16 +1197,23 @@ class RagSearchToolkit:
         except ValueError as error:
             raise ValueError(f"sql_{error}") from error
         try:
-            return describe_table(self.engine.data)
+            columns = describe_table(self.engine.data)
+            self._sql_reserved = reserved_words()
+            return columns
         except MissingOptionalDependencyError as error:
             raise ValueError(f"include_sql=True is not available. {error.message}") from error
+        except SqlQueryError as error:
+            raise ValueError(f"include_sql=True is not available for this table. {error.message}") from error
 
     def _sql_column_list(self, limit: int) -> str:
         """Column names and types for the model, e.g. ``claim_id VARCHAR, "claim type" VARCHAR``."""
-        shown = [
-            f"{name if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name) else _quote_identifier(name)} {kind}"
-            for name, kind in self._sql_columns[:limit]
-        ]
+        reserved = getattr(self, "_sql_reserved", frozenset())
+
+        def written(name: str) -> str:
+            plain = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and name.lower() not in reserved
+            return name if plain else _quote_identifier(name)
+
+        shown = [f"{written(name)} {kind}" for name, kind in self._sql_columns[:limit]]
         rest = len(self._sql_columns) - len(shown)
         return ", ".join(shown) + (f", and {rest} more (run DESCRIBE {SQL_TABLE_NAME})" if rest > 0 else "")
 
