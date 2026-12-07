@@ -84,7 +84,8 @@ class RagSearchEngine:
                  observability_max_events: Optional[int] = 1000,
                  chromadb_sqlite_path: str = None,
                  chromadb_collection_name: str = None,
-                 max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS):
+                 max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS,
+                 text_columns: Optional[List[str]] = None):
         """
         Initializes the RAG Search Engine with data, an LLM client, and a vector database.
 
@@ -95,6 +96,9 @@ class RagSearchEngine:
             vector_db (VectorDB): The vector database for storing and querying embeddings.
             batch_size (int): Number of rows to process in each batch.
             save_dir (str): Directory to save intermediate embeddings.
+            text_columns (list[str]): Columns whose text is embedded and searched. Defaults to every
+                text (object dtype) column. setup() passes ["text"] for parsed documents, so their
+                metadata, source path and parser name stay out of the indexed text (#119).
         """
         logging.info("Initializing RAG Search Engine...")
         self.data = data
@@ -138,8 +142,17 @@ class RagSearchEngine:
         # Log data summary
         log_data_summary(self.data)
 
-        # Extract textual columns
-        textual_columns = extract_textual_columns(data)
+        # Columns whose text is embedded: the caller's choice, or every textual column.
+        if text_columns is None:
+            textual_columns = extract_textual_columns(data)
+        else:
+            textual_columns = list(text_columns)
+            missing = [column for column in textual_columns if column not in data.columns]
+            if not textual_columns or missing:
+                raise ValueError(
+                    "text_columns must name at least one column of the data"
+                    + (f"; not found: {', '.join(map(str, missing))}" if missing else "")
+                )
 
         # Build index rows before embedding so chunking strategy can expand records.
         if self.vector_db is not None:
