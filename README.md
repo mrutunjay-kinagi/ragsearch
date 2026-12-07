@@ -18,6 +18,7 @@ One library covers both structured data (CSV, JSON, Parquet) and unstructured do
 
 Then explore:
 - 📖 [Dataset Analytics Cookbook](./docs/cookbook-dataset-analytics.md): end-to-end workflow examples with a Jupyter notebook.
+- 🤖 [Using ragsearch as an agent tool](./docs/agent-tools.md): give Claude, GPT or a local model search tools over your data, with budgets and usage tracking.
 - 🔍 [API Reference & Cheat Sheet](./docs/reference-api-cheat-sheet.md): full parameter reference and usage patterns.
 - ❓ [Troubleshooting Guide](./docs/troubleshooting.md): common issues and how to solve them.
 - 📊 [Benchmark Interpretation](./docs/benchmark-interpretation.md): understanding evaluation results and metrics.
@@ -27,6 +28,7 @@ Then explore:
 ## Features
 - Structured (CSV/JSON/Parquet) and unstructured (PDF/DOCX/HTML/Markdown/text) ingestion through one `setup()` call.
 - Citations on every search result and answer.
+- An [agent toolkit](#use-it-as-an-agent-tool): `engine.as_tools()` exposes search to an LLM agent as tools, with token budgets, structured errors and usage tracking.
 - Pluggable providers: Cohere (default), OpenAI and [OpenAI-compatible servers](#openai-compatible-endpoints), Ollama, and local sentence-transformers embeddings.
 - FAISS for fast in-memory vector search. ChromaDB support is an optional extra and is being reworked (see [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
 - Built-in PDF, DOCX and HTML parsing (pypdf, python-docx, beautifulsoup4), included in the default install.
@@ -130,6 +132,29 @@ Parser behavior:
 - The built-in parser handles `.txt`, `.md`, `.html`, `.htm`, `.pdf` and `.docx`. Other types raise `UnsupportedFileTypeError`.
 - Advanced: setting the `RAGSEARCH_LITEPARSE_CLI` environment variable to a CLI that accepts `<cli> --json <file>` and prints `{"documents": [...]}` or `{"text": ...}` makes ragsearch try it first, and fall back to the built-in parser if it fails. The official LiteParse CLI does not use this interface yet ([#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)).
 
+## Use it as an agent tool
+
+An agent is already an LLM, so it needs retrieval it can call rather than a second model writing the answer. `as_tools()` turns an engine into tools: `search`, `get_record` and `describe_index`.
+
+```python
+toolkit = rag_engine.as_tools(max_result_tokens=2000, max_calls=10)
+
+tool_definitions = toolkit.anthropic_tools()  # or toolkit.openai_tools()
+
+result = toolkit.call("search", {"query": "Which claims involve water damage?", "top_k": 3})
+for row in result["results"]:
+    print(row["record_id"], row["score"], row["fields"]["claim_id"])
+
+print(toolkit.usage["calls"], toolkit.usage["result_tokens"])
+```
+
+- Results are plain JSON, and no call returns more than `max_result_tokens` estimated tokens. Longer values are cut, and the model can page through them with `get_record`.
+- Failures the model can act on (bad arguments, an unknown record, a used-up budget, a provider error) come back as `{"error": {"type", "message", "hint"}}` instead of raising.
+- `toolkit.usage`, `toolkit.call_log` and `toolkit.estimated_cost(...)` report what the agent's calls consumed.
+- `toolkit.anthropic_tool_results(response.content)` and `toolkit.openai_tool_messages(message.tool_calls)` run a model's tool calls and build the messages to send back.
+
+The [agent tools guide](./docs/agent-tools.md) has complete tool loops for the Anthropic and OpenAI APIs, and the budget, usage and error reference.
+
 ## Diagnostics and incremental indexing
 
 Ingestion diagnostics: after `setup()`, `rag_engine.ingestion_diagnostics` reports per-file fields:
@@ -159,6 +184,7 @@ Observability events:
 - `rag_engine.observability_events` stores structured events emitted during indexing, retrieval and generation.
 - Retrieval events include `query`, `top_k`, `results_count`, `latency_ms`.
 - Generation events include `query`, `top_k`, `results_count`, `citations_count`, `latency_ms`.
+- Tool events (from `as_tools()`) include `tool`, `ok`, `error_type`, `result_tokens`, `latency_ms`.
 - Configure `observability_max_events` in `setup(...)` to cap retained in-memory events for long-lived processes.
 
 ## Retrieval quality hooks
@@ -204,6 +230,28 @@ summary = run_regression_gates(
 print(summary["pass"], summary["passed_cases"], summary["failed_cases"])
 ```
 
+Those gates only check that results and citations came back. To measure whether the **right** records come back, use `run_retrieval_eval(...)`. Each case says what a correct result contains (`expected_text`, matched ignoring case and whitespace) or which record it is (`expected_record_ids`). It calls `search()` only, so a run makes no LLM requests.
+
+```python
+from ragsearch.evaluation import RetrievalThresholds, run_retrieval_eval
+
+retrieval = run_retrieval_eval(
+    rag_engine,
+    cases,
+    RetrievalThresholds(min_hit_rate=1.0),
+    k_values=(1, 3),
+)
+
+print(retrieval["pass"], retrieval["hit_rate"], retrieval["mrr"], retrieval["mean_result_tokens"])
+```
+
+- `hit_rate`: for each k, the share of cases with a correct result in the top k.
+- `mrr`: the mean of 1/rank of the first correct result (0 when there is none).
+- `mean_result_tokens`: the estimated tokens of the results per query, which is what an agent reading them pays for.
+- `missed_queries`, and per-case `first_hit_rank`, `retrieved_record_ids` and `latency_ms`, show where retrieval fails.
+
+Use it to compare chunking settings, embedding models or rerankers on your own questions before changing a default.
+
 Evaluation CLI, with the engine factory in [`samples/quickstart/build_engine.py`](./samples/quickstart/build_engine.py):
 
 ```bash
@@ -211,6 +259,15 @@ PYTHONPATH=samples/quickstart python -m ragsearch.evaluation \
     --engine-factory build_engine.build_engine \
     --cases samples/quickstart/eval_cases.json \
     --summary-only
+```
+
+Add `--retrieval` for the retrieval metrics, with optional `--k 1,3,5`, `--min-hit-rate` and `--min-mrr`:
+
+```bash
+PYTHONPATH=samples/quickstart python -m ragsearch.evaluation \
+    --engine-factory build_engine.build_engine \
+    --cases samples/quickstart/eval_cases.json \
+    --retrieval --min-hit-rate 1.0 --summary-only
 ```
 
 ## Web interface and HTTP API
@@ -233,6 +290,20 @@ HTTP API:
 > **Security:** the server has **no authentication**. Binding it to another interface, e.g. `rag_engine.run(host="0.0.0.0")`, lets anyone who can reach the port call `/answer` (spending your LLM and embedding API credits) and read your indexed data through `/query`, `/answer` and `/data-info`. `run()` logs a warning when you do this. Keep the default `127.0.0.1` unless you need network access, and then put an authenticating reverse proxy in front. `run()` uses Flask's development server, which Flask says not to use in production ([Flask docs](https://flask.palletsprojects.com/en/stable/deploying/)); production serving is planned in [#98](https://github.com/mrutunjay-kinagi/ragsearch/issues/98).
 
 ## Advanced usage
+
+### Retrieval only: no LLM
+
+If you only need `search()`, for example because an agent or your own code writes the answer, pass `llm_provider=None`. No LLM client is created and no LLM key is needed. The embedding provider still needs its key, in `embedding_api_key`:
+
+```python
+search_engine = setup(data_path, llm_provider=None, embedding_api_key=os.environ["COHERE_API_KEY"])
+
+print(search_engine.search("Which claims involve water damage?", top_k=1)[0]["citation"])
+```
+
+With a local embedding model, no key is needed at all: `setup(data_path, llm_provider=None, embedding_provider="sentence_transformers")` (requires `pip install sentence-transformers`).
+
+On a retrieval-only engine, `answer()` raises `LLMNotConfiguredError`, and the HTTP `/answer` route returns status 501.
 
 ### Changing the embedding model
 
@@ -295,13 +366,14 @@ mixed_engine = setup(
 )
 ```
 
-When the providers differ and `embedding_api_key` is missing, `setup()` raises a `ValueError` instead of sending your OpenAI key to Cohere. The one exception is an LLM provider that needs no key (`ollama`): `llm_api_key` is then still used for the embedding provider, with a `DeprecationWarning`. Pass `embedding_api_key` instead, because this fallback will be removed.
+When the providers differ and `embedding_api_key` is missing, `setup()` raises a `ValueError` instead of sending your OpenAI key to Cohere. The one exception is an LLM provider that needs no key (`ollama`): if you pass `llm_api_key` anyway, it is still used for the embedding provider, with a `DeprecationWarning`. Pass `embedding_api_key` instead, because this fallback will be removed.
 
-**Fully local with Ollama** (requires `pip install ollama` and a running [Ollama](https://ollama.com) server with the models pulled, e.g. `ollama pull llama3.1` and `ollama pull nomic-embed-text`). `setup()` still requires an `llm_api_key` argument even though Ollama doesn't use one, so pass any placeholder. Making it optional is tracked in [#79](https://github.com/mrutunjay-kinagi/ragsearch/issues/79).
+`llm_api_key` is required for `cohere` and `openai`. Without it, `setup()` raises a `ValueError` before contacting any provider.
+
+**Fully local with Ollama** (requires `pip install ollama` and a running [Ollama](https://ollama.com) server with the models pulled, e.g. `ollama pull llama3.1` and `ollama pull nomic-embed-text`). Ollama needs no API key, so `llm_api_key` is left out.
 ```python
 ollama_engine = setup(
     data_path,
-    "not-used-by-ollama",  # placeholder: llm_api_key is currently required (#79)
     llm_provider="ollama",
     llm_model_name="llama3.1",
     embedding_provider="ollama",

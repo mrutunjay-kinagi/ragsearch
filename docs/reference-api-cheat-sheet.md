@@ -13,7 +13,7 @@ from ragsearch import setup
 
 setup(
   data_path: Path,
-  llm_api_key: str,
+  llm_api_key: str = None,
   use_chromadb: bool = False,
   chromadb_sqlite_path: str = None,
   chromadb_collection_name: str = None,
@@ -25,7 +25,7 @@ setup(
   embedding_model_name: str = None,
   embedding_api_key: str = None,
   embedding_base_url: str = None,
-  llm_provider: str = "cohere",
+  llm_provider: str | None = "cohere",
   llm_model_name: str = None,
   llm_base_url: str = None,
 ) -> RagSearchEngine
@@ -36,9 +36,9 @@ setup(
 | Parameter | Type | Default | Notes |
 |-----------|------|---------|-------|
 | `data_path` | Path | required | Structured (CSV/JSON/Parquet) or supported unstructured file path |
-| `llm_api_key` | str | required | Required by the current setup contract |
+| `llm_api_key` | str | None | LLM provider API key. Required for `cohere` and `openai`; not needed for `ollama` or when `llm_provider` is `None` |
 | `embedding_provider` | str | "cohere" | Options: "cohere", "sentence_transformers", "openai", "ollama" |
-| `llm_provider` | str | "cohere" | Options: "cohere", "openai", "ollama" |
+| `llm_provider` | str or None | "cohere" | Options: "cohere", "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
 | `use_chromadb` | bool | False | Use ChromaDB instead of FAISS; needs `pip install 'ragsearch[chromadb]'` (`search()`/`answer()` currently fail in this mode, [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)) |
 | `embeddings_dir` | str | None | Directory for embedding manifests and cache files |
 | `chunking_strategy` | ChunkingStrategy | None | Chunking strategy. Default: 150-word windows with 30-word overlap for unstructured files, one chunk per row for structured files |
@@ -169,6 +169,29 @@ for cit in result["citations"]:
     print(f"[{cit['record_id']}] {cit['excerpt'][:50]}...")
 ```
 
+### `engine.as_tools(**options)`
+
+Returns a `ragsearch.tools.RagSearchToolkit`: the engine as tools for an LLM agent. Full guide: [Using ragsearch as an agent tool](./agent-tools.md).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `name_prefix` | `""` | Prepended to every tool name |
+| `corpus_description` | file name, size, columns | What the data is, shown to the model |
+| `include_answer` | `False` | Also offer an `answer` tool that uses the engine's LLM |
+| `full_source_paths` | `False` | Report full source paths instead of file names |
+| `max_result_tokens` | `2000` | Cap on estimated tokens returned by one call (minimum 200) |
+| `max_top_k` | `20` | Largest `top_k` a search may use |
+| `max_calls` | `None` | Cap on calls per session |
+| `max_total_result_tokens` | `None` | Cap on estimated result tokens per session |
+| `max_call_log` | `1000` | Per-call records kept in `call_log` |
+
+| Member | Purpose |
+| --- | --- |
+| `anthropic_tools()`, `openai_tools()`, `specs` | Tool definitions |
+| `call(name, arguments)`, `call_json(name, arguments)` | Run one tool; errors are returned as `{"error": {...}}` |
+| `anthropic_tool_results(content)`, `openai_tool_messages(tool_calls)` | Run a model's tool calls and build the reply messages |
+| `usage`, `call_log`, `estimated_cost(...)`, `reset_usage()` | Session totals, per-call records, cost estimate, new session |
+
 ---
 
 ## Evaluation and Benchmarking
@@ -216,6 +239,56 @@ summary = run_regression_gates(
     ]
 }
 ```
+
+### `run_retrieval_eval(engine, cases, thresholds=None, k_values=(1, 3, 5))`
+
+Measure whether `search()` returns the right records. It makes no LLM calls: one embedding request per case.
+
+```python
+from ragsearch.evaluation import RetrievalThresholds, run_retrieval_eval
+
+summary = run_retrieval_eval(
+    engine,
+    cases=[
+        {"query": "Why was the windshield claim denied?", "expected_text": "policy has no glass coverage"},
+        {"query": "lost luggage", "expected_record_ids": [6]},
+    ],
+    thresholds=RetrievalThresholds(min_hit_rate=0.9, min_mrr=0.5),
+    k_values=(1, 3, 5),
+)
+```
+
+A result is correct when it contains any `expected_text` phrase (a string or a list of alternatives, compared ignoring case and whitespace) or its record id is in `expected_record_ids`. For a chunked document only the chunk's own text is compared. Prefer `expected_text`: record ids change when chunking changes.
+
+**Returns:**
+```python
+{
+    "total_cases": 2,
+    "k_values": [1, 3, 5],
+    "hit_rate": {"1": 0.5, "3": 1.0, "5": 1.0},   # share of cases with a correct result in the top k
+    "mrr": 0.75,                                  # mean of 1/rank of the first correct result
+    "mean_result_tokens": 118.5,                  # estimated tokens of the results per query
+    "mean_latency_ms": 212.4,
+    "embedding_requests": 2,
+    "llm_requests": 0,
+    "missed_queries": [],
+    "thresholds": {"min_hit_rate": 0.9, "min_mrr": 0.5},
+    "pass": True,                                 # hit_rate at the largest k and mrr meet the thresholds
+    "results": [
+        {
+            "query": "...",
+            "first_hit_rank": 2,                  # None when no correct result was retrieved
+            "reciprocal_rank": 0.5,
+            "retrieved_record_ids": [4, 2, 7, 0, 1],
+            "result_tokens": 121,
+            "latency_ms": 198.2
+        },
+        # ... one per case
+    ]
+}
+```
+
+CLI: `python -m ragsearch.evaluation --engine-factory module.factory --cases cases.json --retrieval [--k 1,3,5] [--min-hit-rate 0.9] [--min-mrr 0.5] [--summary-only]`.
 
 ---
 

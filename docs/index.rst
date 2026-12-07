@@ -11,6 +11,7 @@ Start with the :doc:`quickstart`; the project overview lives in the
    :caption: Getting Started:
 
    quickstart
+   agent-tools
    cookbook-dataset-analytics
    INDEX
 
@@ -36,6 +37,7 @@ Start with the :doc:`quickstart`; the project overview lives in the
    adr/ADR-0008-observability-evaluation-baseline
    adr/ADR-0009-structured-aggregation-readonly-sql
    adr/ADR-0010-default-chunking-and-context-budget
+   adr/ADR-0011-agent-toolkit
 
 
 Indices and tables
