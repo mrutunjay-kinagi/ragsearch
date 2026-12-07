@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "ragsearch"
-version = "0.3.0rc1"
+version = "0.3.0"
 description = "Search tools for LLM agents over CSVs and documents: agent toolkit, MCP server, cited RAG answers, built-in evaluation."
 authors = ["Mrutunjay Kinagi <mrutunjay.kinagi@gmail.com>"]
 license = "MIT"
