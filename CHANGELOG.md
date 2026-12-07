@@ -62,6 +62,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   [Exact-match lookups with grep](./docs/agent-tools.md#exact-match-lookups-with-grep).
   ([#152](https://github.com/mrutunjay-kinagi/ragsearch/issues/152))
 
+- **`llms.txt`: a documentation index for coding agents.** The repository root now has an
+  `llms.txt` in the [llmstxt.org](https://llmstxt.org) format: a summary of the library, then
+  links to the Markdown source of each guide, example and ADR with a one-line description. The
+  Sphinx build copies it to the root of the documentation site (`html_extra_path`). A test checks
+  that every link into the repository points to a file that exists and that every guide is listed.
+  ([#153](https://github.com/mrutunjay-kinagi/ragsearch/issues/153))
+
 ## [0.3.0]
 
 "Agent tools": an LLM agent can use a ragsearch index as tools. Highlights: `engine.as_tools()` gives
@@ -91,13 +98,6 @@ only.
   only checks that some results and citations came back, and calls the LLM once per case. The
   quickstart's `eval_cases.json` now carries expectations.
   ([#142](https://github.com/mrutunjay-kinagi/ragsearch/issues/142))
-
-- **`llms.txt`: a documentation index for coding agents.** The repository root now has an
-  `llms.txt` in the [llmstxt.org](https://llmstxt.org) format: a summary of the library, then
-  links to the Markdown source of each guide, example and ADR with a one-line description. The
-  Sphinx build copies it to the root of the documentation site (`html_extra_path`). A test checks
-  that every link into the repository points to a file that exists and that every guide is listed.
-  ([#153](https://github.com/mrutunjay-kinagi/ragsearch/issues/153))
 
 - **Agent toolkit: use an engine as tools for an LLM agent.** `engine.as_tools()` returns a
   `ragsearch.tools.RagSearchToolkit` with `search`, `get_record` and `describe_index` tools (and an

@@ -19,6 +19,7 @@ The links below are the Markdown sources on the `master` branch, which matches t
 
 - [Benchmark interpretation](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/benchmark-interpretation.md): How to read evaluation summaries, per-case metrics and pass/fail results
 - [Evaluation cases example](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/quickstart/eval_cases.json): The JSON format of evaluation cases, with retrieval expectations
+- [Evaluating an agent](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/agent-evaluation.md): Running tasks through a real or scripted model with the toolkit, spending guards, the report, and generating evaluation cases from a corpus
 - [Engine factory example](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/quickstart/build_engine.py): A `build_engine()` function for `python -m ragsearch.evaluation --engine-factory`
 
 ## Project
@@ -44,3 +45,5 @@ The links below are the Markdown sources on the `master` branch, which matches t
 - [ADR-0010](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0010-default-chunking-and-context-budget.md): Default chunking for unstructured files and the answer context budget
 - [ADR-0011](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0011-agent-toolkit.md): The agent toolkit: tools, budgets and usage tracking
 - [ADR-0012](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0012-mcp-server.md): The MCP server over the agent toolkit
+- [ADR-0013](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0013-hybrid-search.md): Hybrid search: a keyword index beside the embeddings, and the weak-result signal
+- [ADR-0014](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0014-agent-evaluation.md): The agent evaluation harness and synthetic evaluation cases
