@@ -8,6 +8,168 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+"Agent tools": an LLM agent can use a ragsearch index as tools. Highlights: `engine.as_tools()` gives
+`search`, `get_record`, `describe_index` and `grep` in Anthropic and OpenAI formats, with result caps,
+session budgets and usage tracking; search is semantic, keyword (BM25) or hybrid, and flags weak
+results; an opt-in read-only SQL tool filters and aggregates tables; `ragsearch-mcp` serves the same
+tools to MCP clients; `setup(..., llm_provider=None)` builds a search-only engine with no LLM key;
+retrieval can be evaluated without LLM calls and agents can be evaluated against a real or scripted
+model; numeric table columns are indexed; documents are indexed by their text only.
+
+### Added
+
+- **Hybrid and keyword search.** `search(query, top_k, mode=...)` accepts `"semantic"` (the default,
+  unchanged), `"keyword"` (BM25 over the indexed text, no embedding request) and `"hybrid"`
+  (reciprocal rank fusion, k=60, of both rankings). Exact identifiers and names such as `CLM-1003`
+  are now found. `setup(..., search_mode=...)` sets the engine's default, which `answer()` also
+  uses. Keyword and hybrid results carry `matched_by` and `keyword_score` / `fusion_score`;
+  `similarity` remains the cosine similarity. The keyword index (`ragsearch.lexical.BM25Index`) is
+  pure Python, built in memory at `setup()`, and adds no dependency. The agent toolkit's `search`
+  tool gains a `mode` argument and defaults to hybrid (`as_tools(search_mode=...)`), reports
+  `matched_by` per hit, and flags results that look weak (`weak_results`, `weak_reason` and a hint)
+  without an LLM call; `weak_similarity_threshold` and `weak_similarity_spread` tune or disable the
+  rule. `run_retrieval_eval(..., mode=...)` and the evaluation CLI's `--mode` compare modes on the
+  same cases, and `ragsearch-mcp --search-mode` sets the served tool's default. See
+  `docs/agent-tools.md` and ADR-0013.
+  ([#150](https://github.com/mrutunjay-kinagi/ragsearch/issues/150))
+  English function words in a query (`the`, `in`, `of`, ...) are not used as keywords, so a question
+  unrelated to the data is not treated as a keyword match; `BM25Index(stopwords=...)` changes the list.
+
+- **Agent evaluation harness.** `ragsearch.agent_eval.run_agent_eval(target, tasks, model, ...)` runs
+  each task through a model in a tool loop over the agent toolkit and reports the task success
+  rate, mean turns and tool calls, tool error rate, tokens as reported by the provider, and an
+  estimated cost from prices you pass per million tokens. A task is a `question` with any of
+  `expected_text`, `expected_record_ids`, `expected_tools`, `forbidden_tools` and `max_tool_calls`.
+  `AnthropicMessagesModel` and `OpenAIChatCompletionsModel` run a real model (the SDK is imported
+  only when used, the key comes from an environment variable, and you name the model);
+  `ScriptedModel` replays fixed tool calls offline. A provider run does not start without
+  `max_cost_usd` or `max_total_tokens` (or `allow_unguarded=True`); the limit is checked before
+  every model request and a stopped run is reported as stopped. CLI:
+  `python -m ragsearch.agent_eval` (also `python -m ragsearch.evaluation agent`), with thresholds
+  and exit codes for CI. No new dependencies, no shipped model ids or prices. The provider adapters
+  are tested against stand-in clients only. See
+  [Evaluating an agent that uses ragsearch](./docs/agent-evaluation.md) and ADR-0014.
+  ([#151](https://github.com/mrutunjay-kinagi/ragsearch/issues/151))
+
+- **Synthetic evaluation cases.** `ragsearch.eval_generation.generate_eval_cases(engine,
+  llm_client=None, n=20, seed=0)` samples records across the index, asks an LLM for a question and
+  a short answer for each, and returns cases that `run_retrieval_eval` and `run_agent_eval` read.
+  LLM requests are capped and counted; unusable replies are skipped and counted by reason. CLI:
+  `python -m ragsearch.eval_generation --output cases.json` (also
+  `python -m ragsearch.evaluation generate`). Synthetic questions are easier than real ones and
+  need review by a person.
+  ([#151](https://github.com/mrutunjay-kinagi/ragsearch/issues/151))
+
+- **Agent toolkit: a `grep` tool for exact-match lookups.** `engine.as_tools()` now also offers
+  `grep(pattern, field, ignore_case, regex, max_matches)`, which finds the records containing an
+  exact string (an identifier, a code, a name, a phrase) that semantic search ranks poorly. It
+  scans the indexed records, makes no embedding or LLM request, and returns matches in record
+  order with `record_id`, the field and a short snippet, plus `total_matches` and `omitted`. It
+  obeys the per-call token cap and the session budgets. Matching is literal by default; regex mode
+  rejects patterns that can backtrack catastrophically and stops after 2 seconds. It is on by
+  default and served by `ragsearch-mcp`; turn it off with `as_tools(include_grep=False)` or
+  `ragsearch-mcp --no-grep`. Code that asserts the exact tool list now sees four tools. See
+  [Exact-match lookups with grep](./docs/agent-tools.md#exact-match-lookups-with-grep).
+  ([#152](https://github.com/mrutunjay-kinagi/ragsearch/issues/152))
+
+- **`llms.txt`: a documentation index for coding agents.** The repository root now has an
+  `llms.txt` in the [llmstxt.org](https://llmstxt.org) format: a summary of the library, then
+  links to the Markdown source of each guide, example and ADR with a one-line description. The
+  Sphinx build copies it to the root of the documentation site (`html_extra_path`). A test checks
+  that every link into the repository points to a file that exists and that every guide is listed.
+  ([#153](https://github.com/mrutunjay-kinagi/ragsearch/issues/153))
+
+- **Read-only SQL tool for agents: filter, count and aggregate over a table.**
+  `pip install 'ragsearch[sql]'` (DuckDB) and `engine.as_tools(include_sql=True)` add a
+  `query_table(sql)` tool for CSV, JSON and Parquet engines; `ragsearch-mcp --sql` serves it over
+  MCP. The table is named `data`, and the tool description gives the model its columns and types.
+  Only one `SELECT` over that table is accepted. Each query runs in its own in-memory DuckDB
+  database with external access and the local file system disabled, no extension loading, a locked
+  configuration, a row limit (`sql_max_rows`, 1000), a timeout (`sql_timeout_seconds`, 10) and a
+  memory limit; the DataFrame is never modified. Results are JSON rows that fit
+  `max_result_tokens`, with `rows_returned`, `rows_total` and `truncated`; SQL errors come back as
+  `invalid_arguments` with DuckDB's message. `ragsearch.sql.run_readonly_query(data, sql)` runs a
+  query from Python with the same protections. The base install is unchanged. See
+  `docs/agent-tools.md` and ADR-0009.
+  ([#148](https://github.com/mrutunjay-kinagi/ragsearch/issues/148))
+
+- **MCP server.** `pip install 'ragsearch[mcp]'` adds the `ragsearch-mcp` command, which indexes a
+  file and serves the agent toolkit's tools (`search`, `get_record`, `describe_index`, and `answer`
+  with `--llm-provider`) to Model Context Protocol clients over stdio. It is retrieval-only by
+  default and reads API keys from environment variables only. `--engine-factory module.function`
+  serves an engine built in Python; `ragsearch.mcp_server.build_server(toolkit)` embeds the server
+  in another program. The base install is unchanged. See `docs/mcp-server.md` and ADR-0012.
+  ([#145](https://github.com/mrutunjay-kinagi/ragsearch/issues/145))
+
+- **Retrieval evaluation: hit rate, MRR and result tokens, with no LLM calls.**
+  `ragsearch.evaluation.run_retrieval_eval(engine, cases, thresholds, k_values)` checks whether
+  `search()` returns the right records. A case states what a correct result contains
+  (`expected_text`) or which record it is (`expected_record_ids`). The summary reports the hit rate
+  at each k, MRR, the mean estimated tokens of the results, latency, the queries that missed, and
+  pass/fail against `RetrievalThresholds(min_hit_rate, min_mrr)`. The CLI gains `--retrieval`,
+  `--k`, `--min-hit-rate` and `--min-mrr`. The existing `run_regression_gates()` is unchanged; it
+  only checks that some results and citations came back, and calls the LLM once per case. The
+  quickstart's `eval_cases.json` now carries expectations.
+  ([#142](https://github.com/mrutunjay-kinagi/ragsearch/issues/142))
+
+- **Agent toolkit: use an engine as tools for an LLM agent.** `engine.as_tools()` returns a
+  `ragsearch.tools.RagSearchToolkit` with `search`, `get_record` and `describe_index` tools (and an
+  opt-in `answer`), their definitions in Anthropic and OpenAI formats, and helpers that run a
+  model's tool calls and build the reply messages. Results are plain JSON and capped at
+  `max_result_tokens` per call, with paging for long values; `max_calls` and
+  `max_total_result_tokens` cap a session. Failures the model can act on are returned as
+  `{"error": {"type", "message", "hint"}}`. `usage`, `call_log` and `estimated_cost()` report what
+  the calls consumed, and each call emits a `tool_call_completed` observability event. No new
+  dependencies. See [Using ragsearch as an agent tool](./docs/agent-tools.md) and ADR-0011.
+  ([#139](https://github.com/mrutunjay-kinagi/ragsearch/issues/139))
+
+- **Retrieval-only engines, and no placeholder key for local providers.** `setup(...,
+  llm_provider=None)` builds an engine with no LLM client: `search()` works, no LLM key is needed,
+  and `answer()` raises the new `LLMNotConfiguredError` (the HTTP `/answer` route returns 501). With
+  a local embedding model it needs no key at all:
+  `setup(path, llm_provider=None, embedding_provider="sentence_transformers")`. `llm_api_key` is now
+  optional, so `setup(path, llm_provider="ollama", embedding_provider="ollama")` works without a
+  dummy string. Existing calls that pass the key, positionally or by name, are unchanged.
+  For `cohere` and `openai`, a missing key now raises a `ValueError` naming the fix before any
+  provider is contacted. ([#79](https://github.com/mrutunjay-kinagi/ragsearch/issues/79))
+
+### Fixed
+
+- **DOCX tables are indexed.** The built-in DOCX parser read paragraphs only, so a document that keeps its
+  content in tables (forms, intake sheets) was indexed almost empty, without a warning. Tables are now read
+  in document order with the paragraphs: one line per row, cells joined by ` | `, merged cells once, nested
+  tables included. Text boxes, headers and footers are still not read; scanned PDFs still need OCR (#83).
+
+- **`setup()` accepts the data path as text.** `setup("claims.csv")` raised `TypeError: data_path must be
+  Path object, got str`; a `str` or any `os.PathLike` now works as well as a `pathlib.Path`.
+
+- **Numeric columns are included in structured `combined_text`.** `utils.extract_textual_columns` only
+  extracted `object` dtype columns, omitting numeric fields (counts, ages, amounts, ratings) from
+  indexing and embeddings. Numeric columns are now extracted via `extract_numeric_columns` and
+  formatted as `col: value` pairs in `combined_text` for CSV, JSON, and Parquet files. Because
+  `combined_text` is included in the content hash, records with numeric fields are automatically
+  re-indexed on upgrade. ([#78](https://github.com/mrutunjay-kinagi/ragsearch/issues/78))
+- **Test suite subprocess compatibility on Windows.** Subprocess tests now preserve `SYSTEMROOT`
+  and set `OPENBLAS_NUM_THREADS="1"` so Winsock DLLs and OpenBLAS initialize properly under clean
+  subprocess environments on Windows.
+- **Document text no longer ends with the file path and parser name.** For PDF, DOCX, HTML, Markdown
+  and text files, the indexed text was the document's text followed by its metadata, source path and
+  parser name, e.g. `... | {} | docs/report.pdf | fallback/pypdf`. That tail landed in the last chunk
+  of every document, in its embedding and in the context sent to the LLM. Documents are now indexed
+  by their text only; the path and parser are still in each citation. Control characters that
+  parsers leave in extracted text (pypdf emits NULs for some PDFs) are removed; form feeds and
+  vertical tabs become newlines. **On upgrade, the last chunk of each document, and any chunk that
+  held control characters, is re-embedded once.** `RagSearchEngine` gains `text_columns` to choose
+  which columns are indexed when you build an engine yourself.
+  ([#119](https://github.com/mrutunjay-kinagi/ragsearch/issues/119))
+- **Pull requests can add CHANGELOG entries again.** A packaging test written for the 0.2.0 release
+  required the `Unreleased` section to be empty, so after the release every pull request that added
+  an entry there (as this file asks) failed CI. That rule now runs only when a release is published
+  (`check_release.py --changelog`, called by the publish workflow), where it also checks that the
+  version being released has its own section.
+
 ## [0.2.0] - 2026-09-30
 
 "It works": `pip install ragsearch` in a fresh environment and the README examples run, including on

@@ -11,8 +11,12 @@ This folder stores Architecture Decision Records (ADRs) for ragsearch.
 - ADR-0006: incremental indexing manifest and changed-file detection
 - ADR-0007: retrieval quality hooks for chunking and reranking
 - ADR-0008: structured observability and evaluation harness baseline
-- ADR-0009: structured-data aggregation via read-only SQL (accepted)
+- ADR-0009: structured-data aggregation via read-only SQL (accepted; implemented for the agent toolkit as the `query_table` tool)
 - ADR-0010: default chunking for unstructured files and an answer context budget (accepted)
+- ADR-0011: agent toolkit, the engine as LLM tools with budgets and usage tracking (proposed)
+- ADR-0012: MCP server over the agent toolkit (proposed)
+- ADR-0013: hybrid search, a keyword index beside the embeddings, and a weak-result signal (proposed)
+- ADR-0014: agent evaluation harness and synthetic evaluation cases (proposed)
 
 ## Conventions
 

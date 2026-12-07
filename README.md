@@ -2,36 +2,85 @@
 
 [![CI](https://github.com/mrutunjay-kinagi/ragsearch/actions/workflows/ci.yml/badge.svg)](https://github.com/mrutunjay-kinagi/ragsearch/actions/workflows/ci.yml)
 
-`ragsearch` is a Python library for building Retrieval-Augmented Generation (RAG) applications that answer natural language questions over structured and unstructured data. It embeds your records, indexes them in a vector database (FAISS by default), retrieves the most relevant ones for a question, and asks an LLM for an answer grounded in those sources.
+`ragsearch` gives LLM agents search tools over your own files. Point it at a CSV, JSON or Parquet table, or a PDF, DOCX, HTML, Markdown or text document; it embeds and indexes the content, and an agent can then search it, read records in full and cite what it found. It also works as a classic Retrieval-Augmented Generation (RAG) library: `answer()` retrieves the relevant sources and has an LLM write a grounded, cited answer.
 
 > **Known issues:** a few features are still being fixed. See [Known limitations](./docs/troubleshooting.md#known-limitations) before you start.
 
+## Three ways to use it
+
+| You have | Use | Where |
+|---|---|---|
+| An agent you write yourself (Anthropic, OpenAI or a local model) | `engine.as_tools()`: tool definitions, a dispatcher, token budgets and usage tracking | [Use it as an agent tool](#use-it-as-an-agent-tool) |
+| An agent you don't write (Claude Code, Claude Desktop, other MCP clients) | `ragsearch-mcp ./file.csv`: the same tools over the Model Context Protocol | [Serving an index over MCP](./docs/mcp-server.md) |
+| An application that needs answers, not tools | `engine.search()` and `engine.answer()` | [Basic usage](#basic-usage) |
+
+```python
+import os
+from pathlib import Path
+
+from ragsearch import setup
+
+# Search only: no LLM client is built and no LLM key is needed.
+engine = setup(
+    Path("samples/quickstart/insurance_claims.csv"),
+    llm_provider=None,
+    embedding_api_key=os.environ["COHERE_API_KEY"],
+)
+toolkit = engine.as_tools(max_result_tokens=2000)
+
+tool_definitions = toolkit.anthropic_tools()  # or toolkit.openai_tools()
+result = toolkit.call("search", {"query": "Which claims involve water damage?", "top_k": 3})
+```
+
 ## What makes ragsearch different
 
-One library covers both structured data (CSV, JSON, Parquet) and unstructured documents (PDF, DOCX, HTML, text), behind the same `setup()` / `search()` / `answer()` calls. Every search result and every answer carries **citations** back to the source record, file and parser, so you can check what the model saw. It also ships an **evaluation harness** (regression gates you can run in CI) and **diagnostics** for ingestion, indexing, retrieval and generation, so you can see what happened inside a run.
+- **Built for agents.** Tool results are plain JSON and capped in size, so one call cannot flood the agent's context. Failures come back as error objects with a hint, so the agent can recover. Every call is counted: tokens, requests and estimated cost.
+- **One library for tables and documents.** Structured data and unstructured documents sit behind the same `setup()` call and the same tools.
+- **Citations everywhere.** Every result and every answer points back to the source record, file and parser, so you can check what the model saw.
+- **Measurable.** Retrieval can be scored (hit rate, MRR, tokens returned) without a single LLM call, and answers can be gated in CI. Diagnostics and observability events show what happened inside a run.
+- **Small.** No server to run and no framework to adopt: an in-memory FAISS index, an embedding cache on disk, and your choice of provider.
+
+## New in 0.3.0
+
+- **Agent toolkit:** `engine.as_tools()` with `search`, `get_record`, `describe_index` and `grep`, in Anthropic and OpenAI formats, with per-call and per-session budgets.
+- **Hybrid search:** semantic, keyword (BM25) and hybrid modes, so exact identifiers such as `CLM-1003` are found; weak results are flagged.
+- **SQL tool for tables:** `pip install 'ragsearch[sql]'` and `as_tools(include_sql=True)` let an agent filter, count and aggregate with one read-only `SELECT`.
+- **MCP server:** `pip install 'ragsearch[mcp]'` adds the `ragsearch-mcp` command.
+- **Search-only engines:** `setup(..., llm_provider=None)` needs no LLM key, and `llm_api_key` is optional for local providers.
+- **Evaluation:** retrieval metrics with no LLM calls, an agent evaluation harness with spending guards, and test cases generated from your own corpus.
+- **Better indexing:** numeric table columns are searchable, and documents are indexed by their text only.
+- **`llms.txt`:** a documentation index for coding agents.
+
+See the [CHANGELOG](./CHANGELOG.md) for details.
 
 ---
 
 ## Start here
 
-👉 **[Quickstart Guide](./docs/quickstart.md)**: build a working RAG system over a small insurance-claims file in a few minutes. You need `pip install ragsearch` and a [Cohere API key](https://dashboard.cohere.com/api-keys).
+👉 **[Quickstart Guide](./docs/quickstart.md)**: build a working system over a small insurance-claims file in a few minutes. You need `pip install ragsearch` and a [Cohere API key](https://dashboard.cohere.com/api-keys).
 
 Then explore:
-- 📖 [Dataset Analytics Cookbook](./docs/cookbook-dataset-analytics.md): end-to-end workflow examples with a Jupyter notebook.
+- 🤖 [Using ragsearch as an agent tool](./docs/agent-tools.md): complete tool loops for the Anthropic and OpenAI APIs, budgets, usage tracking and errors.
+- 🔌 [Serving an index over MCP](./docs/mcp-server.md): `ragsearch-mcp ./file.csv` gives Claude Code, Claude Desktop and other MCP clients the same tools.
 - 🔍 [API Reference & Cheat Sheet](./docs/reference-api-cheat-sheet.md): full parameter reference and usage patterns.
 - ❓ [Troubleshooting Guide](./docs/troubleshooting.md): common issues and how to solve them.
 - 📊 [Benchmark Interpretation](./docs/benchmark-interpretation.md): understanding evaluation results and metrics.
+- 📖 [Dataset Analytics Cookbook](./docs/cookbook-dataset-analytics.md): older end-to-end examples with a Jupyter notebook (being rewritten).
 
 ---
 
 ## Features
 - Structured (CSV/JSON/Parquet) and unstructured (PDF/DOCX/HTML/Markdown/text) ingestion through one `setup()` call.
+- An [agent toolkit](#use-it-as-an-agent-tool): `engine.as_tools()` exposes search to an LLM agent as tools, with token budgets, structured errors and usage tracking.
+- An [MCP server](./docs/mcp-server.md) (optional extra) that serves the same tools over stdio.
+- [Search-only engines](#retrieval-only-no-llm) that need no LLM, or `answer()` for grounded, cited answers.
+- Semantic, keyword (BM25) and hybrid search; for agents, also a `grep` tool and an opt-in read-only SQL tool over tables.
 - Citations on every search result and answer.
 - Pluggable providers: Cohere (default), OpenAI and [OpenAI-compatible servers](#openai-compatible-endpoints), Ollama, and local sentence-transformers embeddings.
 - FAISS for fast in-memory vector search. ChromaDB support is an optional extra and is being reworked (see [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
 - Built-in PDF, DOCX and HTML parsing (pypdf, python-docx, beautifulsoup4), included in the default install.
 - Incremental indexing: unchanged records reuse cached embeddings across runs.
-- Evaluation harness, diagnostics and observability events built in.
+- [Evaluation](#evaluation) for retrieval and answers, diagnostics and observability events built in.
 - A simple web interface and HTTP API.
 
 ## Installation
@@ -92,6 +141,14 @@ for result in results:
 # - excerpt: up to 200 chars of the matched chunk (for display; answer() sends the full chunk to the LLM)
 ```
 
+**Search modes.** `search()` ranks by embedding similarity by default. For an exact identifier or name, pass `mode="keyword"` (BM25 over the indexed text, no embedding request) or `mode="hybrid"` (both rankings, fused by rank):
+
+```python
+rag_engine.search("CLM-1003", top_k=3, mode="hybrid")
+```
+
+`setup(..., search_mode="hybrid")` makes a mode the default for `search()` and `answer()`. Keyword and hybrid results carry `matched_by` and their own score fields; see the [API cheat sheet](./docs/reference-api-cheat-sheet.md).
+
 ### Step 4: Generate a grounded answer
 
 ```python
@@ -130,6 +187,41 @@ Parser behavior:
 - The built-in parser handles `.txt`, `.md`, `.html`, `.htm`, `.pdf` and `.docx`. Other types raise `UnsupportedFileTypeError`.
 - Advanced: setting the `RAGSEARCH_LITEPARSE_CLI` environment variable to a CLI that accepts `<cli> --json <file>` and prints `{"documents": [...]}` or `{"text": ...}` makes ragsearch try it first, and fall back to the built-in parser if it fails. The official LiteParse CLI does not use this interface yet ([#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)).
 
+## Use it as an agent tool
+
+An agent is already an LLM, so it needs retrieval it can call rather than a second model writing the answer. `as_tools()` turns an engine into tools: `search`, `get_record` and `describe_index`, plus `grep` for exact substrings and patterns, such as part of an identifier or a quoted phrase.
+
+```python
+toolkit = rag_engine.as_tools(max_result_tokens=2000, max_calls=10)
+
+tool_definitions = toolkit.anthropic_tools()  # or toolkit.openai_tools()
+
+result = toolkit.call("search", {"query": "Which claims involve water damage?", "top_k": 3})
+for row in result["results"]:
+    print(row["record_id"], row["score"], row["fields"]["claim_id"])
+
+print(toolkit.usage["calls"], toolkit.usage["result_tokens"])
+```
+
+- The `search` tool is hybrid by default (meaning plus exact words); the model can pass `mode="keyword"` for an identifier or `mode="semantic"`. Each hit says how it matched (`matched_by`), and a result that looks weak is flagged (`weak_results`) with a hint to rephrase, switch mode or stop.
+- Results are plain JSON, and no call returns more than `max_result_tokens` estimated tokens. Longer values are cut, and the model can page through them with `get_record`.
+- Failures the model can act on (bad arguments, an unknown record, a used-up budget, a provider error) come back as `{"error": {"type", "message", "hint"}}` instead of raising.
+- `toolkit.usage`, `toolkit.call_log` and `toolkit.estimated_cost(...)` report what the agent's calls consumed.
+- `toolkit.anthropic_tool_results(response.content)` and `toolkit.openai_tool_messages(message.tool_calls)` run a model's tool calls and build the messages to send back.
+
+For a table, `as_tools(include_sql=True)` adds `query_table`: one read-only SQL `SELECT` over the table, so the agent can filter, count and aggregate exactly ("how many open home claims?"). It needs `pip install 'ragsearch[sql]'` (DuckDB) and runs each query in a sandbox with no file or network access, a row limit and a timeout; see [the guide](./docs/agent-tools.md#filters-counts-and-aggregates-with-sql).
+
+The [agent tools guide](./docs/agent-tools.md) has complete tool loops for the Anthropic and OpenAI APIs, and the budget, usage and error reference.
+
+For agents you do not write yourself, the same tools are available over the Model Context Protocol:
+
+```bash
+pip install 'ragsearch[mcp]'
+COHERE_API_KEY=... ragsearch-mcp /data/claims.csv
+```
+
+See [Serving an index over MCP](./docs/mcp-server.md) for client configuration. `ragsearch-mcp /data/claims.csv --sql` also serves the SQL tool (`pip install 'ragsearch[mcp,sql]'`).
+
 ## Diagnostics and incremental indexing
 
 Ingestion diagnostics: after `setup()`, `rag_engine.ingestion_diagnostics` reports per-file fields:
@@ -159,6 +251,7 @@ Observability events:
 - `rag_engine.observability_events` stores structured events emitted during indexing, retrieval and generation.
 - Retrieval events include `query`, `top_k`, `results_count`, `latency_ms`.
 - Generation events include `query`, `top_k`, `results_count`, `citations_count`, `latency_ms`.
+- Tool events (from `as_tools()`) include `tool`, `ok`, `error_type`, `result_tokens`, `latency_ms`.
 - Configure `observability_max_events` in `setup(...)` to cap retained in-memory events for long-lived processes.
 
 ## Retrieval quality hooks
@@ -204,6 +297,28 @@ summary = run_regression_gates(
 print(summary["pass"], summary["passed_cases"], summary["failed_cases"])
 ```
 
+Those gates only check that results and citations came back. To measure whether the **right** records come back, use `run_retrieval_eval(...)`. Each case says what a correct result contains (`expected_text`, matched ignoring case and whitespace) or which record it is (`expected_record_ids`). It calls `search()` only, so a run makes no LLM requests.
+
+```python
+from ragsearch.evaluation import RetrievalThresholds, run_retrieval_eval
+
+retrieval = run_retrieval_eval(
+    rag_engine,
+    cases,
+    RetrievalThresholds(min_hit_rate=1.0),
+    k_values=(1, 3),
+)
+
+print(retrieval["pass"], retrieval["hit_rate"], retrieval["mrr"], retrieval["mean_result_tokens"])
+```
+
+- `hit_rate`: for each k, the share of cases with a correct result in the top k.
+- `mrr`: the mean of 1/rank of the first correct result (0 when there is none).
+- `mean_result_tokens`: the estimated tokens of the results per query, which is what an agent reading them pays for.
+- `missed_queries`, and per-case `first_hit_rank`, `retrieved_record_ids` and `latency_ms`, show where retrieval fails.
+
+Use it to compare chunking settings, embedding models or rerankers on your own questions before changing a default.
+
 Evaluation CLI, with the engine factory in [`samples/quickstart/build_engine.py`](./samples/quickstart/build_engine.py):
 
 ```bash
@@ -212,6 +327,36 @@ PYTHONPATH=samples/quickstart python -m ragsearch.evaluation \
     --cases samples/quickstart/eval_cases.json \
     --summary-only
 ```
+
+Add `--retrieval` for the retrieval metrics, with optional `--k 1,3,5`, `--min-hit-rate`, `--min-mrr` and `--mode semantic|keyword|hybrid`:
+
+```bash
+PYTHONPATH=samples/quickstart python -m ragsearch.evaluation \
+    --engine-factory build_engine.build_engine \
+    --cases samples/quickstart/eval_cases.json \
+    --retrieval --min-hit-rate 1.0 --summary-only
+```
+
+### Evaluating an agent
+
+`run_retrieval_eval` measures the search results. To measure an agent using the [tools](./docs/agent-tools.md), `ragsearch.agent_eval.run_agent_eval(engine, tasks, model, ...)` runs each task through a model in a tool loop and reports the task success rate, turns, tool calls, tool error rate, tokens and an estimated cost. A task is a `question` plus expectations: `expected_text` in the final answer, `expected_record_ids` returned by a tool call, `expected_tools`, `forbidden_tools`, `max_tool_calls`.
+
+```python
+from ragsearch.agent_eval import ScriptedModel, run_agent_eval
+
+tasks = [{"question": "Why was the windshield claim denied?", "expected_text": "no glass coverage"}]
+model = ScriptedModel([
+    {"tool": "search", "arguments": {"query": "{question}"}},
+    "CLM-1003 was denied: the policy has no glass coverage.",
+])
+
+report = run_agent_eval(rag_engine, tasks, model)
+print(report["pass"], report["task_success_rate"], report["mean_turns"], report["tool_error_rate"])
+```
+
+`ScriptedModel` replays fixed tool calls, so this runs offline and costs nothing. `AnthropicMessagesModel(model=...)` and `OpenAIChatCompletionsModel(model=...)` run a real model: you name the model, the key is read from an environment variable, and the run does not start without a spending limit (`max_cost_usd` with your prices per million tokens, or `max_total_tokens`).
+
+`ragsearch.eval_generation.generate_eval_cases(engine, n=20, seed=0)` writes cases for you: it samples records and asks an LLM for a question and a short answer for each. Synthetic questions are easier than real ones, so read them before relying on them. See [Evaluating an agent that uses ragsearch](./docs/agent-evaluation.md).
 
 ## Web interface and HTTP API
 
@@ -233,6 +378,20 @@ HTTP API:
 > **Security:** the server has **no authentication**. Binding it to another interface, e.g. `rag_engine.run(host="0.0.0.0")`, lets anyone who can reach the port call `/answer` (spending your LLM and embedding API credits) and read your indexed data through `/query`, `/answer` and `/data-info`. `run()` logs a warning when you do this. Keep the default `127.0.0.1` unless you need network access, and then put an authenticating reverse proxy in front. `run()` uses Flask's development server, which Flask says not to use in production ([Flask docs](https://flask.palletsprojects.com/en/stable/deploying/)); production serving is planned in [#98](https://github.com/mrutunjay-kinagi/ragsearch/issues/98).
 
 ## Advanced usage
+
+### Retrieval only: no LLM
+
+If you only need `search()`, for example because an agent or your own code writes the answer, pass `llm_provider=None`. No LLM client is created and no LLM key is needed. The embedding provider still needs its key, in `embedding_api_key`:
+
+```python
+search_engine = setup(data_path, llm_provider=None, embedding_api_key=os.environ["COHERE_API_KEY"])
+
+print(search_engine.search("Which claims involve water damage?", top_k=1)[0]["citation"])
+```
+
+With a local embedding model, no key is needed at all: `setup(data_path, llm_provider=None, embedding_provider="sentence_transformers")` (requires `pip install sentence-transformers`).
+
+On a retrieval-only engine, `answer()` raises `LLMNotConfiguredError`, and the HTTP `/answer` route returns status 501.
 
 ### Changing the embedding model
 
@@ -295,13 +454,14 @@ mixed_engine = setup(
 )
 ```
 
-When the providers differ and `embedding_api_key` is missing, `setup()` raises a `ValueError` instead of sending your OpenAI key to Cohere. The one exception is an LLM provider that needs no key (`ollama`): `llm_api_key` is then still used for the embedding provider, with a `DeprecationWarning`. Pass `embedding_api_key` instead, because this fallback will be removed.
+When the providers differ and `embedding_api_key` is missing, `setup()` raises a `ValueError` instead of sending your OpenAI key to Cohere. The one exception is an LLM provider that needs no key (`ollama`): if you pass `llm_api_key` anyway, it is still used for the embedding provider, with a `DeprecationWarning`. Pass `embedding_api_key` instead, because this fallback will be removed.
 
-**Fully local with Ollama** (requires `pip install ollama` and a running [Ollama](https://ollama.com) server with the models pulled, e.g. `ollama pull llama3.1` and `ollama pull nomic-embed-text`). `setup()` still requires an `llm_api_key` argument even though Ollama doesn't use one, so pass any placeholder. Making it optional is tracked in [#79](https://github.com/mrutunjay-kinagi/ragsearch/issues/79).
+`llm_api_key` is required for `cohere` and `openai`. Without it, `setup()` raises a `ValueError` before contacting any provider.
+
+**Fully local with Ollama** (requires `pip install ollama` and a running [Ollama](https://ollama.com) server with the models pulled, e.g. `ollama pull llama3.1` and `ollama pull nomic-embed-text`). Ollama needs no API key, so `llm_api_key` is left out.
 ```python
 ollama_engine = setup(
     data_path,
-    "not-used-by-ollama",  # placeholder: llm_api_key is currently required (#79)
     llm_provider="ollama",
     llm_model_name="llama3.1",
     embedding_provider="ollama",
@@ -369,7 +529,7 @@ Edit `index.html` in `libs/ragsearch/templates` to adjust the UI layout.
 - **`ModelNotFoundError: Cohere embedding model '...' is not available`** (or `chat model`): the provider does not recognise the model name, or has retired it. Set `embedding_model_name` or `llm_model_name` (whichever the message names) to a current model from [Cohere's model list](https://docs.cohere.com/docs/models).
 - **`AssertionError: d == self.d`**: vector dimensions are normally inferred automatically. If this appears with a custom provider, check that your embed response contains consistent numeric vectors in `response.embeddings`.
 - **`ValueError: Embedding response must contain an 'embeddings' attribute`**: your custom embedding model does not follow the embedding contract; return an object with an `embeddings` sequence.
-- **DOCX content missing / scanned PDF gives `NoDataFoundError`**: with the built-in parser, DOCX files are read paragraphs-only, so tables are skipped, and PDFs without a text layer yield no text because there is no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). Convert table-heavy DOCX files to PDF or text, and OCR scans before ingesting.
+- **DOCX content missing / scanned PDF gives `NoDataFoundError`**: with the built-in parser, DOCX text boxes, headers and footers are not read (paragraphs and tables are), and PDFs without a text layer yield no text because there is no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). Convert table-heavy DOCX files to PDF or text, and OCR scans before ingesting.
 
 ### Parser pipeline troubleshooting
 
@@ -400,9 +560,13 @@ poetry install
 poetry run pytest
 ```
 
-The ChromaDB tests are skipped unless the extra is installed: `poetry install --extras chromadb`. CI (`.github/workflows/ci.yml`) runs the suite on Python 3.10–3.14, once more with the chromadb extra, builds the docs, and installs the built wheel into a clean environment to run the quickstart offline on a CSV, a PDF and a DOCX. It never calls real provider APIs.
+The ChromaDB tests are skipped unless the extra is installed: `poetry install --extras chromadb`. The same goes for the MCP server and SQL tool tests: `poetry install --extras "mcp sql"`. CI (`.github/workflows/ci.yml`) runs the suite on Python 3.10–3.14, once more with the chromadb extra, builds the docs, and installs the built wheel into a clean environment to run the quickstart offline on a CSV, a PDF and a DOCX. It never calls real provider APIs.
 
 Changes are recorded in [CHANGELOG.md](./CHANGELOG.md).
+
+## For coding agents
+
+[llms.txt](./llms.txt) is a short index of this project's documentation for LLM agents, in the [llmstxt.org](https://llmstxt.org) format: a summary of the library, then links to the Markdown source of each guide with a one-line description. The docs build copies it to the root of the documentation site.
 
 ## Contributing
 Contributions are welcome: open an issue, a feature request, or a pull request.

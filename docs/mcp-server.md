@@ -1,0 +1,153 @@
+# Serving an index over MCP
+
+`ragsearch-mcp` indexes one file and serves search tools to any [Model Context Protocol](https://modelcontextprotocol.io) client, such as Claude Code or Claude Desktop. Use it when the agent is a program you do not write yourself. If your own code calls a model API, use the [agent toolkit](./agent-tools.md) directly; the MCP server is a thin layer over it and offers the same tools.
+
+## Install
+
+```bash
+pip install 'ragsearch[mcp]'
+```
+
+The extra installs version 2 of the `mcp` package.
+
+## Run
+
+```bash
+COHERE_API_KEY=... ragsearch-mcp /data/claims.csv
+```
+
+The command indexes the file, then speaks MCP on stdin and stdout until the client disconnects. A client normally starts it for you (see below). Logs and errors go to stderr.
+
+By default the server is retrieval-only: it builds no LLM client and needs only the embedding provider's key. It offers four tools:
+
+| Tool | What it does |
+|------|--------------|
+| `search(query, top_k, mode)` | Hybrid search by default (`mode`: `hybrid`, `keyword` or `semantic`); each result has a `record_id`. `--search-mode` sets the default |
+| `get_record(record_id, field, offset)` | Read one record in full, paging through long text |
+| `describe_index()` | What is indexed: source, kind, size, fields |
+| `grep(pattern, field, ignore_case, regex, max_matches)` | Find an exact string (an identifier, a code, a phrase); no embedding request |
+
+Results, the per-call token cap and the error objects are described in the [agent tools guide](./agent-tools.md). A tool error is returned with `isError` set and the error object as its content, so the model can read the hint and recover.
+
+### No API key at all
+
+With a local embedding model nothing leaves the machine:
+
+```bash
+pip install sentence-transformers
+ragsearch-mcp /data/handbook.pdf --embedding-provider sentence_transformers
+```
+
+or, with a running Ollama server, `--embedding-provider ollama --embedding-model nomic-embed-text`.
+
+## Connect a client
+
+**Claude Code**
+
+```bash
+claude mcp add claims --env COHERE_API_KEY=your-key -- \
+  ragsearch-mcp /data/claims.csv --name-prefix claims_ --embeddings-dir /data/.ragsearch-cache
+```
+
+**Claude Desktop and other clients that read an `mcpServers` configuration**
+
+```json
+{
+  "mcpServers": {
+    "claims": {
+      "command": "ragsearch-mcp",
+      "args": ["/data/claims.csv", "--name-prefix", "claims_", "--embeddings-dir", "/data/.ragsearch-cache"],
+      "env": {"COHERE_API_KEY": "your-key"}
+    }
+  }
+}
+```
+
+Use absolute paths: a client starts the server in a working directory of its own choosing. For the same reason pass `--embeddings-dir`; without it the embedding cache goes to `./embeddings` under that directory, and the file may be embedded again on each start. If `ragsearch-mcp` is installed in a virtual environment, give the full path to the command.
+
+To serve several files, add one server entry per file, each with its own `--name-prefix`.
+
+## Options
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `data_path` | | File to index: CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text |
+| `--engine-factory module.function` | | Instead of `data_path`: a function that returns a ready engine |
+| `--embedding-provider` | `cohere` | `cohere`, `openai`, `ollama` or `sentence_transformers` |
+| `--embedding-model` | provider default | Embedding model name |
+| `--embedding-base-url` | | OpenAI-compatible or Ollama server URL |
+| `--embedding-api-key-env` | see below | Environment variable holding the embedding key |
+| `--embeddings-dir` | `./embeddings` | Embedding cache directory |
+| `--llm-provider` | `none` | `cohere`, `openai` or `ollama` adds the `answer` tool |
+| `--llm-model`, `--llm-base-url`, `--llm-api-key-env` | | As for embeddings |
+| `--name-prefix` | | Prefix for tool names, for example `claims_` |
+| `--description` | | One sentence on what the data is, shown to the model |
+| `--max-result-tokens` | 2000 | Cap on the estimated tokens of one tool result |
+| `--max-top-k` | 20 | Largest `top_k` a search may use |
+| `--full-source-paths` | off | Report full source paths instead of file names |
+| `--no-grep` | off | Do not offer the `grep` tool |
+| `--sql` | off | Tables only: also offer `query_table`, a read-only SQL tool. Needs `pip install 'ragsearch[sql]'` |
+| `--server-name` | `ragsearch` | Name the server reports to the client |
+| `--verbose` | off | Log progress, and usage totals on exit, to stderr |
+
+### API keys
+
+Keys are read from environment variables only, so they do not appear in process listings or shell history. By default the server reads `COHERE_API_KEY` for Cohere and `OPENAI_API_KEY` for OpenAI. `--embedding-api-key-env NAME` and `--llm-api-key-env NAME` name a different variable.
+
+### The `answer` tool
+
+`--llm-provider cohere` (or `openai`, `ollama`) adds `answer(query, top_k)`, which has ragsearch's own LLM write a cited answer. Most agents do not need it: they read the search results and write the answer themselves, and each `answer` call costs an extra LLM request.
+
+### The `query_table` tool (SQL)
+
+For a CSV, JSON or Parquet file, `--sql` adds `query_table(sql)`, which runs one read-only SQL query over the table so the agent can filter, count, sort and aggregate exactly:
+
+```bash
+pip install 'ragsearch[mcp,sql]'
+COHERE_API_KEY=... ragsearch-mcp /data/claims.csv --sql
+```
+
+The table is named `data`; the tool description lists its columns and types. Only a single `SELECT` over that table is accepted, and it runs in a sandbox with no file or network access, a row limit and a 10 second timeout. The model can read every column of the table through this tool, so leave it off if the file holds data the agent's user must not see. The checks are described in the [agent tools guide](./agent-tools.md).
+
+`--sql` with a document (PDF, DOCX, HTML, Markdown, text), or without the extra installed, is a startup error.
+
+## A custom engine
+
+For a custom chunking strategy, a reranker or anything else `setup()` accepts, write a function that returns the engine and name it:
+
+```python
+# my_index.py
+import os
+from pathlib import Path
+
+from ragsearch import setup
+
+
+def build_engine():
+    return setup(
+        Path("/data/claims.csv"),
+        llm_provider=None,
+        embedding_api_key=os.environ["COHERE_API_KEY"],
+        embeddings_dir="/data/.ragsearch-cache",
+    )
+```
+
+```bash
+ragsearch-mcp --engine-factory my_index.build_engine
+```
+
+The module must be importable (on `PYTHONPATH` or installed). The `answer` tool is offered when the engine has an LLM client. `--sql` works with a factory too.
+
+To embed the server in your own program, `ragsearch.mcp_server.build_server(toolkit)` returns the `mcp` low-level `Server` for a toolkit, and `serve_stdio(toolkit)` runs it.
+
+## Startup errors
+
+If the server cannot start (missing file, missing key, missing extra), it prints one line beginning `ragsearch-mcp:` to stderr and exits with status 2. Clients usually show this in their MCP server log.
+
+## Limits
+
+- One file per server, as with `setup()`.
+- Stdio transport only; there is no HTTP transport or authentication.
+- The file is indexed at startup. A large file with a remote embedding provider delays the first tool listing; the embedding cache makes later starts fast.
+- The toolkit's session budgets (`max_calls`, `max_total_result_tokens`) are not exposed as options, because a server process outlives a single conversation. The per-call cap applies.
+- ChromaDB mode is not supported ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).

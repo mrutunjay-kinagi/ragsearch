@@ -65,6 +65,55 @@ jobs:
       - name: Run tests (includes the ChromaDB strict xfails for #76)
         run: poetry run pytest -rsx
 
+  tests-mcp:
+    name: Tests with the mcp extra
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Poetry
+        run: pipx install "poetry==${POETRY_VERSION}"
+      - name: Install dependencies with the mcp extra
+        run: |
+          poetry env use "${{ steps.python.outputs.python-path }}"
+          poetry install --no-interaction --extras mcp
+      - name: Run tests (includes the MCP server tests, #145)
+        run: poetry run pytest -rsx
+
+  tests-sql:
+    # The read-only guarantees of the SQL tool (#148) are tested against the locked DuckDB itself,
+    # on the oldest and newest supported Python as well as the default one. The mcp extra is
+    # installed too, so the `ragsearch-mcp --sql` tests run.
+    name: Tests with the sql extra (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install Poetry
+        run: pipx install "poetry==${POETRY_VERSION}"
+      - name: Install dependencies with the sql and mcp extras
+        run: |
+          poetry env use "${{ steps.python.outputs.python-path }}"
+          poetry install --no-interaction --extras "sql mcp"
+      - name: The extras are importable (so their tests are not skipped)
+        run: poetry run python -c "import duckdb, mcp; print('duckdb', duckdb.__version__)"
+      - name: Run tests (includes the SQL tool tests, #148)
+        run: poetry run pytest -rsx
+
   docs:
     name: Docs build
     runs-on: ubuntu-latest
