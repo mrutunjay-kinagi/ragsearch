@@ -1,6 +1,6 @@
 # ADR-0013: Hybrid search, a keyword index beside the embeddings, and a weak-result signal
 
-- Status: proposed
+- Status: accepted (2026-12-07). Implemented in 0.3.0.
 - Date: 2026-12-07
 - Related issues: #150
 

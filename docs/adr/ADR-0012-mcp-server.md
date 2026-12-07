@@ -1,6 +1,6 @@
 # ADR-0012: MCP server over the agent toolkit
 
-- Status: proposed
+- Status: accepted (2026-12-07). Implemented in 0.3.0.
 - Date: 2026-12-07
 - Related issues: #145, #139, #79
 

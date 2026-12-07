@@ -1,6 +1,6 @@
 # ADR-0011: Agent toolkit, the engine as LLM tools with budgets and usage tracking
 
-- Status: proposed
+- Status: accepted (2026-12-07). Implemented in 0.3.0.
 - Date: 2026-12-07
 - Related issues: #139, #152
 
