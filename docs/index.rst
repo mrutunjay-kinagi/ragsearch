@@ -13,6 +13,7 @@ Start with the :doc:`quickstart`; the project overview lives in the
    quickstart
    agent-tools
    mcp-server
+   agent-evaluation
    cookbook-dataset-analytics
    INDEX
 
@@ -41,6 +42,7 @@ Start with the :doc:`quickstart`; the project overview lives in the
    adr/ADR-0011-agent-toolkit
    adr/ADR-0012-mcp-server
    adr/ADR-0013-hybrid-search
+   adr/ADR-0014-agent-evaluation
 
 
 Indices and tables

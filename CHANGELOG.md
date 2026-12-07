@@ -25,6 +25,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `docs/agent-tools.md` and ADR-0013.
   ([#150](https://github.com/mrutunjay-kinagi/ragsearch/issues/150))
 
+- **Agent evaluation harness.** `ragsearch.agent_eval.run_agent_eval(target, tasks, model, ...)` runs
+  each task through a model in a tool loop over the agent toolkit and reports the task success
+  rate, mean turns and tool calls, tool error rate, tokens as reported by the provider, and an
+  estimated cost from prices you pass per million tokens. A task is a `question` with any of
+  `expected_text`, `expected_record_ids`, `expected_tools`, `forbidden_tools` and `max_tool_calls`.
+  `AnthropicMessagesModel` and `OpenAIChatCompletionsModel` run a real model (the SDK is imported
+  only when used, the key comes from an environment variable, and you name the model);
+  `ScriptedModel` replays fixed tool calls offline. A provider run does not start without
+  `max_cost_usd` or `max_total_tokens` (or `allow_unguarded=True`); the limit is checked before
+  every model request and a stopped run is reported as stopped. CLI:
+  `python -m ragsearch.agent_eval` (also `python -m ragsearch.evaluation agent`), with thresholds
+  and exit codes for CI. No new dependencies, no shipped model ids or prices. The provider adapters
+  are tested against stand-in clients only. See
+  [Evaluating an agent that uses ragsearch](./docs/agent-evaluation.md) and ADR-0014.
+  ([#151](https://github.com/mrutunjay-kinagi/ragsearch/issues/151))
+
+- **Synthetic evaluation cases.** `ragsearch.eval_generation.generate_eval_cases(engine,
+  llm_client=None, n=20, seed=0)` samples records across the index, asks an LLM for a question and
+  a short answer for each, and returns cases that `run_retrieval_eval` and `run_agent_eval` read.
+  LLM requests are capped and counted; unusable replies are skipped and counted by reason. CLI:
+  `python -m ragsearch.eval_generation --output cases.json` (also
+  `python -m ragsearch.evaluation generate`). Synthetic questions are easier than real ones and
+  need review by a person.
+  ([#151](https://github.com/mrutunjay-kinagi/ragsearch/issues/151))
+
 ## [0.3.0]
 
 "Agent tools": an LLM agent can use a ragsearch index as tools. Highlights: `engine.as_tools()` gives

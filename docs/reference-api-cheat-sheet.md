@@ -304,6 +304,55 @@ A result is correct when it contains any `expected_text` phrase (a string or a l
 
 CLI: `python -m ragsearch.evaluation --engine-factory module.factory --cases cases.json --retrieval [--k 1,3,5] [--min-hit-rate 0.9] [--min-mrr 0.5] [--mode semantic|keyword|hybrid] [--summary-only]`.
 
+### `run_agent_eval(target, tasks, model, ...)`
+
+Run each task through a model in a tool loop over the agent toolkit. Full guide: [Evaluating an agent that uses ragsearch](./agent-evaluation.md).
+
+```python
+from ragsearch.agent_eval import AgentEvalThresholds, AnthropicMessagesModel, run_agent_eval
+
+report = run_agent_eval(
+    engine,                                   # or a RagSearchToolkit, or a callable returning one
+    tasks=[{"question": "Why was the windshield claim denied?", "expected_text": "no glass coverage"}],
+    model=AnthropicMessagesModel(model="<model id>"),   # reads ANTHROPIC_API_KEY; no default model
+    max_cost_usd=0.50, input_per_million=..., output_per_million=...,   # your model's current prices
+    thresholds=AgentEvalThresholds(min_success_rate=0.8, max_tool_error_rate=0.2),
+)
+```
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `target` | required | An engine, a `RagSearchToolkit`, or a callable returning a toolkit. Each task gets fresh usage |
+| `tasks` | required | Dicts with `question` (or `query`) and any of `expected_text`, `expected_record_ids`, `expected_tools`, `forbidden_tools`, `max_tool_calls` |
+| `model` | required | `AnthropicMessagesModel(model, client=None, api_key_env="ANTHROPIC_API_KEY", max_tokens=4096, request_options=None)`, `OpenAIChatCompletionsModel(model, client=None, api_key_env="OPENAI_API_KEY", base_url=None, max_completion_tokens=None, system_role="system", request_options=None)`, `ScriptedModel(script, scripts=None, tokens_per_request=None)`, or an `AgentModel` subclass |
+| `thresholds` | `AgentEvalThresholds(0.0, 1.0)` | `min_success_rate`, `max_tool_error_rate` |
+| `system_prompt` | `DEFAULT_SYSTEM_PROMPT` | Instructions for the agent under test |
+| `max_turns` | `8` | Model requests per task |
+| `max_cost_usd`, `max_total_tokens` | `None` | Run-wide spending limit, checked before each model request. A provider run needs one |
+| `allow_unguarded` | `False` | Run a provider model with no limit |
+| `input_per_million`, `output_per_million` | `None` | USD per million tokens, for `estimated_cost` and `max_cost_usd` |
+| `toolkit_options` | `None` | Options for `engine.as_tools()` when `target` is an engine |
+| `max_consecutive_errors` | `3` | Stop the run after this many tasks in a row end with a provider error |
+
+**Returns** `model`, `system_prompt`, `total_tasks`, `tasks_run`, `tasks_not_run`, `passed_tasks`, `failed_tasks`, `task_success_rate`, `mean_turns`, `mean_tool_calls`, `tool_calls`, `tool_errors`, `tool_error_rate`, `tool_result_tokens`, `model_requests`, `input_tokens`, `output_tokens`, `total_tokens`, `tokens_estimated`, `embedding_requests`, `toolkit_llm_requests`, `estimated_cost` (`{input, output, total}` or `None`), `prices_per_million`, `stop_reasons`, `guards`, `stopped`, `stopped_reason`, `failed_questions`, `thresholds`, `pass`, and `results`: one record per task with `question`, `passed`, `stop_reason` (`answered`, `max_turns`, `budget_exhausted`, `cost_guard`, `error`), `expectations`, `answer`, `turns`, `tool_calls` (`turn`, `name`, `arguments`, `error_type`, `result_tokens`), `tool_call_count`, `tool_errors`, `tool_result_tokens`, `retrieved_record_ids`, `input_tokens`, `output_tokens`, `tokens_estimated`, `estimated_cost`, `provider_stop_reason`, `latency_ms`, and `error` when a request raised.
+
+CLI: `python -m ragsearch.agent_eval --engine-factory module.factory --cases tasks.json --provider anthropic|openai|scripted [--model ID] [--script script.json] [--max-cost-usd 0.5 --input-price P --output-price P | --max-total-tokens N | --no-spending-guard] [--max-turns 8] [--min-success-rate 0.8] [--max-tool-error-rate 0.2] [--output report.json] [--summary-only]`. Exit codes: 0 pass, 1 thresholds not met, 3 run stopped by a guard. `python -m ragsearch.evaluation agent ...` is the same command.
+
+### `generate_eval_cases(engine, llm_client=None, n=20, seed=0, ...)`
+
+Ask an LLM to write a question and a short answer for sampled records. One LLM request per attempted record, at most `max_llm_requests` (default `2 * n`). Synthetic questions are easier than real ones: review them.
+
+```python
+from ragsearch.eval_generation import generate_eval_cases
+
+generated = generate_eval_cases(engine, n=20, seed=0)   # llm_client=... for a retrieval-only engine
+generated["cases"]   # [{"query": ..., "expected_text": ..., "expected_record_ids": [...]}, ...]
+```
+
+Other options: `max_llm_requests`, `min_passage_chars=80`, `max_passage_chars=4000`, `max_answer_chars=200`, `drop_leaky=True`, `prompt_template`. **Returns** `cases`, `requested`, `generated`, `eligible_records`, `llm_requests`, `estimated_input_tokens`, `estimated_output_tokens`, `skipped` (`llm_error`, `parse_failed`, `answer_not_in_passage`, `answer_too_long`, `leaks_answer`, `duplicate`) and `seed`.
+
+CLI: `python -m ragsearch.eval_generation --engine-factory module.factory --output cases.json [--n 20] [--seed 0] [--max-llm-requests N] [--llm-factory module.function] [--keep-leaky] [--force]`. `python -m ragsearch.evaluation generate ...` is the same command.
+
 ---
 
 ## Engine Attributes
