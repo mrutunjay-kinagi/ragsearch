@@ -533,6 +533,7 @@ def test_description_gives_the_table_name_and_the_columns_with_types(claims):
     description = claims.as_tools(include_sql=True).specs[-1].description
 
     assert "The table is named data and has 6 rows" in description
+    assert "write FROM data, not the file name" in description
     assert (
         'Columns: claim_id VARCHAR, "claim type" VARCHAR, status VARCHAR, amount BIGINT, score DOUBLE, '
         "filed TIMESTAMP_NS, description VARCHAR."
