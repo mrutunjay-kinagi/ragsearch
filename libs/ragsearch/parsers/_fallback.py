@@ -18,6 +18,41 @@ def _missing_dependency(package: str, file_kind: str) -> str:
     )
 
 
+
+def _docx_block_lines(parent, container) -> Iterator[str]:
+    """Text of the paragraphs and tables directly inside ``container``, in document order.
+
+    A table row becomes one line, its cells joined by `` | ``. A merged cell is read once, and a
+    table inside a cell is read as part of that cell.
+    """
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    for child in container.iterchildren():
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "p":
+            yield Paragraph(child, parent).text
+        elif tag == "tbl":
+            for row in Table(child, parent).rows:
+                cells, seen = [], set()
+                for cell in row.cells:
+                    if id(cell._tc) in seen:  # a horizontally merged cell is repeated per column
+                        continue
+                    seen.add(id(cell._tc))
+                    cell_text = " ".join(
+                        line.strip() for line in _docx_block_lines(cell, cell._tc) if line.strip()
+                    )
+                    if cell_text:
+                        cells.append(cell_text)
+                if cells:
+                    yield " | ".join(cells)
+
+
+def _docx_lines(document) -> Iterator[str]:
+    """The text of a DOCX body: paragraphs and tables in the order they appear (#83)."""
+    yield from _docx_block_lines(document, document.element.body)
+
+
 class FallbackParser:
     """Built-in pure-Python document parser (the default for unstructured files)."""
 
@@ -98,7 +133,7 @@ class FallbackParser:
 
             try:
                 document = docx.Document(str(path))
-                text = "\n".join(paragraph.text for paragraph in document.paragraphs).strip()
+                text = "\n".join(_docx_lines(document)).strip()
             except Exception as exc:
                 raise ParseCorruptError(f"Failed to parse DOCX file: {path}", cause=exc) from exc
 

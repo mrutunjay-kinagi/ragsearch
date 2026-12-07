@@ -137,6 +137,11 @@ model; numeric table columns are indexed; documents are indexed by their text on
 
 ### Fixed
 
+- **DOCX tables are indexed.** The built-in DOCX parser read paragraphs only, so a document that keeps its
+  content in tables (forms, intake sheets) was indexed almost empty, without a warning. Tables are now read
+  in document order with the paragraphs: one line per row, cells joined by ` | `, merged cells once, nested
+  tables included. Text boxes, headers and footers are still not read; scanned PDFs still need OCR (#83).
+
 - **`setup()` accepts the data path as text.** `setup("claims.csv")` raised `TypeError: data_path must be
   Path object, got str`; a `str` or any `os.PathLike` now works as well as a `pathlib.Path`.
 
