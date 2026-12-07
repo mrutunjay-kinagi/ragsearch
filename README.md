@@ -2,39 +2,81 @@
 
 [![CI](https://github.com/mrutunjay-kinagi/ragsearch/actions/workflows/ci.yml/badge.svg)](https://github.com/mrutunjay-kinagi/ragsearch/actions/workflows/ci.yml)
 
-`ragsearch` is a Python library for building Retrieval-Augmented Generation (RAG) applications that answer natural language questions over structured and unstructured data. It embeds your records, indexes them in a vector database (FAISS by default), retrieves the most relevant ones for a question, and asks an LLM for an answer grounded in those sources.
+`ragsearch` gives LLM agents search tools over your own files. Point it at a CSV, JSON or Parquet table, or a PDF, DOCX, HTML, Markdown or text document; it embeds and indexes the content, and an agent can then search it, read records in full and cite what it found. It also works as a classic Retrieval-Augmented Generation (RAG) library: `answer()` retrieves the relevant sources and has an LLM write a grounded, cited answer.
 
 > **Known issues:** a few features are still being fixed. See [Known limitations](./docs/troubleshooting.md#known-limitations) before you start.
 
+## Three ways to use it
+
+| You have | Use | Where |
+|---|---|---|
+| An agent you write yourself (Anthropic, OpenAI or a local model) | `engine.as_tools()`: tool definitions, a dispatcher, token budgets and usage tracking | [Use it as an agent tool](#use-it-as-an-agent-tool) |
+| An agent you don't write (Claude Code, Claude Desktop, other MCP clients) | `ragsearch-mcp ./file.csv`: the same tools over the Model Context Protocol | [Serving an index over MCP](./docs/mcp-server.md) |
+| An application that needs answers, not tools | `engine.search()` and `engine.answer()` | [Basic usage](#basic-usage) |
+
+```python
+import os
+from pathlib import Path
+
+from ragsearch import setup
+
+# Search only: no LLM client is built and no LLM key is needed.
+engine = setup(
+    Path("samples/quickstart/insurance_claims.csv"),
+    llm_provider=None,
+    embedding_api_key=os.environ["COHERE_API_KEY"],
+)
+toolkit = engine.as_tools(max_result_tokens=2000)
+
+tool_definitions = toolkit.anthropic_tools()  # or toolkit.openai_tools()
+result = toolkit.call("search", {"query": "Which claims involve water damage?", "top_k": 3})
+```
+
 ## What makes ragsearch different
 
-One library covers both structured data (CSV, JSON, Parquet) and unstructured documents (PDF, DOCX, HTML, text), behind the same `setup()` / `search()` / `answer()` calls. Every search result and every answer carries **citations** back to the source record, file and parser, so you can check what the model saw. It also ships an **evaluation harness** (regression gates you can run in CI) and **diagnostics** for ingestion, indexing, retrieval and generation, so you can see what happened inside a run.
+- **Built for agents.** Tool results are plain JSON and capped in size, so one call cannot flood the agent's context. Failures come back as error objects with a hint, so the agent can recover. Every call is counted: tokens, requests and estimated cost.
+- **One library for tables and documents.** Structured data and unstructured documents sit behind the same `setup()` call and the same tools.
+- **Citations everywhere.** Every result and every answer points back to the source record, file and parser, so you can check what the model saw.
+- **Measurable.** Retrieval can be scored (hit rate, MRR, tokens returned) without a single LLM call, and answers can be gated in CI. Diagnostics and observability events show what happened inside a run.
+- **Small.** No server to run and no framework to adopt: an in-memory FAISS index, an embedding cache on disk, and your choice of provider.
+
+## New in 0.3.0
+
+- **Agent toolkit:** `engine.as_tools()` with `search`, `get_record` and `describe_index`, in Anthropic and OpenAI formats, with per-call and per-session budgets.
+- **MCP server:** `pip install 'ragsearch[mcp]'` adds the `ragsearch-mcp` command.
+- **Search-only engines:** `setup(..., llm_provider=None)` needs no LLM key, and `llm_api_key` is optional for local providers.
+- **Retrieval evaluation** with no LLM calls.
+- **Better indexing:** numeric table columns are searchable, and documents are indexed by their text only.
+
+See the [CHANGELOG](./CHANGELOG.md) for details.
 
 ---
 
 ## Start here
 
-👉 **[Quickstart Guide](./docs/quickstart.md)**: build a working RAG system over a small insurance-claims file in a few minutes. You need `pip install ragsearch` and a [Cohere API key](https://dashboard.cohere.com/api-keys).
+👉 **[Quickstart Guide](./docs/quickstart.md)**: build a working system over a small insurance-claims file in a few minutes. You need `pip install ragsearch` and a [Cohere API key](https://dashboard.cohere.com/api-keys).
 
 Then explore:
-- 📖 [Dataset Analytics Cookbook](./docs/cookbook-dataset-analytics.md): end-to-end workflow examples with a Jupyter notebook.
-- 🤖 [Using ragsearch as an agent tool](./docs/agent-tools.md): give Claude, GPT or a local model search tools over your data, with budgets and usage tracking.
+- 🤖 [Using ragsearch as an agent tool](./docs/agent-tools.md): complete tool loops for the Anthropic and OpenAI APIs, budgets, usage tracking and errors.
 - 🔌 [Serving an index over MCP](./docs/mcp-server.md): `ragsearch-mcp ./file.csv` gives Claude Code, Claude Desktop and other MCP clients the same tools.
 - 🔍 [API Reference & Cheat Sheet](./docs/reference-api-cheat-sheet.md): full parameter reference and usage patterns.
 - ❓ [Troubleshooting Guide](./docs/troubleshooting.md): common issues and how to solve them.
 - 📊 [Benchmark Interpretation](./docs/benchmark-interpretation.md): understanding evaluation results and metrics.
+- 📖 [Dataset Analytics Cookbook](./docs/cookbook-dataset-analytics.md): older end-to-end examples with a Jupyter notebook (being rewritten).
 
 ---
 
 ## Features
 - Structured (CSV/JSON/Parquet) and unstructured (PDF/DOCX/HTML/Markdown/text) ingestion through one `setup()` call.
-- Citations on every search result and answer.
 - An [agent toolkit](#use-it-as-an-agent-tool): `engine.as_tools()` exposes search to an LLM agent as tools, with token budgets, structured errors and usage tracking.
+- An [MCP server](./docs/mcp-server.md) (optional extra) that serves the same tools over stdio.
+- [Search-only engines](#retrieval-only-no-llm) that need no LLM, or `answer()` for grounded, cited answers.
+- Citations on every search result and answer.
 - Pluggable providers: Cohere (default), OpenAI and [OpenAI-compatible servers](#openai-compatible-endpoints), Ollama, and local sentence-transformers embeddings.
 - FAISS for fast in-memory vector search. ChromaDB support is an optional extra and is being reworked (see [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
 - Built-in PDF, DOCX and HTML parsing (pypdf, python-docx, beautifulsoup4), included in the default install.
 - Incremental indexing: unchanged records reuse cached embeddings across runs.
-- Evaluation harness, diagnostics and observability events built in.
+- [Evaluation](#evaluation) for retrieval and answers, diagnostics and observability events built in.
 - A simple web interface and HTTP API.
 
 ## Installation
