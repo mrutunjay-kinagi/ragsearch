@@ -195,26 +195,40 @@ def test_estimate_tokens_errs_on_the_high_side():
 # --- DOCX regression (#83) ---------------------------------------------------------------------
 
 
-def test_docx_table_content_is_not_indexed_yet(tmp_path, offline_providers):
-    """Records current behaviour: DOCX tables are skipped by the built-in parser (#83).
+def test_docx_tables_are_indexed_in_document_order(tmp_path, offline_providers):
+    """DOCX tables are read with the paragraphs, in order (#83).
 
-    Update this test when #83 lands; the claim document 'Neuroscience Center of Buffalo.docx'
-    keeps its content in tables and currently yields only its paragraph text.
+    The claim document 'Neuroscience Center of Buffalo.docx' keeps 98% of its text in tables; the
+    built-in parser used to index only its 59 characters of paragraph text.
     """
     docx = pytest.importorskip("docx")
     document = docx.Document()
     document.add_paragraph("Neuroscience Center intake form.")
-    table = document.add_table(rows=1, cols=2)
+    table = document.add_table(rows=3, cols=3)
     table.rows[0].cells[0].text = "Diagnosis"
     table.rows[0].cells[1].text = "Lumbar radiculopathy"
+    table.rows[0].cells[2].text = "ICD M54.16"
+    merged = table.rows[1].cells[0].merge(table.rows[1].cells[2])
+    merged.text = "Merged note across the row"
+    nested = table.rows[2].cells[1].add_table(rows=1, cols=2)
+    nested.rows[0].cells[0].text = "Inner label"
+    nested.rows[0].cells[1].text = "Inner value"
+    document.add_paragraph("Signed by the examiner.")
     path = tmp_path / "intake.docx"
     document.save(str(path))
 
     engine = _setup(path, tmp_path)
 
-    indexed = " ".join(engine.index_data["combined_text"])
-    assert "Neuroscience Center intake form." in indexed
-    assert "Lumbar radiculopathy" not in indexed
+    indexed = "\n".join(engine.index_data["combined_text"])
+    assert "Diagnosis | Lumbar radiculopathy | ICD M54.16" in indexed
+    assert indexed.count("Merged note across the row") == 1
+    assert "Inner label | Inner value" in indexed
+    assert (
+        indexed.index("Neuroscience Center intake form.")
+        < indexed.index("Lumbar radiculopathy")
+        < indexed.index("Signed by the examiner.")
+    )
+    assert engine.search("radiculopathy", top_k=1, mode="keyword")[0]["citation"]["parser_name"] == "fallback/python-docx"
 
 
 # --- #119: parsed documents are indexed by their text only -------------------------------
