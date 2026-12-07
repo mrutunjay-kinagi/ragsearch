@@ -88,17 +88,28 @@ _ONLY_SELECT = (
     "(SELECT, WITH ... SELECT, DESCRIBE data, SUMMARIZE data)."
 )
 
-# Applied when the database is created, before any query text is seen.
+# Applied when the database is created, before any query text is seen. Only settings that do not
+# depend on each other belong here: DuckDB applies them in an order that differs between platforms.
 _CONNECT_CONFIG = {
     "autoinstall_known_extensions": False,
     "autoload_known_extensions": False,
     "allow_community_extensions": False,
     "allow_unsigned_extensions": False,
-    # An in-memory database otherwise spills large sorts and joins to ./.tmp in the working directory.
-    "temp_directory": "",
-    "max_temp_directory_size": "0KB",
-    "enable_external_access": False,
 }
+# Applied next, in this order. The temporary directory must be set before external access is
+# switched off, because DuckDB refuses to change it afterwards. (Given together at connect time,
+# this worked on macOS and failed on Linux with "Modifying the temp_directory has been disabled".)
+_LOCKDOWN_STATEMENTS = (
+    # An in-memory database otherwise spills large sorts and joins to ./.tmp in the working directory.
+    "SET temp_directory = ''",
+    "SET max_temp_directory_size = '0KB'",
+    "SET enable_external_access = false",
+    # Timestamps with a time zone are returned in UTC, not in the machine's zone.
+    "SET TimeZone = 'UTC'",
+    "SET disabled_filesystems = 'LocalFileSystem'",
+    # Last: from here on no setting above can be changed, by the query or by anything else.
+    "SET lock_configuration = true",
+)
 
 
 class SqlQueryError(RagSearchError):
@@ -147,11 +158,8 @@ def _connect(data, memory_limit: str, threads: int):
             raise SqlQueryError(
                 f"The table cannot be queried with SQL: {_message(error)}", kind="failed", cause=error
             ) from error
-        # Timestamps with a time zone are returned in UTC, not in the machine's zone.
-        connection.execute("SET TimeZone = 'UTC'")
-        connection.execute("SET disabled_filesystems = 'LocalFileSystem'")
-        # Last: from here on no setting above can be changed, by the query or by anything else.
-        connection.execute("SET lock_configuration = true")
+        for statement in _LOCKDOWN_STATEMENTS:
+            connection.execute(statement)
     except Exception:
         connection.close()
         raise

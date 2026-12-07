@@ -128,8 +128,11 @@ DuckDB 1.5.6 does:
    `disabled_filesystems = 'LocalFileSystem'`; `temp_directory = ''` and
    `max_temp_directory_size = '0KB'`, because an in-memory database otherwise spills large sorts
    to `./.tmp` in the working directory (a single `ORDER BY` wrote 2.9 GiB there before DuckDB
-   stopped it); and community and unsigned extensions off. `temp_directory` must be set when the
-   database is created, since it cannot be changed once external access is disabled.
+   stopped it); and community and unsigned extensions off. `temp_directory` must be set before
+   external access is disabled, since it cannot be changed afterwards. The two are therefore
+   applied as `SET` statements in a fixed order after connecting, not together in the connect
+   configuration: DuckDB applies connect-time settings in an order that differs between platforms,
+   and given together they worked on macOS and failed on Linux (found by the first CI run).
    `lock_configuration = true` is still applied last. Disabling external access also turns off
    DuckDB's lookup of Python variables as tables, so a query cannot read other DataFrames of the
    calling program.
