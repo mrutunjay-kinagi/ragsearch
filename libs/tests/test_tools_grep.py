@@ -267,8 +267,8 @@ def test_snippet_is_a_short_window_around_the_match_not_the_record(tmp_path):
         ({"pattern": "(a+)+$", "regex": True}, "quantifier inside a repeated group"),
         ({"pattern": "(a|ab)*c", "regex": True}, "alternation inside a repeated group"),
         ({"pattern": r"(\w+) \1", "regex": True}, "Backreferences"),
-        ({"pattern": r"\w+\s+\w+\s+\w+", "regex": True}, "Use at most two of *, + and {n,}"),
-        ({"pattern": "a?" * 12 + "b", "regex": True}, "too many open-ended quantifiers"),
+        ({"pattern": r"\w+\s+\w+\s+\w+", "regex": True}, "Use one of *, + and {n,}"),
+        ({"pattern": "a?" * 20 + "b", "regex": True}, "too many open-ended quantifiers"),
         ({"pattern": "x*", "regex": True}, "matches the empty string"),
     ],
 )
@@ -463,3 +463,99 @@ def test_grep_runs_through_the_anthropic_and_openai_helpers(claims):
 
     assert blocks[0]["is_error"] is False and json.loads(blocks[0]["content"])["matches"][0]["record_id"] == 2
     assert json.loads(messages[0]["content"])["matches"][0]["snippet"] == "Raj"
+
+
+# --- Review fixes ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(?:(?:(?:){9999}){9999}){9999}x",  # nested fixed repeats of nothing: ran for more than a minute
+        "(?:(?:){1000}){1000}b",
+        "(?:(?:(?=a)){300}){300}b",
+        "(?:(?:a{20}){20}){20}b",
+        "a*a*a{0,3}" + r"\w" * 93 + "1",  # two open quantifiers and a long tail: 11 s
+        "a*a*a?" + "(?=a)" * 36 + "c",
+        "a*a*a?" + "[ab]" * 45 + "c",
+        "é*é*(?:é|éé|ééé|éééé)" + "é" * 150 + "x",
+        r"foo(?!.*bar)",  # a lookahead that runs past the window would give wrong answers
+        r"id=7(?=.*closed)",
+        r"\b",  # can never match any text
+        "(?=a)",
+    ],
+)
+def test_patterns_found_slow_or_wrong_in_review_are_refused(pattern):
+    with pytest.raises(_grep.PatternError):
+        _grep.compile_pattern(pattern, regex=True)
+
+
+@pytest.mark.parametrize(
+    "pattern, text",
+    [
+        (r"a*a*\w\w\w\w\w1", "a" * 400),
+        (r"\w*\w*\w\w\w\w\w1", "a" * 400),
+        (r"(?:a|b)*(?:a|b)*\w\w1", "a" * 400),
+        (r"a*a{0,30}" + r"\w" * 10 + "1", "a" * 400),
+        ("a{0,60}a{0,60}a{0,60}1", "a" * 400),
+    ],
+)
+def test_the_costliest_accepted_patterns_finish_one_window_within_the_deadline(pattern, text):
+    compiled = _grep.compile_pattern(pattern, regex=True)
+
+    started = perf_counter()
+    assert _grep.first_match(compiled, text, windowed=True) is None
+    # Measured at about 0.3 s; the bound that matters is the deadline, which is checked between windows.
+    assert perf_counter() - started < _grep.REGEX_SECONDS
+
+
+def test_everyday_patterns_with_two_open_quantifiers_are_still_accepted():
+    for pattern in [r"\w+@\w+\.com", r"CLM-\d+", r"(?:\d{3}-){2}\d{4}", r"\bclaim\w*", r"total:\s*\d+", r"(?=.{0,20}x)ab"]:
+        _grep.compile_pattern(pattern, regex=True)
+
+
+def test_a_dollar_anchor_is_not_satisfied_by_the_edge_of_a_window():
+    text = "ERROR" + "x" * 500 + "\nsecond line"
+    compiled = _grep.compile_pattern("ERROR.*$", regex=True)
+
+    assert compiled.search(text) is None
+    assert _grep.first_match(compiled, text, windowed=True) is None
+    assert _grep.first_match(_grep.compile_pattern("line$", regex=True), text, windowed=True) == (513, 517, 1)
+
+
+def test_the_pattern_is_matched_with_its_spaces(tmp_path):
+    data = pd.DataFrame({"note": ["CLM-10 is open", "CLM-1003 is closed", "ends with x"]})
+    toolkit = _engine(tmp_path, data).as_tools()
+
+    with_space = toolkit.call("grep", {"pattern": "CLM-10 "})
+    trailing = toolkit.call("grep", {"pattern": "x "})
+    blank = toolkit.call("grep", {"pattern": "   "})
+
+    assert [match["record_id"] for match in with_space["matches"]] == [0]
+    assert trailing["total_matches"] == 0
+    assert blank["error"]["type"] == "invalid_arguments"
+
+
+def test_a_phrase_across_two_passages_is_explained_not_reported_as_absent(letter, claims):
+    toolkit = letter.as_tools()
+
+    result = toolkit.call("grep", {"pattern": "POL-77-A windshield"})
+
+    assert result["total_matches"] == 0
+    assert "runs from one passage into the next" in result["hint"]
+    description = {spec.name: spec.description for spec in toolkit.specs}["grep"]
+    assert "runs from one passage into the next" in description and "not in the data" not in description
+    table = {spec.name: spec.description for spec in claims.as_tools().specs}["grep"]
+    assert "No match means the string is not in the data." in table
+
+
+def test_error_messages_do_not_echo_long_input_and_odd_tool_names_are_unknown_tools(tmp_path):
+    data = pd.DataFrame({f"column_{'x' * 900}_{number}": ["value"] for number in range(6)})
+    toolkit = _engine(tmp_path, data).as_tools(max_result_tokens=MIN_RESULT_TOKENS)
+
+    unknown_field = toolkit.call("grep", {"pattern": "value", "field": "z" * 50_000})
+    odd_name = toolkit.call(["grep"], {"pattern": "value"})
+
+    assert unknown_field["error"]["type"] == "invalid_arguments"
+    assert estimate_tokens(json.dumps(unknown_field)) < 400
+    assert odd_name["error"]["type"] == "unknown_tool"

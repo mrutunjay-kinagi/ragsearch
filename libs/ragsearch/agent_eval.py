@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,7 +50,11 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 
 DEFAULT_MAX_TURNS = 8
-STOP_REASONS = ("answered", "max_turns", "budget_exhausted", "cost_guard", "error")
+STOP_REASONS = ("answered", "incomplete", "refused", "max_turns", "budget_exhausted", "cost_guard", "error")
+# Provider stop reasons that mean the reply is not a finished answer: cut off at the output cap (or
+# paused), and declined by the model or a content filter. Anthropic's and OpenAI's names.
+_INCOMPLETE_STOP_REASONS = frozenset({"max_tokens", "length", "pause_turn", "model_context_window_exceeded"})
+_REFUSED_STOP_REASONS = frozenset({"refusal", "content_filter"})
 _EXPECTATION_KEYS = ("expected_text", "expected_record_ids", "expected_tools", "forbidden_tools", "max_tool_calls")
 
 
@@ -179,14 +184,15 @@ class AnthropicMessagesModel(AgentModel):
         return self._client
 
     def complete(self, system_prompt: str, messages: List[Dict[str, Any]], toolkit: Any) -> ModelResponse:
-        response = self._get_client().messages.create(
-            model=self.model,
-            max_tokens=self.max_tokens,
-            system=system_prompt,
-            tools=toolkit.anthropic_tools(),
-            messages=list(messages),
-            **self.request_options,
-        )
+        request: Dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "system": system_prompt,
+            "tools": toolkit.anthropic_tools(),
+            "messages": list(messages),
+        }
+        request.update(self.request_options)
+        response = self._get_client().messages.create(**request)
         content = list(_field(response, "content") or [])
         texts = [str(_field(block, "text") or "") for block in content if _field(block, "type") == "text"]
         calls = [
@@ -501,10 +507,12 @@ def _check_expectations(
     task: Dict[str, Any], answer: str, calls: List[Dict[str, Any]], name_prefix: str
 ) -> Dict[str, bool]:
     """Pass/fail for each expectation the task states."""
-    called = {call["name"] for call in calls}
+    attempted = {call["name"] for call in calls}
+    ran = {call["name"] for call in calls if call["error_type"] not in ("unknown_tool", "invalid_arguments")}
 
-    def was_called(name: str) -> bool:
-        return name in called or f"{name_prefix}{name}" in called
+    def was_called(name: str, among: Any = None) -> bool:
+        among = attempted if among is None else among
+        return name in among or f"{name_prefix}{name}" in among
 
     checks: Dict[str, bool] = {}
     if "expected_text" in task:
@@ -514,7 +522,7 @@ def _check_expectations(
         retrieved = {record_id for call in calls for record_id in call["record_ids"]}
         checks["expected_record_ids"] = any(record_id in retrieved for record_id in task["expected_record_ids"])
     if "expected_tools" in task:
-        checks["expected_tools"] = all(was_called(name) for name in task["expected_tools"])
+        checks["expected_tools"] = all(was_called(name, ran) for name in task["expected_tools"])
     if "forbidden_tools" in task:
         checks["forbidden_tools"] = not any(was_called(name) for name in task["forbidden_tools"])
     if "max_tool_calls" in task:
@@ -526,13 +534,14 @@ def _check_expectations(
 
 
 def _result_record_ids(result: Any) -> List[int]:
-    """The record ids a tool result showed the model (search results, a read record, answer citations)."""
+    """The record ids a tool result showed the model (search results, grep matches, a read record,
+    answer citations)."""
     if not isinstance(result, dict) or "error" in result:
         return []
     ids = []
     if isinstance(result.get("record_id"), int):
         ids.append(result["record_id"])
-    for key in ("results", "citations"):
+    for key in ("results", "matches", "citations"):
         for item in result.get(key) or []:
             if isinstance(item, dict) and isinstance(item.get("record_id"), int):
                 ids.append(item["record_id"])
@@ -554,6 +563,8 @@ class _ToolRecorder:
         self.turn = 0
 
     def __enter__(self) -> "_ToolRecorder":
+        self._had_own_call = "call" in vars(self.toolkit)
+        self._own_call = vars(self.toolkit).get("call")
         original = self.toolkit.call
 
         def call(name: str, arguments: Any = None) -> Dict[str, Any]:
@@ -581,7 +592,10 @@ class _ToolRecorder:
         return self
 
     def __exit__(self, *exc_info: Any) -> None:
-        vars(self.toolkit).pop("call", None)
+        if self._had_own_call:
+            self.toolkit.call = self._own_call
+        else:
+            vars(self.toolkit).pop("call", None)
 
 
 @dataclass
@@ -675,6 +689,13 @@ def _run_task(
             spend.requests += 1
             provider_stop_reason = response.provider_stop_reason
 
+            if provider_stop_reason in _INCOMPLETE_STOP_REASONS:
+                # Cut off: the text is not a finished answer, and a tool call may have half its arguments.
+                stop_reason, answer = "incomplete", response.text
+                break
+            if provider_stop_reason in _REFUSED_STOP_REASONS:
+                stop_reason, answer = "refused", response.text
+                break
             if not response.tool_calls:
                 stop_reason, answer = "answered", response.text
                 break
@@ -787,12 +808,15 @@ def run_agent_eval(
     if isinstance(max_turns, bool) or not isinstance(max_turns, int) or max_turns < 1:
         raise ValueError("max_turns must be an integer >= 1")
     for label, price in (("input_per_million", input_per_million), ("output_per_million", output_per_million)):
-        if price is not None and price < 0:
-            raise ValueError(f"{label} must be >= 0")
+        if price is not None and not (math.isfinite(price) and price >= 0):
+            raise ValueError(f"{label} must be a number >= 0")
+    if isinstance(max_consecutive_errors, bool) or not isinstance(max_consecutive_errors, int) or max_consecutive_errors < 1:
+        raise ValueError("max_consecutive_errors must be an integer >= 1")
     if max_cost_usd is not None:
-        if max_cost_usd <= 0:
-            raise ValueError("max_cost_usd must be > 0")
-        if not (input_per_million or output_per_million):
+        if not (math.isfinite(max_cost_usd) and max_cost_usd > 0):
+            raise ValueError("max_cost_usd must be a number > 0")
+        # Both prices, and not both zero: with one missing, that side of the spend would count as free.
+        if input_per_million is None or output_per_million is None or not (input_per_million or output_per_million):
             raise ValueError(
                 "max_cost_usd needs prices: pass input_per_million and output_per_million (USD per "
                 "million tokens of the model under test), or use max_total_tokens instead"
@@ -811,6 +835,7 @@ def run_agent_eval(
             "This run would call a model provider with no spending limit. Pass max_cost_usd (with "
             "prices) or max_total_tokens, or allow_unguarded=True to run without one."
         )
+    tasks = list(tasks)
     if len(tasks) == 0:
         raise ValueError("tasks must contain at least one task")
     # Validate everything before the first request, so a bad task file costs nothing.
@@ -953,21 +978,33 @@ def _run_cli(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--summary-only", action="store_true", help="Print only a one-line summary")
     args = parser.parse_args(argv)
 
-    tasks = load_cases(Path(args.cases))
-    model = _build_model(args, parser)
-    system_prompt = DEFAULT_SYSTEM_PROMPT
-    if args.system_prompt_file:
-        system_prompt = Path(args.system_prompt_file).read_text(encoding="utf-8")
+    try:
+        tasks = load_cases(Path(args.cases))
+        model = _build_model(args, parser)
+        system_prompt = DEFAULT_SYSTEM_PROMPT
+        if args.system_prompt_file:
+            system_prompt = Path(args.system_prompt_file).read_text(encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     toolkit_options = {}
     if args.max_result_tokens is not None:
         toolkit_options["max_result_tokens"] = args.max_result_tokens
     if args.max_calls is not None:
         toolkit_options["max_calls"] = args.max_calls
 
-    target = _load_engine_factory(args.engine_factory)()
+    engine_factory = _load_engine_factory(args.engine_factory)
+    built: List[Callable[[], Any]] = []
+
+    def make_toolkit() -> Any:
+        # Built on first use: run_agent_eval checks its options and every task before it asks for a
+        # toolkit, so a refused run does not embed the corpus first.
+        if not built:
+            built.append(_toolkit_factory(engine_factory(), toolkit_options or None))
+        return built[0]()
+
     try:
         report = run_agent_eval(
-            target,
+            make_toolkit,
             tasks,
             model,
             thresholds=AgentEvalThresholds(args.min_success_rate, args.max_tool_error_rate),
@@ -978,7 +1015,6 @@ def _run_cli(argv: Optional[List[str]] = None) -> int:
             allow_unguarded=args.no_spending_guard,
             input_per_million=args.input_price,
             output_per_million=args.output_price,
-            toolkit_options=toolkit_options or None,
         )
     except ValueError as exc:
         parser.error(str(exc))

@@ -33,7 +33,7 @@ import pandas as pd
 
 from . import _grep
 from .engine import CHARS_PER_TOKEN, RagSearchEngine, estimate_tokens
-from .lexical import RRF_K, SEARCH_MODES, validate_search_mode
+from .lexical import RRF_K, SEARCH_MODES, tokenize, validate_search_mode
 from .errors import MissingOptionalDependencyError
 from .sql import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_SECONDS, SqlQueryError, check_limits, describe_table, run_readonly_query
 from .sql import TABLE_NAME as SQL_TABLE_NAME
@@ -56,10 +56,17 @@ DEFAULT_MAX_TOP_K = 20
 # on the embedding model; see RagSearchToolkit and docs/agent-tools.md before relying on them.
 DEFAULT_WEAK_SIMILARITY_THRESHOLD = 0.3
 DEFAULT_WEAK_SIMILARITY_SPREAD = 0.02
+# String arguments that are used exactly as sent; the others have surrounding whitespace removed.
+_VERBATIM_ARGUMENTS = frozenset({"pattern"})
 _WEAK_HINTS = {
     "no_keyword_match": (
         "No record contains these words (keyword mode matches whole words). Try other words, use "
         "mode='hybrid' to search by meaning, or conclude that the data does not contain this."
+    ),
+    "only_common_words": (
+        "Every query word that is in the data appears in more than half of the records, so keyword mode "
+        "cannot rank by it and returned nothing. The words ARE in the data. Add a more specific word, "
+        "use mode='hybrid', or use grep to list the records that contain an exact string."
     ),
     "no_results": "The search returned nothing. Rephrase the query, or conclude that the data does not contain this.",
     "no_keyword_overlap_low_similarity": (
@@ -234,16 +241,16 @@ class RagSearchToolkit:
         weak_similarity_spread: Results are also flagged when no returned result contains a query
             word, at least three were returned, and their similarities differ by less than this
             (default 0.02): nothing stands out. ``None`` switches this rule off.
-
-    The weak-result signal is a heuristic and makes no LLM call. Cosine similarity ranges differ
-    between embedding models (some rarely score below 0.7), so tune or disable the two values for
-    your model; ``docs/agent-tools.md`` lists the limits. A keyword search that matches nothing is
-    always flagged.
         include_sql: Also offer a ``query_table`` tool that runs one read-only SQL SELECT over the
             table (filter, count, sort, aggregate). Tables only; needs ``pip install 'ragsearch[sql]'``.
             Off by default. See ``ragsearch.sql`` for how queries are checked and contained.
         sql_max_rows: Most rows one SQL query may produce before the result is cut (default 1000).
         sql_timeout_seconds: Wall-clock limit of one SQL query (default 10).
+
+    The weak-result signal is a heuristic and makes no LLM call. Cosine similarity ranges differ
+    between embedding models (some rarely score below 0.7), so tune or disable the two values for
+    your model; ``docs/agent-tools.md`` lists the limits. A keyword search that matches nothing is
+    always flagged.
 
     A session runs from construction, or from the last ``reset_usage()``.
     """
@@ -394,9 +401,13 @@ class RagSearchToolkit:
                             "type": "string",
                             "enum": list(self.search_modes),
                             "default": self.search_mode,
-                            "description": f"How to match (default {self.search_mode}): 'hybrid' = meaning "
-                            "and exact words together; 'keyword' = exact words only, for identifiers, codes, "
-                            "numbers and names; 'semantic' = meaning only.",
+                            "description": (
+                                f"How to match (default {self.search_mode}): 'hybrid' = meaning "
+                                "and exact words together; 'keyword' = exact words only, for identifiers, "
+                                "codes, numbers and names; 'semantic' = meaning only."
+                                if len(self.search_modes) > 1
+                                else "How to match. This index offers 'semantic' only: by meaning."
+                            ),
                         },
                     },
                     "required": ["query"],
@@ -517,11 +528,13 @@ class RagSearchToolkit:
         self._call_usage = {}
         counted = False
         try:
+            if not isinstance(name, str):
+                name = str(name)[:80]
             spec = self._by_name.get(name)
             if spec is None:
                 raise _ToolError(
                     "unknown_tool",
-                    f"There is no tool named {name!r}.",
+                    f"There is no tool named {name[:80]!r}.",
                     f"Available tools: {', '.join(self._by_name)}.",
                 )
             self._call_budget_chars = self._claim_budget()
@@ -653,7 +666,8 @@ class RagSearchToolkit:
                     raise _ToolError(
                         "invalid_arguments", f"'{key}' must be a non-empty string.", schema.get("description", "")
                     )
-                value = value.strip()
+                if key not in _VERBATIM_ARGUMENTS:
+                    value = value.strip()
                 if "enum" in schema:
                     if value.lower() not in schema["enum"]:
                         raise _ToolError(
@@ -791,21 +805,39 @@ class RagSearchToolkit:
     def _weak_reason(self, query: str, mode: str, results: List[Dict[str, Any]]) -> str:
         """Why ``results`` look weak, or "" when they do not. Makes no embedding or LLM request.
 
-        - Nothing returned: ``no_keyword_match`` in keyword mode, ``no_results`` otherwise.
+        - Nothing returned: in keyword mode ``no_keyword_match``, or ``only_common_words`` when the
+          query's words are in the data but each in more than half of the records, which keyword
+          ranking ignores; ``no_results`` in the other modes.
         - Semantic and hybrid: no returned record contains a query word (per the engine's keyword
-          index, which ignores words found in more than half of the records), and either the best
+          index; a word found in more than half of the records counts only when every query word
+          is in the data), and either the best
           cosine similarity is below ``weak_similarity_threshold`` or, with three or more results,
           the similarities differ by less than ``weak_similarity_spread``.
 
         A keyword-mode result always contains a query word, so it is never flagged.
         """
-        if not results:
-            return "no_keyword_match" if mode == "keyword" else "no_results"
         index = getattr(self.engine, "lexical_index", None)
+        if not results:
+            if mode != "keyword":
+                return "no_results"
+            # Words that are in the data but in too many records to rank by are not "no match".
+            if index is not None and index.query_terms(query, include_common=True):
+                return "only_common_words"
+            return "no_keyword_match"
         if mode == "keyword" or index is None:
             return ""
         record_ids = [int(result["citation"]["record_id"]) for result in results]
         if index.matching(query, record_ids):
+            return ""
+        # Words in more than half of the records say little, so they do not count as overlap, unless
+        # the query has nothing else: when every query word is in the data and the results contain
+        # them, there is no sign of a miss ('water damage' in a table of water damage claims).
+        words = set(tokenize(query))
+        if (
+            words
+            and len(index.query_terms(query, include_common=True)) == len(words)
+            and index.matching(query, record_ids, include_common=True)
+        ):
             return ""
         similarities = [float(result["similarity"]) for result in results if result.get("similarity") is not None]
         if not similarities:
@@ -894,8 +926,14 @@ class RagSearchToolkit:
                 "is better: it ranks results, and its keyword mode matches whole words. The pattern is a literal "
                 "substring, case-insensitive, unless you set 'regex'. Returns matches in record order, each "
                 "with record_id, the field that matched and a short snippet around the first occurrence, plus "
-                f"total_matches; read a whole record with {prefix}get_record. No match means the string is "
-                "not in the data."
+                f"total_matches; read a whole record with {prefix}get_record. "
+                + (
+                    "Each passage is searched on its own, so a phrase that runs from one passage into the "
+                    "next is not found: on no match, try a shorter part of the phrase before concluding "
+                    "that it is absent."
+                    if self.kind == "document"
+                    else "No match means the string is not in the data."
+                )
             ),
             input_schema={
                 "type": "object",
@@ -995,9 +1033,11 @@ class RagSearchToolkit:
             fields = [entry for entry in fields if entry[0] == field]
             if not fields:
                 shown = ", ".join(names[:40]) + (", ..." if len(names) > 40 else "")
+                if len(shown) > 600:
+                    shown = shown[:600] + "..."
                 raise _ToolError(
                     "invalid_arguments",
-                    f"There is no field named '{field}' to search.",
+                    f"There is no field named '{field[:80]}' to search.",
                     f"Fields that can be searched: {shown or 'none'}.",
                 )
 
@@ -1052,6 +1092,11 @@ class RagSearchToolkit:
             response["hint"] = (
                 f"Nothing contains this {'regular expression' if regex else 'exact text'}. Try a shorter or "
                 f"differently spelled pattern, or use {self.name_prefix}search to search by meaning."
+                + (
+                    " A phrase that runs from one passage into the next is not found; try part of it."
+                    if self.kind == "document"
+                    else ""
+                )
             )
         elif total > len(matches):
             response["omitted"] = total - len(matches)

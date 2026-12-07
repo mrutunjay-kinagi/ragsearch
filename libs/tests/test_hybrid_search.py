@@ -621,3 +621,42 @@ def test_mcp_command_search_mode_option_sets_the_tool_default():
     assert default.search_mode == "hybrid"
     assert semantic.search_mode == "semantic"
     assert semantic.specs[0].input_schema["properties"]["mode"]["default"] == "semantic"
+
+
+# --- Review fixes ----------------------------------------------------------------------------------------
+
+
+def _mostly_water(tmp_path):
+    data = pd.DataFrame(
+        {
+            "claim_id": [f"CLM-100{number}" for number in range(6)],
+            "description": ["water damage in the cellar"] * 4 + ["windshield cracked", "luggage lost"],
+        }
+    )
+    return _engine(tmp_path, data).as_tools()
+
+
+def test_words_in_most_records_are_reported_as_too_common_not_as_absent(tmp_path):
+    toolkit = _mostly_water(tmp_path)
+
+    common = toolkit.call("search", {"query": "water damage", "mode": "keyword"})
+    absent = toolkit.call("search", {"query": "volcano", "mode": "keyword"})
+
+    assert common["results"] == [] and common["weak_reason"] == "only_common_words"
+    assert "ARE in the data" in common["hint"]
+    assert absent["weak_reason"] == "no_keyword_match"
+
+
+def test_results_that_contain_every_query_word_are_not_flagged_weak(tmp_path):
+    toolkit = _mostly_water(tmp_path)
+
+    result = toolkit.call("search", {"query": "water damage", "top_k": 3})
+
+    assert len(result["results"]) == 3
+    assert "weak_results" not in result and "weak_reason" not in result
+
+
+def test_a_negative_top_k_gives_no_hybrid_results(tmp_path):
+    engine = _engine(tmp_path, pd.DataFrame({"description": ["water", "windshield", "luggage"]}))
+
+    assert engine.search("water", top_k=-1, mode="hybrid") == []

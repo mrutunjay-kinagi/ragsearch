@@ -80,7 +80,8 @@ Embedding search always returns `top_k` results, even when nothing in the data f
 | `weak_reason` | When |
 | --- | --- |
 | `no_keyword_match` | `keyword` mode found no record containing a query word |
-| `no_keyword_overlap_low_similarity` | No returned record contains a query word, and the best cosine similarity is below `weak_similarity_threshold` (default 0.3) |
+| `only_common_words` | `keyword` mode returned nothing because every query word that is in the data is in more than half of the records, which keyword ranking ignores. The hint says the words are present and suggests a more specific word, `hybrid` mode or `grep` |
+| `no_keyword_overlap_low_similarity` | No returned record contains a query word (a word found in more than half of the records counts only when every query word is in the data), and the best cosine similarity is below `weak_similarity_threshold` (default 0.3) |
 | `no_keyword_overlap_flat_similarity` | No returned record contains a query word, at least three were returned, and their similarities differ by less than `weak_similarity_spread` (default 0.02): none stands out |
 | `no_results` | Nothing was returned in `semantic` or `hybrid` mode |
 
@@ -131,10 +132,11 @@ The scan reads every record, so its time grows with the size of the data. There 
 The pattern is written by a model, and Python's `re` module has no timeout: a backtracking pattern such as `(a+)+$` can run for hours. So `grep` is literal unless `regex` is true, and in regex mode:
 
 - Backreferences, and a quantifier or alternation inside a repeated group (`(a+)+`, `(a|ab)*`), are rejected.
-- A pattern may hold two open-ended quantifiers (`*`, `+`, `{n,}`) and little else that varies. `\w+\s+\w+\s+\w+` is rejected; `\w+\s{1,3}\w+` is accepted. The error's hint says how to rewrite the pattern.
-- A pattern that matches the empty string is rejected.
-- Text is scanned in overlapping windows of 400 characters. A match up to 200 characters long is always found; a longer one can be missed or cut short.
-- The scan stops after 2 seconds with an error that tells the model to simplify the pattern or name a `field`.
+- A pattern's estimated work is limited: one open-ended quantifier (`*`, `+`, `{n,}`) with a long pattern, or two with a short one. `\w+@\w+\.com` and `\w+\s{1,3}\w+` are accepted; `\w+\s+\w+\s+\w+` is rejected. The error's hint says how to rewrite the pattern.
+- A repeat of something that can match nothing (`(?:){9}`), and a lookahead longer than 50 characters (`(?=.*x)`), are rejected.
+- A pattern that matches the empty string, or only a position (`\b`), is rejected.
+- Text is scanned in overlapping windows of 400 characters. A match up to 200 characters long is always found; a longer one can be missed or cut short. `$` matches only at the real end of the text.
+- The scan stops after 2 seconds with an error that tells the model to simplify the pattern or name a `field`. The deadline is checked between windows; the slowest accepted patterns measured take about 0.3 seconds on one window.
 
 A refused pattern returns `invalid_arguments` with a hint; it does not raise. These limits bound the time a pattern can take; they do not prove it linear. To leave the tool out, use `as_tools(include_grep=False)`.
 
@@ -323,7 +325,7 @@ To run a query from your own code with the same protections, use `ragsearch.sql.
 ## Limits
 
 - Exact identifiers and names are found in `keyword` and `hybrid` mode ([ADR-0013](./adr/ADR-0013-hybrid-search.md)), by whole words only: no stemming, prefix or fuzzy matching.
-- `grep` finds any exact substring or pattern, including part of an identifier or a quoted phrase, but it scans every record and does not rank by relevance.
+- `grep` finds any exact substring or pattern, including part of an identifier or a quoted phrase, but it scans every record and does not rank by relevance. In a document it searches each passage on its own, so a phrase that runs from one passage into the next is not found.
 - Filters, counts and aggregates over table columns ("how many claims were denied") need the SQL tool described above (`include_sql=True`, tables only). Without it they are not reliable.
 - One engine covers one file.
 - ChromaDB mode is not supported ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)); `as_tools()` raises `ValueError` for such an engine.

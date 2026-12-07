@@ -744,3 +744,140 @@ def test_cli_runs_a_provider_model_with_a_guard_and_a_custom_prompt(tmp_path, ca
     assert code == 0 and "estimated_cost_usd=0.00028" in line
     assert requests[0]["messages"][0] == {"role": "system", "content": "Be brief."}
     assert requests[0]["max_completion_tokens"] == 300
+
+
+# --- Review fixes ----------------------------------------------------------------------------------------
+
+
+def test_a_record_found_with_grep_counts_as_retrieved(claims):
+    task = {"question": "Which claim is CLM-1007?", "expected_record_ids": [6]}
+    script = [{"tool": "grep", "arguments": {"pattern": "CLM-1007"}}, "It is the luggage claim."]
+
+    record = run_agent_eval(claims, [task], ScriptedModel(script))["results"][0]
+
+    assert record["retrieved_record_ids"] == [6]
+    assert record["passed"] is True
+
+
+@pytest.mark.parametrize(
+    "provider_stop_reason, stop_reason",
+    [("max_tokens", "incomplete"), ("pause_turn", "incomplete"), ("refusal", "refused")],
+)
+def test_a_cut_off_or_refused_anthropic_reply_is_not_an_answer(claims, provider_stop_reason, stop_reason):
+    reply = _anthropic_final("CLM-1003 was denied: the policy has no glass coverage")
+    reply.stop_reason = provider_stop_reason
+    model = AnthropicMessagesModel("test-model", client=_anthropic_client([reply], []))
+
+    report = run_agent_eval(claims, [TASK], model, max_total_tokens=100_000)
+
+    record = report["results"][0]
+    assert record["stop_reason"] == stop_reason and record["passed"] is False
+    assert record["expectations"] == {"expected_text": True}  # the text matched; the stop reason fails it
+    assert report["stop_reasons"][stop_reason] == 1 and report["stop_reasons"]["answered"] == 0
+
+
+def test_a_cut_off_tool_call_is_not_executed(claims):
+    reply = _anthropic_tool_turn()
+    reply.stop_reason = "max_tokens"
+    model = AnthropicMessagesModel("test-model", client=_anthropic_client([reply], []))
+
+    record = run_agent_eval(claims, [TASK], model, max_total_tokens=100_000)["results"][0]
+
+    assert record["stop_reason"] == "incomplete" and record["tool_call_count"] == 0
+
+
+@pytest.mark.parametrize("finish_reason, stop_reason", [("length", "incomplete"), ("content_filter", "refused")])
+def test_a_cut_off_or_filtered_openai_reply_is_not_an_answer(claims, finish_reason, stop_reason):
+    reply = _openai_response(content="no glass coverage", usage=(10, 5), finish_reason=finish_reason)
+    model = OpenAIChatCompletionsModel("test-model", client=_openai_client([reply], []))
+
+    record = run_agent_eval(claims, [TASK], model, max_total_tokens=100_000)["results"][0]
+
+    assert record["stop_reason"] == stop_reason and record["passed"] is False
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"max_cost_usd": float("nan"), "input_per_million": 1.0, "output_per_million": 1.0},
+        {"max_cost_usd": float("inf"), "input_per_million": 1.0, "output_per_million": 1.0},
+        {"max_cost_usd": 1.0, "input_per_million": float("nan"), "output_per_million": 1.0},
+        {"max_cost_usd": 1.0, "input_per_million": None, "output_per_million": 1.0},
+        {"max_cost_usd": 1.0, "input_per_million": 1.0, "output_per_million": None},
+        {"max_cost_usd": 1.0, "input_per_million": 0.0, "output_per_million": 0.0},
+        {"max_consecutive_errors": 0},
+    ],
+)
+def test_guard_settings_that_would_not_guard_are_rejected(claims, options):
+    with pytest.raises(ValueError):
+        run_agent_eval(claims, [TASK], ScriptedModel([RIGHT_ANSWER]), **options)
+
+
+def test_expected_tools_needs_a_call_that_ran(claims):
+    task = {"question": QUESTION, "expected_tools": ["search"]}
+    refused = [{"tool": "search", "arguments": {"nonsense": 1}}, "done"]
+
+    by_wrong_arguments = run_agent_eval(claims, [task], ScriptedModel(refused))["results"][0]
+    by_unknown_name = run_agent_eval(
+        claims, [task], ScriptedModel([SEARCH, "done"]), toolkit_options={"name_prefix": "claims_"}
+    )["results"][0]
+    forbidden = run_agent_eval(
+        claims, [{"question": QUESTION, "forbidden_tools": ["search"]}], ScriptedModel(refused)
+    )["results"][0]
+
+    assert by_wrong_arguments["expectations"] == {"expected_tools": False}
+    assert by_unknown_name["tool_calls"][0]["error_type"] == "unknown_tool"
+    assert by_unknown_name["expectations"] == {"expected_tools": False}
+    assert forbidden["expectations"] == {"forbidden_tools": False}  # an attempt is enough to break this one
+
+
+def test_a_call_wrapper_on_a_shared_toolkit_survives_a_run(claims):
+    toolkit = claims.as_tools()
+    seen = []
+    plain_call = toolkit.call
+
+    def wrapper(name, arguments=None):
+        seen.append(name)
+        return plain_call(name, arguments)
+
+    toolkit.call = wrapper
+    run_agent_eval(toolkit, [TASK], ScriptedModel([SEARCH, RIGHT_ANSWER]))
+
+    assert toolkit.call is wrapper and seen == ["search"]
+
+
+def test_tasks_may_be_any_iterable_and_anthropic_request_options_override(claims):
+    requests = []
+    model = AnthropicMessagesModel(
+        "test-model", client=_anthropic_client([_anthropic_final()], requests), request_options={"max_tokens": 64}
+    )
+
+    report = run_agent_eval(claims, (task for task in [TASK]), model, max_total_tokens=100_000)
+
+    assert report["passed_tasks"] == 1 and requests[0]["max_tokens"] == 64
+
+
+def test_cli_reports_bad_input_files_as_option_errors_and_builds_no_engine_for_a_refused_run(tmp_path, monkeypatch):
+    built = []
+    module = types.ModuleType("agent_eval_counting_factory")
+
+    def build():
+        built.append(1)
+        raise AssertionError("the engine must not be built for a refused run")
+
+    module.build = build
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    tasks = _write(tmp_path / "tasks.json", [TASK])
+    script = _write(tmp_path / "script.json", [RIGHT_ANSWER])
+    scripted = ["--engine-factory", f"{module.__name__}.build", "--provider", "scripted", "--script", script]
+
+    for argv in (
+        scripted + ["--cases", str(tmp_path / "missing.json")],
+        scripted + ["--cases", tasks, "--max-turns", "0"],
+        scripted + ["--cases", tasks, "--max-cost-usd", "nan", "--input-price", "1", "--output-price", "1"],
+    ):
+        with pytest.raises(SystemExit) as stopped:
+            agent_eval._run_cli(argv)
+        assert stopped.value.code == 2
+
+    assert built == []

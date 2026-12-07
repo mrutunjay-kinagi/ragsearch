@@ -110,14 +110,22 @@ class BM25Index:
         """How many records contain ``term`` (an already lower-cased token)."""
         return len(self._postings.get(term, ()))
 
-    def query_terms(self, query: object) -> List[str]:
-        """The distinct tokens of ``query`` that are used for matching: in the index and not too common."""
+    def query_terms(self, query: object, include_common: bool = False) -> List[str]:
+        """The distinct tokens of ``query`` that are used for matching: in the index and not too common.
+
+        ``include_common`` keeps the terms that ranking ignores for being in too many records.
+        """
         terms = []
         for term in dict.fromkeys(tokenize(query)):
             frequency = self.document_frequency(term)
             if frequency == 0:
                 continue
-            if self.max_df_ratio is not None and self.size >= 3 and frequency > self.size * self.max_df_ratio:
+            if (
+                not include_common
+                and self.max_df_ratio is not None
+                and self.size >= 3
+                and frequency > self.size * self.max_df_ratio
+            ):
                 continue
             terms.append(term)
         return terms
@@ -143,13 +151,16 @@ class BM25Index:
         ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
         return ranked[:top_k]
 
-    def matching(self, query: object, doc_ids: Iterable[int]) -> Set[int]:
-        """The subset of ``doc_ids`` that contain at least one of the query's matching terms."""
+    def matching(self, query: object, doc_ids: Iterable[int], include_common: bool = False) -> Set[int]:
+        """The subset of ``doc_ids`` that contain at least one of the query's matching terms.
+
+        With ``include_common``, also the terms that ranking ignores for being in too many records.
+        """
         wanted = set(int(doc_id) for doc_id in doc_ids)
         found: Set[int] = set()
         if not wanted:
             return found
-        for term in self.query_terms(query):
+        for term in self.query_terms(query, include_common):
             found.update(doc_id for doc_id, _ in self._postings[term] if doc_id in wanted)
             if len(found) == len(wanted):
                 break

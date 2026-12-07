@@ -58,8 +58,8 @@ A task is a `question` plus at least one expectation. A task passes when the mod
 | Key | Passes when |
 | --- | --- |
 | `expected_text` | The final answer contains the phrase. A list means any one of the alternatives. Case and whitespace are ignored |
-| `expected_record_ids` | A tool call returned at least one of these record ids (in search results, a record that was read, or `answer` citations) |
-| `expected_tools` | Every listed tool was called |
+| `expected_record_ids` | A tool call returned at least one of these record ids (in search results, `grep` matches, a record that was read, or `answer` citations) |
+| `expected_tools` | Every listed tool was called and ran (a call refused as `unknown_tool` or `invalid_arguments` does not count) |
 | `forbidden_tools` | None of the listed tools was called |
 | `max_tool_calls` | The task used at most this many tool calls |
 
@@ -140,7 +140,7 @@ The agent under test gets `ragsearch.agent_eval.DEFAULT_SYSTEM_PROMPT`. It tells
     "tokens_estimated": False,        # True when a provider reported no usage and ragsearch estimated it
     "embedding_requests": 36, "toolkit_llm_requests": 0,
     "estimated_cost": {"input": 0.26463, "output": 0.0918, "total": 0.35643},   # None without prices
-    "stop_reasons": {"answered": 19, "max_turns": 1, "budget_exhausted": 0, "cost_guard": 0, "error": 0},
+    "stop_reasons": {"answered": 19, "incomplete": 0, "refused": 0, "max_turns": 1, "budget_exhausted": 0, "cost_guard": 0, "error": 0},
     "stopped": False, "stopped_reason": "",      # "max_cost_usd", "max_total_tokens" or "consecutive_errors"
     "failed_questions": ["...", "...", "..."],
     "thresholds": {"min_success_rate": 0.8, "max_tool_error_rate": 0.2},
@@ -173,6 +173,8 @@ Stop reasons of a task:
 | `stop_reason` | Meaning |
 | --- | --- |
 | `answered` | The model gave a final answer. The task passes if its expectations hold |
+| `incomplete` | The reply was cut off: the provider stopped at the output cap (`max_tokens`, `length`) or paused. Never passes |
+| `refused` | The model or a content filter declined (`refusal`, `content_filter`). Never passes |
 | `max_turns` | The model was still calling tools after `max_turns` requests |
 | `budget_exhausted` | The toolkit's `max_calls` or `max_total_result_tokens` was used up, the model was told so, and it asked for tools again |
 | `cost_guard` | The run's spending limit was reached during this task |
@@ -184,7 +186,7 @@ What to look at when a number is bad:
 - **Many `max_turns` stops, or high `mean_tool_calls`.** Read the `tool_calls` arguments. Repeated near-identical searches mean the results do not contain what the model needs, or the tool descriptions do not tell it what the data is: set `corpus_description` on the toolkit.
 - **High `tool_error_rate`.** `error_type` says why: `invalid_arguments` and `unknown_tool` are the model's mistakes, `not_found` is a wrong record id, `tool_failed` is the search backend.
 - **High `input_tokens` per task.** Every tool result is sent again on each later turn. Lower `max_result_tokens` or `top_k`, or use a chunking setting that returns shorter passages.
-- **`provider_stop_reason` of `max_tokens` or `length`.** The answer was cut off; raise the adapter's output cap.
+- **`incomplete` stops.** The reply was cut off (`provider_stop_reason` is `max_tokens` or `length`); raise the adapter's output cap.
 
 Run the same tasks more than once before comparing two settings: a model's answers vary between runs, and on a small task set one task is several percentage points.
 

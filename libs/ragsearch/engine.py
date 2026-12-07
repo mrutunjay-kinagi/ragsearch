@@ -518,7 +518,7 @@ class RagSearchEngine:
                     [[record_id for record_id, _ in lexical], [record_id for record_id, _ in dense]]
                 )
                 fusion_scores = dict(fused)
-                ranked_ids = [record_id for record_id, _ in fused][:top_k]
+                ranked_ids = [record_id for record_id, _ in fused][: max(int(top_k), 0)]
             logging.info(f"Search completed. Found {len(ranked_ids)} results.")
 
             # Map indices to metadata and include the scores, excluding 'embedding'
