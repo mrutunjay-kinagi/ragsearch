@@ -34,6 +34,9 @@ import pandas as pd
 from . import _grep
 from .engine import CHARS_PER_TOKEN, RagSearchEngine, estimate_tokens
 from .lexical import RRF_K, SEARCH_MODES, validate_search_mode
+from .errors import MissingOptionalDependencyError
+from .sql import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_SECONDS, SqlQueryError, check_limits, describe_table, run_readonly_query
+from .sql import TABLE_NAME as SQL_TABLE_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +138,11 @@ def _file_name(path: str) -> str:
     return PureWindowsPath(path).name if "\\" in path else PurePath(path).name
 
 
+def _quote_identifier(name: str) -> str:
+    """``name`` as a double-quoted SQL identifier."""
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _field(item: Any, name: str) -> Any:
     """Read ``name`` from an SDK object or from the equivalent dict."""
     return item.get(name) if isinstance(item, dict) else getattr(item, name, None)
@@ -231,6 +239,11 @@ class RagSearchToolkit:
     between embedding models (some rarely score below 0.7), so tune or disable the two values for
     your model; ``docs/agent-tools.md`` lists the limits. A keyword search that matches nothing is
     always flagged.
+        include_sql: Also offer a ``query_table`` tool that runs one read-only SQL SELECT over the
+            table (filter, count, sort, aggregate). Tables only; needs ``pip install 'ragsearch[sql]'``.
+            Off by default. See ``ragsearch.sql`` for how queries are checked and contained.
+        sql_max_rows: Most rows one SQL query may produce before the result is cut (default 1000).
+        sql_timeout_seconds: Wall-clock limit of one SQL query (default 10).
 
     A session runs from construction, or from the last ``reset_usage()``.
     """
@@ -252,6 +265,9 @@ class RagSearchToolkit:
         search_mode: Optional[str] = None,
         weak_similarity_threshold: Optional[float] = DEFAULT_WEAK_SIMILARITY_THRESHOLD,
         weak_similarity_spread: Optional[float] = DEFAULT_WEAK_SIMILARITY_SPREAD,
+        include_sql: bool = False,
+        sql_max_rows: int = DEFAULT_MAX_ROWS,
+        sql_timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     ):
         if getattr(engine, "vector_db", None) is None:
             raise ValueError(
@@ -299,6 +315,10 @@ class RagSearchToolkit:
         self.weak_similarity_spread = weak_similarity_spread
         self.kind = "document" if _DOCUMENT_COLUMNS <= set(engine.data.columns) else "table"
         self.corpus_description = (corpus_description or self._default_corpus_description()).strip()
+        self.include_sql = bool(include_sql)
+        self.sql_max_rows = sql_max_rows
+        self.sql_timeout_seconds = sql_timeout_seconds
+        self._sql_columns = self._prepare_sql() if self.include_sql else []
 
         self._specs = self._build_specs()
         for spec in self._specs:
@@ -455,6 +475,8 @@ class RagSearchToolkit:
                     handler=self._answer,
                 )
             )
+        if self.include_sql:
+            specs.append(self._sql_spec())
         return specs
 
     def _search_description(self, unit: str, record_name: str) -> str:
@@ -1107,6 +1129,136 @@ class RagSearchToolkit:
                 response["citations_omitted"] = len(citations) - len(response["citations"])
                 break
         return response
+
+    # --- SQL (opt-in, #148) -----------------------------------------------------------------------
+
+    def _prepare_sql(self) -> List[tuple]:
+        """Check that the SQL tool can be offered and return the table's (column, DuckDB type) pairs."""
+        if self.kind != "table":
+            raise ValueError(
+                "include_sql=True needs a table (CSV, JSON or Parquet). This engine indexes a document, "
+                "which has no columns to query."
+            )
+        try:
+            check_limits(self.sql_max_rows, self.sql_timeout_seconds)
+        except ValueError as error:
+            raise ValueError(f"sql_{error}") from error
+        try:
+            return describe_table(self.engine.data)
+        except MissingOptionalDependencyError as error:
+            raise ValueError(f"include_sql=True is not available. {error.message}") from error
+
+    def _sql_column_list(self, limit: int) -> str:
+        """Column names and types for the model, e.g. ``claim_id VARCHAR, "claim type" VARCHAR``."""
+        shown = [
+            f"{name if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name) else _quote_identifier(name)} {kind}"
+            for name, kind in self._sql_columns[:limit]
+        ]
+        rest = len(self._sql_columns) - len(shown)
+        return ", ".join(shown) + (f", and {rest} more (run DESCRIBE {SQL_TABLE_NAME})" if rest > 0 else "")
+
+    def _sql_spec(self) -> ToolSpec:
+        search_name = f"{self.name_prefix}search"
+        return ToolSpec(
+            name=f"{self.name_prefix}query_table",
+            description=(
+                f"Run one read-only SQL query over {self.corpus_description} to filter, count, sort or "
+                f"aggregate exactly, which {search_name} cannot do. The table is named {SQL_TABLE_NAME} and "
+                f"has {len(self.engine.data)} rows. Columns: {self._sql_column_list(60)}. "
+                "Write a single SELECT in DuckDB SQL; put a column name in double quotes if it has spaces "
+                "or is an SQL keyword, and compare text with ILIKE for case-insensitive matches. Nothing "
+                "else is allowed: no other tables, no files, no changes. Returns 'columns' and 'rows' "
+                f"(at most {self.sql_max_rows} rows, fewer if they do not fit the size limit; "
+                "'truncated' says so), so prefer aggregates and LIMIT over reading many rows. "
+                f"Use {search_name} to find rows by meaning."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "sql": {
+                        "type": "string",
+                        "description": (
+                            f"One SELECT statement over the table {SQL_TABLE_NAME}, e.g. "
+                            f"SELECT count(*) FROM {SQL_TABLE_NAME}."
+                        ),
+                    },
+                },
+                "required": ["sql"],
+                "additionalProperties": False,
+            },
+            handler=self._query_table,
+        )
+
+    def _sql_error_hint(self, kind: str) -> str:
+        if kind in ("timeout", "resources"):
+            return "Make the query cheaper: filter with WHERE, aggregate, and do not join the table with itself."
+        if kind == "rejected":
+            return f"Send one SELECT statement that reads only the table {SQL_TABLE_NAME}."
+        return (
+            f"Correct the SQL (DuckDB dialect) and call again. The table is {SQL_TABLE_NAME}; "
+            f"columns: {self._sql_column_list(30)}."
+        )
+
+    def _query_table(self, sql: str) -> Dict[str, Any]:
+        try:
+            result = run_readonly_query(
+                self.engine.data, sql, max_rows=self.sql_max_rows, timeout_seconds=self.sql_timeout_seconds
+            )
+        except SqlQueryError as error:
+            raise _ToolError("invalid_arguments", error.message, self._sql_error_hint(error.kind)) from error
+
+        budget = self._call_budget_chars - _ENVELOPE_CHARS - len(_dumps(result.columns))
+        if budget <= 0:
+            raise _ToolError(
+                "invalid_arguments",
+                f"The result has {len(result.columns)} columns, which do not fit the size limit.",
+                "Select fewer columns.",
+            )
+        rows: List[List[Any]] = []
+        used = 0
+        values_cut = False
+        for row in result.rows:
+            item = json_safe(list(row))
+            size = len(_dumps(item)) + 1
+            if used + size > budget:
+                if not rows:  # always return the first row, with its long text values shortened to fit
+                    fitted = _fit_to_chars({"fields": {str(index): value for index, value in enumerate(item)}}, budget)
+                    if "fields" in fitted:
+                        rows.append(list(fitted["fields"].values()))
+                        values_cut = True
+                break
+            rows.append(item)
+            used += size
+
+        def response() -> Dict[str, Any]:
+            hints = []
+            if result.truncated:
+                hints.append(
+                    f"The query produces more than {self.sql_max_rows} rows and was cut there. Aggregate "
+                    "(count, sum, avg, GROUP BY) or narrow it with WHERE."
+                )
+            if len(rows) < len(result.rows):
+                hints.append(
+                    f"{len(rows)} of {len(result.rows)} fetched rows fit the size limit. Select fewer columns, "
+                    f"aggregate, or page with ORDER BY ... LIMIT {max(len(rows), 1)} OFFSET n."
+                )
+            if values_cut and rows:
+                hints.append("A long value was cut to fit; shorten values in SQL, e.g. left(column, 200).")
+            payload: Dict[str, Any] = {
+                "columns": result.columns,
+                "rows": rows,
+                "rows_returned": len(rows),
+                # Known only when the query ran to its end, i.e. the row limit was not reached.
+                "rows_total": None if result.truncated else len(result.rows),
+                "truncated": bool(hints),
+            }
+            if hints:
+                payload["hint"] = " ".join(hints)
+            return payload
+
+        while rows and len(_dumps(response())) > self._call_budget_chars:
+            rows.pop()
+        return response()
 
     # --- Usage ------------------------------------------------------------------------------------
 

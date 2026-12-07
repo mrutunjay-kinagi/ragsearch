@@ -179,6 +179,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--full-source-paths", action="store_true", help="Report full source paths, not file names")
     parser.add_argument("--no-grep", action="store_true", help="Do not offer the grep (exact-match) tool")
+    parser.add_argument(
+        "--sql",
+        action="store_true",
+        help="Tables only: also offer query_table, a read-only SQL tool (needs pip install 'ragsearch[sql]')",
+    )
     parser.add_argument("--server-name", default="ragsearch", help="MCP server name (default: ragsearch)")
     parser.add_argument("--verbose", action="store_true", help="Log progress to stderr")
     return parser
@@ -227,6 +232,8 @@ def build_toolkit(args: argparse.Namespace):
         options["max_top_k"] = args.max_top_k
     if getattr(args, "search_mode", None) is not None:
         options["search_mode"] = args.search_mode
+    if args.sql:
+        options["include_sql"] = True
     return engine.as_tools(**options)
 
 

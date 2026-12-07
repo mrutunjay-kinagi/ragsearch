@@ -86,6 +86,7 @@ To serve several files, add one server entry per file, each with its own `--name
 | `--max-top-k` | 20 | Largest `top_k` a search may use |
 | `--full-source-paths` | off | Report full source paths instead of file names |
 | `--no-grep` | off | Do not offer the `grep` tool |
+| `--sql` | off | Tables only: also offer `query_table`, a read-only SQL tool. Needs `pip install 'ragsearch[sql]'` |
 | `--server-name` | `ragsearch` | Name the server reports to the client |
 | `--verbose` | off | Log progress, and usage totals on exit, to stderr |
 
@@ -96,6 +97,19 @@ Keys are read from environment variables only, so they do not appear in process 
 ### The `answer` tool
 
 `--llm-provider cohere` (or `openai`, `ollama`) adds `answer(query, top_k)`, which has ragsearch's own LLM write a cited answer. Most agents do not need it: they read the search results and write the answer themselves, and each `answer` call costs an extra LLM request.
+
+### The `query_table` tool (SQL)
+
+For a CSV, JSON or Parquet file, `--sql` adds `query_table(sql)`, which runs one read-only SQL query over the table so the agent can filter, count, sort and aggregate exactly:
+
+```bash
+pip install 'ragsearch[mcp,sql]'
+COHERE_API_KEY=... ragsearch-mcp /data/claims.csv --sql
+```
+
+The table is named `data`; the tool description lists its columns and types. Only a single `SELECT` over that table is accepted, and it runs in a sandbox with no file or network access, a row limit and a 10 second timeout. The model can read every column of the table through this tool, so leave it off if the file holds data the agent's user must not see. The checks are described in the [agent tools guide](./agent-tools.md).
+
+`--sql` with a document (PDF, DOCX, HTML, Markdown, text), or without the extra installed, is a startup error.
 
 ## A custom engine
 
@@ -122,7 +136,7 @@ def build_engine():
 ragsearch-mcp --engine-factory my_index.build_engine
 ```
 
-The module must be importable (on `PYTHONPATH` or installed). The `answer` tool is offered when the engine has an LLM client.
+The module must be importable (on `PYTHONPATH` or installed). The `answer` tool is offered when the engine has an LLM client. `--sql` works with a factory too.
 
 To embed the server in your own program, `ragsearch.mcp_server.build_server(toolkit)` returns the `mcp` low-level `Server` for a toolkit, and `serve_stdio(toolkit)` runs it.
 

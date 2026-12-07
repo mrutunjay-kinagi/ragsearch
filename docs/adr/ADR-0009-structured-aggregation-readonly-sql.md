@@ -1,8 +1,8 @@
 # ADR-0009: Structured-data aggregation via read-only SQL
 
-- Status: accepted (2026-09-30); not implemented in 0.2.0, planned after it
+- Status: accepted (2026-09-30). Implemented for the agent toolkit as the opt-in `query_table` tool (2026-12-07, #148), with the changes listed under "Implementation for the agent toolkit" below. The `aggregate` strategy inside `answer()`, where ragsearch's own LLM writes the SQL, is not implemented.
 - Date: 2026-09-24
-- Related issue: #81
+- Related issues: #81, #148
 
 ## Context
 
@@ -105,3 +105,74 @@ Prototype check (DuckDB 1.4.5, guardrails 1, 2, 4, 5 applied): an aggregate
 `interrupt()` stopped a long query at the timeout; `.limit(n)` capped
 results, including for queries ending in `;` or a `--` comment. `extract_statements` classified `PRAGMA version` as `SELECT`, hence
 the extra keyword check in guardrail 3.
+
+## Implementation for the agent toolkit (2026-12-07, #148)
+
+`ragsearch.sql.run_readonly_query()` implements the guardrails, and the toolkit's opt-in
+`query_table` tool (`as_tools(include_sql=True)`, `ragsearch-mcp --sql`) calls it. Here the SQL is
+written by the calling agent, not by ragsearch's LLM. The extra is named `sql`
+(`pip install 'ragsearch[sql]'`), not `structured`, and locks DuckDB 1.5.6 (`>=1.4.0,<2.0`).
+
+The decision stands. These details changed while implementing it, each after checking what
+DuckDB 1.5.6 does:
+
+1. **Guardrail 1: an in-memory database per query, not a database file.** The engine already
+   holds the table as a DataFrame (`engine.data`). Each query gets a new in-memory DuckDB database
+   with that DataFrame registered as a scan under the table name `data`, and the database is
+   discarded afterwards. This avoids a second copy of the data on disk that could go stale, and
+   nothing a query does can outlast it. An in-memory database cannot be opened `read_only`, so the
+   read-only property comes from three things instead: a registered DataFrame is a scan that
+   DuckDB cannot write to (`INSERT`, `UPDATE` and `DELETE` on it fail), the statement checks
+   below, and the database being thrown away. Opening one costs about 10 ms for a million rows.
+2. **Guardrail 2: more is switched off.** Besides `enable_external_access = false`:
+   `disabled_filesystems = 'LocalFileSystem'`; `temp_directory = ''` and
+   `max_temp_directory_size = '0KB'`, because an in-memory database otherwise spills large sorts
+   to `./.tmp` in the working directory (a single `ORDER BY` wrote 2.9 GiB there before DuckDB
+   stopped it); and community and unsigned extensions off. `temp_directory` must be set when the
+   database is created, since it cannot be changed once external access is disabled.
+   `lock_configuration = true` is still applied last. Disabling external access also turns off
+   DuckDB's lookup of Python variables as tables, so a query cannot read other DataFrames of the
+   calling program.
+3. **Guardrail 3: an allowlist on the syntax tree, in addition to the statement type.** One
+   statement of type `SELECT` is not enough, because these are `SELECT` statements too:
+   `SELECT * FROM enable_logging(storage='stdout')` (after which DuckDB logs later queries of that
+   database to the process's stdout, the stream an MCP server speaks its protocol on), `SELECT * FROM duckdb_settings()` (which shows the user's
+   home directory in `secret_directory` and the working directory in `allowed_paths`), and
+   `SELECT * FROM duckdb_logs`. So the query is also serialized with `json_serialize_sql()` and
+   its tree is walked: the only table is `data` (unqualified) or one of the query's own CTEs, a CTE
+   may not take the name of an existing system view, table functions are limited to `range`,
+   `generate_series`, `unnest`, `json_each` and `json_tree`, and the scalar functions `getenv`,
+   `current_setting`, `write_log` and `sleep_ms` are refused. The first keyword must be `SELECT`,
+   `WITH`, `FROM`, `VALUES`, `DESCRIBE` or `SUMMARIZE`, which replaces the `PRAGMA` denylist.
+   `SHOW` is refused; `DESCRIBE data` and `SUMMARIZE data` stay allowed. Two consequences:
+   `PIVOT ... ON` without an `IN (...)` list is refused, because DuckDB runs it as two statements,
+   and parsing itself happens on the locked-down connection, because DuckDB's parser opens files
+   for `IMPORT DATABASE`.
+4. **Guardrail 4: `fetchmany(max_rows + 1)` instead of `.limit(n)`.** DuckDB streams results, so
+   fetching one row more than the limit does not compute the rest, and it tells exactly whether
+   rows were left out. The validated statement object from `extract_statements()` is what is
+   executed, so the text that was checked and the statement that runs cannot differ.
+5. **Guardrail 5** is as planned: `connection.interrupt()` from a timer (10 s), `memory_limit`
+   (1 GB) and `threads` (2).
+6. **Guardrail 6:** the tool returns the rows, how many were returned and produced, and whether the
+   result was cut. The SQL is in the toolkit's `call_log`. Errors go back to the agent as
+   `invalid_arguments` with DuckDB's message.
+
+What is not covered:
+
+- The tool can read every row and column of the table. There are no column or row permissions.
+- A query can use two threads of CPU until the timeout.
+- The scalar-function denylist names the four functions found to matter; it is not a proof that
+  no other scalar function has an effect. File and network access do not depend on it.
+- The sandbox is DuckDB's. `libs/tests/test_sql.py` runs every attack below against the installed
+  DuckDB, with the statement checks and again with them bypassed, and CI runs it in the
+  `tests-sql` job. Re-run it before raising the supported DuckDB range.
+
+Verified by tests on DuckDB 1.5.6 (and on 1.4.0, where `sleep_ms` does not exist): multiple
+statements; statements hidden after comments; DDL, DML, `COPY`, `ATTACH`, `INSTALL`, `LOAD`,
+`PRAGMA`, `SET`, `RESET`, `EXPORT`, `IMPORT`, `CALL`, `EXPLAIN`; `read_csv`, `read_parquet`,
+`read_text`, `read_json`, `read_blob`, `glob`, file names and URLs as tables; system tables and
+settings; logging and profiling functions. With the statement checks bypassed: file reads, network
+reads, `COPY`/`EXPORT`/`ATTACH`/log files (no file is created), extension install and load,
+re-enabling configuration, writes to the DataFrame, Python variables as tables, spilling to disk,
+runaway queries (timeout), memory exhaustion, and oversized results (row limit).
