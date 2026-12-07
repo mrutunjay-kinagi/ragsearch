@@ -204,6 +204,28 @@ summary = run_regression_gates(
 print(summary["pass"], summary["passed_cases"], summary["failed_cases"])
 ```
 
+Those gates only check that results and citations came back. To measure whether the **right** records come back, use `run_retrieval_eval(...)`. Each case says what a correct result contains (`expected_text`, matched ignoring case and whitespace) or which record it is (`expected_record_ids`). It calls `search()` only, so a run makes no LLM requests.
+
+```python
+from ragsearch.evaluation import RetrievalThresholds, run_retrieval_eval
+
+retrieval = run_retrieval_eval(
+    rag_engine,
+    cases,
+    RetrievalThresholds(min_hit_rate=1.0),
+    k_values=(1, 3),
+)
+
+print(retrieval["pass"], retrieval["hit_rate"], retrieval["mrr"], retrieval["mean_result_tokens"])
+```
+
+- `hit_rate`: for each k, the share of cases with a correct result in the top k.
+- `mrr`: the mean of 1/rank of the first correct result (0 when there is none).
+- `mean_result_tokens`: the estimated tokens of the results per query, which is what an agent reading them pays for.
+- `missed_queries`, and per-case `first_hit_rank`, `retrieved_record_ids` and `latency_ms`, show where retrieval fails.
+
+Use it to compare chunking settings, embedding models or rerankers on your own questions before changing a default.
+
 Evaluation CLI, with the engine factory in [`samples/quickstart/build_engine.py`](./samples/quickstart/build_engine.py):
 
 ```bash
@@ -211,6 +233,15 @@ PYTHONPATH=samples/quickstart python -m ragsearch.evaluation \
     --engine-factory build_engine.build_engine \
     --cases samples/quickstart/eval_cases.json \
     --summary-only
+```
+
+Add `--retrieval` for the retrieval metrics, with optional `--k 1,3,5`, `--min-hit-rate` and `--min-mrr`:
+
+```bash
+PYTHONPATH=samples/quickstart python -m ragsearch.evaluation \
+    --engine-factory build_engine.build_engine \
+    --cases samples/quickstart/eval_cases.json \
+    --retrieval --min-hit-rate 1.0 --summary-only
 ```
 
 ## Web interface and HTTP API

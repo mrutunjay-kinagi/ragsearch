@@ -217,6 +217,56 @@ summary = run_regression_gates(
 }
 ```
 
+### `run_retrieval_eval(engine, cases, thresholds=None, k_values=(1, 3, 5))`
+
+Measure whether `search()` returns the right records. It makes no LLM calls: one embedding request per case.
+
+```python
+from ragsearch.evaluation import RetrievalThresholds, run_retrieval_eval
+
+summary = run_retrieval_eval(
+    engine,
+    cases=[
+        {"query": "Why was the windshield claim denied?", "expected_text": "policy has no glass coverage"},
+        {"query": "lost luggage", "expected_record_ids": [6]},
+    ],
+    thresholds=RetrievalThresholds(min_hit_rate=0.9, min_mrr=0.5),
+    k_values=(1, 3, 5),
+)
+```
+
+A result is correct when it contains any `expected_text` phrase (a string or a list of alternatives, compared ignoring case and whitespace) or its record id is in `expected_record_ids`. For a chunked document only the chunk's own text is compared. Prefer `expected_text`: record ids change when chunking changes.
+
+**Returns:**
+```python
+{
+    "total_cases": 2,
+    "k_values": [1, 3, 5],
+    "hit_rate": {"1": 0.5, "3": 1.0, "5": 1.0},   # share of cases with a correct result in the top k
+    "mrr": 0.75,                                  # mean of 1/rank of the first correct result
+    "mean_result_tokens": 118.5,                  # estimated tokens of the results per query
+    "mean_latency_ms": 212.4,
+    "embedding_requests": 2,
+    "llm_requests": 0,
+    "missed_queries": [],
+    "thresholds": {"min_hit_rate": 0.9, "min_mrr": 0.5},
+    "pass": True,                                 # hit_rate at the largest k and mrr meet the thresholds
+    "results": [
+        {
+            "query": "...",
+            "first_hit_rank": 2,                  # None when no correct result was retrieved
+            "reciprocal_rank": 0.5,
+            "retrieved_record_ids": [4, 2, 7, 0, 1],
+            "result_tokens": 121,
+            "latency_ms": 198.2
+        },
+        # ... one per case
+    ]
+}
+```
+
+CLI: `python -m ragsearch.evaluation --engine-factory module.factory --cases cases.json --retrieval [--k 1,3,5] [--min-hit-rate 0.9] [--min-mrr 0.5] [--summary-only]`.
+
 ---
 
 ## Engine Attributes
