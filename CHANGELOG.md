@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [0.3.0]
+## [0.3.0] - 2026-12-07
 
 "Agent tools": an LLM agent can use a ragsearch index as tools. Highlights: `engine.as_tools()` gives
 `search`, `get_record`, `describe_index` and `grep` in Anthropic and OpenAI formats, with result caps,
