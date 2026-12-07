@@ -42,11 +42,14 @@ result = toolkit.call("search", {"query": "Which claims involve water damage?", 
 
 ## New in 0.3.0
 
-- **Agent toolkit:** `engine.as_tools()` with `search`, `get_record` and `describe_index`, in Anthropic and OpenAI formats, with per-call and per-session budgets.
+- **Agent toolkit:** `engine.as_tools()` with `search`, `get_record`, `describe_index` and `grep`, in Anthropic and OpenAI formats, with per-call and per-session budgets.
+- **Hybrid search:** semantic, keyword (BM25) and hybrid modes, so exact identifiers such as `CLM-1003` are found; weak results are flagged.
+- **SQL tool for tables:** `pip install 'ragsearch[sql]'` and `as_tools(include_sql=True)` let an agent filter, count and aggregate with one read-only `SELECT`.
 - **MCP server:** `pip install 'ragsearch[mcp]'` adds the `ragsearch-mcp` command.
 - **Search-only engines:** `setup(..., llm_provider=None)` needs no LLM key, and `llm_api_key` is optional for local providers.
-- **Retrieval evaluation** with no LLM calls.
+- **Evaluation:** retrieval metrics with no LLM calls, an agent evaluation harness with spending guards, and test cases generated from your own corpus.
 - **Better indexing:** numeric table columns are searchable, and documents are indexed by their text only.
+- **`llms.txt`:** a documentation index for coding agents.
 
 See the [CHANGELOG](./CHANGELOG.md) for details.
 

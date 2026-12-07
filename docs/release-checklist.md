@@ -115,5 +115,5 @@ gh run watch --repo "$REPO" "$(gh run list --repo "$REPO" --workflow python-publ
 - [ ] The CI badge on `master` shows the workflow status.
 - [ ] Merge `master` back into `develop` so the release merge commit is on both.
 - [ ] Check the issues the release resolves are closed (merging into `master` closes those named with
-      "Closes"): #78, #79, #119, #139, #142, #145.
+      "Closes"): #78, #79, #119, #139, #142, #145, #148, #150, #151, #152, #153.
 - [ ] Later: Trusted Publishing instead of tokens (#110).
