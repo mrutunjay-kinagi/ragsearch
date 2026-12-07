@@ -35,7 +35,10 @@ def test_lock_has_no_python_39_only_resolutions():
     names = re.findall(r'^\[\[package\]\]\nname = "([^"]+)"', LOCK, re.MULTILINE)
     duplicated = sorted({name for name in names if names.count(name) > 1})
     # numpy is split on purpose (pyproject.toml): 2.2.x for Python 3.10, 2.3+ (with 3.14 wheels) for 3.11+.
-    assert duplicated in ([], ["numpy"]), f"unexpected packages locked at several versions: {duplicated}"
+    # pycparser and starlette come in only through the optional mcp extra (#145); their newest releases
+    # need Python 3.11, so the lock keeps an older one for 3.10.
+    allowed = {"numpy", "pycparser", "starlette"}
+    assert set(duplicated) <= allowed, f"unexpected packages locked at several versions: {duplicated}"
 
 
 def test_no_dependency_marker_mentions_python_39():

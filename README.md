@@ -19,6 +19,7 @@ One library covers both structured data (CSV, JSON, Parquet) and unstructured do
 Then explore:
 - 📖 [Dataset Analytics Cookbook](./docs/cookbook-dataset-analytics.md): end-to-end workflow examples with a Jupyter notebook.
 - 🤖 [Using ragsearch as an agent tool](./docs/agent-tools.md): give Claude, GPT or a local model search tools over your data, with budgets and usage tracking.
+- 🔌 [Serving an index over MCP](./docs/mcp-server.md): `ragsearch-mcp ./file.csv` gives Claude Code, Claude Desktop and other MCP clients the same tools.
 - 🔍 [API Reference & Cheat Sheet](./docs/reference-api-cheat-sheet.md): full parameter reference and usage patterns.
 - ❓ [Troubleshooting Guide](./docs/troubleshooting.md): common issues and how to solve them.
 - 📊 [Benchmark Interpretation](./docs/benchmark-interpretation.md): understanding evaluation results and metrics.
@@ -154,6 +155,15 @@ print(toolkit.usage["calls"], toolkit.usage["result_tokens"])
 - `toolkit.anthropic_tool_results(response.content)` and `toolkit.openai_tool_messages(message.tool_calls)` run a model's tool calls and build the messages to send back.
 
 The [agent tools guide](./docs/agent-tools.md) has complete tool loops for the Anthropic and OpenAI APIs, and the budget, usage and error reference.
+
+For agents you do not write yourself, the same tools are available over the Model Context Protocol:
+
+```bash
+pip install 'ragsearch[mcp]'
+COHERE_API_KEY=... ragsearch-mcp /data/claims.csv
+```
+
+See [Serving an index over MCP](./docs/mcp-server.md) for client configuration.
 
 ## Diagnostics and incremental indexing
 

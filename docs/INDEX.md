@@ -17,6 +17,7 @@ Complete guide to retrieval-augmented generation with ragsearch.
 | [Quickstart Guide](./quickstart.md) | Get up and running in 5 minutes | New users |
 | [Cookbook: Dataset Analytics](./cookbook-dataset-analytics.md) | Real-world example with Titanic data | All users |
 | [Using ragsearch as an agent tool](./agent-tools.md) | Tool definitions, agent loops, budgets, usage and errors | Agent builders |
+| [Serving an index over MCP](./mcp-server.md) | The `ragsearch-mcp` command and client configuration | Users of MCP clients |
 | [API Reference & Cheat Sheet](./reference-api-cheat-sheet.md) | Complete API contract and schemas | Developers |
 
 ### Troubleshooting & Quality
@@ -39,6 +40,7 @@ Complete guide to retrieval-augmented generation with ragsearch.
 - **Structured-data aggregation via read-only SQL** (accepted) → [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md)
 - **Default chunking and answer context budget** (accepted) → [ADR-0010](./adr/ADR-0010-default-chunking-and-context-budget.md)
 - **Agent toolkit** (proposed) → [ADR-0011](./adr/ADR-0011-agent-toolkit.md)
+- **MCP server** (proposed) → [ADR-0012](./adr/ADR-0012-mcp-server.md)
 
 ## Support
 
@@ -56,6 +58,7 @@ docs/
 ├── quickstart.md                         # Getting started (5 min)
 ├── cookbook-dataset-analytics.md         # End-to-end example
 ├── agent-tools.md                        # Search tools for LLM agents
+├── mcp-server.md                         # The ragsearch-mcp command
 ├── reference-api-cheat-sheet.md          # API contracts + examples
 ├── troubleshooting.md                    # Common issues & solutions
 ├── benchmark-interpretation.md           # Metrics & test results
@@ -70,7 +73,8 @@ docs/
 │   ├── ADR-0008-observability-evaluation-baseline.md
 │   ├── ADR-0009-structured-aggregation-readonly-sql.md
 │   ├── ADR-0010-default-chunking-and-context-budget.md
-│   └── ADR-0011-agent-toolkit.md
+│   ├── ADR-0011-agent-toolkit.md
+│   └── ADR-0012-mcp-server.md
 └── _build/                               # Generated Sphinx docs (HTML)
 ```
 
