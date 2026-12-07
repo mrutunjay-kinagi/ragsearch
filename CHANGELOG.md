@@ -10,6 +10,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Agent toolkit: use an engine as tools for an LLM agent.** `engine.as_tools()` returns a
+  `ragsearch.tools.RagSearchToolkit` with `search`, `get_record` and `describe_index` tools (and an
+  opt-in `answer`), their definitions in Anthropic and OpenAI formats, and helpers that run a
+  model's tool calls and build the reply messages. Results are plain JSON and capped at
+  `max_result_tokens` per call, with paging for long values; `max_calls` and
+  `max_total_result_tokens` cap a session. Failures the model can act on are returned as
+  `{"error": {"type", "message", "hint"}}`. `usage`, `call_log` and `estimated_cost()` report what
+  the calls consumed, and each call emits a `tool_call_completed` observability event. No new
+  dependencies. See [Using ragsearch as an agent tool](./docs/agent-tools.md) and ADR-0011.
+  ([#139](https://github.com/mrutunjay-kinagi/ragsearch/issues/139))
+
 - **Retrieval-only engines, and no placeholder key for local providers.** `setup(...,
   llm_provider=None)` builds an engine with no LLM client: `search()` works, no LLM key is needed,
   and `answer()` raises the new `LLMNotConfiguredError` (the HTTP `/answer` route returns 501). With

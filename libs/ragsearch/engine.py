@@ -649,6 +649,17 @@ class RagSearchEngine:
             "context_tokens_estimate": estimate_tokens(context),
         }
 
+    def as_tools(self, **options):
+        """Return a ``RagSearchToolkit``: this engine as tools an LLM agent can call.
+
+        The toolkit gives tool definitions in Anthropic and OpenAI formats, a dispatcher that returns
+        JSON-safe results and structured errors, per-call and per-session budgets, and usage totals.
+        ``options`` are passed to ``ragsearch.tools.RagSearchToolkit``.
+        """
+        from .tools import RagSearchToolkit
+
+        return RagSearchToolkit(self, **options)
+
     def run(self, host: str = "127.0.0.1", port: int = 8080):
         """
         Launches the browser search interface and HTTP API (/query, /answer) in a background thread.

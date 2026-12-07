@@ -18,6 +18,7 @@ One library covers both structured data (CSV, JSON, Parquet) and unstructured do
 
 Then explore:
 - 📖 [Dataset Analytics Cookbook](./docs/cookbook-dataset-analytics.md): end-to-end workflow examples with a Jupyter notebook.
+- 🤖 [Using ragsearch as an agent tool](./docs/agent-tools.md): give Claude, GPT or a local model search tools over your data, with budgets and usage tracking.
 - 🔍 [API Reference & Cheat Sheet](./docs/reference-api-cheat-sheet.md): full parameter reference and usage patterns.
 - ❓ [Troubleshooting Guide](./docs/troubleshooting.md): common issues and how to solve them.
 - 📊 [Benchmark Interpretation](./docs/benchmark-interpretation.md): understanding evaluation results and metrics.
@@ -27,6 +28,7 @@ Then explore:
 ## Features
 - Structured (CSV/JSON/Parquet) and unstructured (PDF/DOCX/HTML/Markdown/text) ingestion through one `setup()` call.
 - Citations on every search result and answer.
+- An [agent toolkit](#use-it-as-an-agent-tool): `engine.as_tools()` exposes search to an LLM agent as tools, with token budgets, structured errors and usage tracking.
 - Pluggable providers: Cohere (default), OpenAI and [OpenAI-compatible servers](#openai-compatible-endpoints), Ollama, and local sentence-transformers embeddings.
 - FAISS for fast in-memory vector search. ChromaDB support is an optional extra and is being reworked (see [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
 - Built-in PDF, DOCX and HTML parsing (pypdf, python-docx, beautifulsoup4), included in the default install.
@@ -130,6 +132,29 @@ Parser behavior:
 - The built-in parser handles `.txt`, `.md`, `.html`, `.htm`, `.pdf` and `.docx`. Other types raise `UnsupportedFileTypeError`.
 - Advanced: setting the `RAGSEARCH_LITEPARSE_CLI` environment variable to a CLI that accepts `<cli> --json <file>` and prints `{"documents": [...]}` or `{"text": ...}` makes ragsearch try it first, and fall back to the built-in parser if it fails. The official LiteParse CLI does not use this interface yet ([#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)).
 
+## Use it as an agent tool
+
+An agent is already an LLM, so it needs retrieval it can call rather than a second model writing the answer. `as_tools()` turns an engine into tools: `search`, `get_record` and `describe_index`.
+
+```python
+toolkit = rag_engine.as_tools(max_result_tokens=2000, max_calls=10)
+
+tool_definitions = toolkit.anthropic_tools()  # or toolkit.openai_tools()
+
+result = toolkit.call("search", {"query": "Which claims involve water damage?", "top_k": 3})
+for row in result["results"]:
+    print(row["record_id"], row["score"], row["fields"]["claim_id"])
+
+print(toolkit.usage["calls"], toolkit.usage["result_tokens"])
+```
+
+- Results are plain JSON, and no call returns more than `max_result_tokens` estimated tokens. Longer values are cut, and the model can page through them with `get_record`.
+- Failures the model can act on (bad arguments, an unknown record, a used-up budget, a provider error) come back as `{"error": {"type", "message", "hint"}}` instead of raising.
+- `toolkit.usage`, `toolkit.call_log` and `toolkit.estimated_cost(...)` report what the agent's calls consumed.
+- `toolkit.anthropic_tool_results(response.content)` and `toolkit.openai_tool_messages(message.tool_calls)` run a model's tool calls and build the messages to send back.
+
+The [agent tools guide](./docs/agent-tools.md) has complete tool loops for the Anthropic and OpenAI APIs, and the budget, usage and error reference.
+
 ## Diagnostics and incremental indexing
 
 Ingestion diagnostics: after `setup()`, `rag_engine.ingestion_diagnostics` reports per-file fields:
@@ -159,6 +184,7 @@ Observability events:
 - `rag_engine.observability_events` stores structured events emitted during indexing, retrieval and generation.
 - Retrieval events include `query`, `top_k`, `results_count`, `latency_ms`.
 - Generation events include `query`, `top_k`, `results_count`, `citations_count`, `latency_ms`.
+- Tool events (from `as_tools()`) include `tool`, `ok`, `error_type`, `result_tokens`, `latency_ms`.
 - Configure `observability_max_events` in `setup(...)` to cap retained in-memory events for long-lived processes.
 
 ## Retrieval quality hooks
