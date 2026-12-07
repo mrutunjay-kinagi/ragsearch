@@ -15,6 +15,7 @@ This folder stores Architecture Decision Records (ADRs) for ragsearch.
 - ADR-0010: default chunking for unstructured files and an answer context budget (accepted)
 - ADR-0011: agent toolkit, the engine as LLM tools with budgets and usage tracking (proposed)
 - ADR-0012: MCP server over the agent toolkit (proposed)
+- ADR-0014: agent evaluation harness and synthetic evaluation cases (proposed)
 
 ## Conventions
 

@@ -280,6 +280,27 @@ PYTHONPATH=samples/quickstart python -m ragsearch.evaluation \
     --retrieval --min-hit-rate 1.0 --summary-only
 ```
 
+### Evaluating an agent
+
+`run_retrieval_eval` measures the search results. To measure an agent using the [tools](./docs/agent-tools.md), `ragsearch.agent_eval.run_agent_eval(engine, tasks, model, ...)` runs each task through a model in a tool loop and reports the task success rate, turns, tool calls, tool error rate, tokens and an estimated cost. A task is a `question` plus expectations: `expected_text` in the final answer, `expected_record_ids` returned by a tool call, `expected_tools`, `forbidden_tools`, `max_tool_calls`.
+
+```python
+from ragsearch.agent_eval import ScriptedModel, run_agent_eval
+
+tasks = [{"question": "Why was the windshield claim denied?", "expected_text": "no glass coverage"}]
+model = ScriptedModel([
+    {"tool": "search", "arguments": {"query": "{question}"}},
+    "CLM-1003 was denied: the policy has no glass coverage.",
+])
+
+report = run_agent_eval(rag_engine, tasks, model)
+print(report["pass"], report["task_success_rate"], report["mean_turns"], report["tool_error_rate"])
+```
+
+`ScriptedModel` replays fixed tool calls, so this runs offline and costs nothing. `AnthropicMessagesModel(model=...)` and `OpenAIChatCompletionsModel(model=...)` run a real model: you name the model, the key is read from an environment variable, and the run does not start without a spending limit (`max_cost_usd` with your prices per million tokens, or `max_total_tokens`).
+
+`ragsearch.eval_generation.generate_eval_cases(engine, n=20, seed=0)` writes cases for you: it samples records and asks an LLM for a question and a short answer for each. Synthetic questions are easier than real ones, so read them before relying on them. See [Evaluating an agent that uses ragsearch](./docs/agent-evaluation.md).
+
 ## Web interface and HTTP API
 
 `run()` starts a Flask server on `127.0.0.1:8080` (this machine only) in a background thread and returns immediately. Pass `host` and `port` to change them, e.g. `rag_engine.run(port=9000)`. In a script, keep the main thread alive, or requests fail once the script ends:
