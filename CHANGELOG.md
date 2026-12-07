@@ -22,6 +22,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Document text no longer ends with the file path and parser name.** For PDF, DOCX, HTML, Markdown
+  and text files, the indexed text was the document's text followed by its metadata, source path and
+  parser name, e.g. `... | {} | docs/report.pdf | fallback/pypdf`. That tail landed in the last chunk
+  of every document, in its embedding and in the context sent to the LLM. Documents are now indexed
+  by their text only; the path and parser are still in each citation. Control characters that
+  parsers leave in extracted text (pypdf emits NULs for some PDFs) are removed; form feeds and
+  vertical tabs become newlines. **On upgrade, the last chunk of each document, and any chunk that
+  held control characters, is re-embedded once.** `RagSearchEngine` gains `text_columns` to choose
+  which columns are indexed when you build an engine yourself.
+  ([#119](https://github.com/mrutunjay-kinagi/ragsearch/issues/119))
 - **Pull requests can add CHANGELOG entries again.** A packaging test written for the 0.2.0 release
   required the `Unreleased` section to be empty, so after the release every pull request that added
   an entry there (as this file asks) failed CI. That rule now runs only when a release is published

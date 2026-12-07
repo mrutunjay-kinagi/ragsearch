@@ -20,6 +20,7 @@ The returned RagSearchEngine instance will use the selected backend for queries.
 """
 import os
 import logging
+import re
 import warnings
 from pathlib import Path
 from time import perf_counter
@@ -130,12 +131,25 @@ def _parser_label(parser) -> str:
     return parser.__class__.__name__.lower()
 
 
+# Control characters that parsers can leave in extracted text (pypdf emits NULs for some PDFs).
+_LINE_BREAK_CONTROLS = re.compile(r"[\x0b\x0c]")
+_OTHER_CONTROLS = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]")
+
+
+def _clean_parsed_text(text: str) -> str:
+    """Remove control characters from parsed text, keeping tabs, newlines and carriage returns.
+
+    Vertical tabs and form feeds separate lines or pages, so they become newlines.
+    """
+    return _OTHER_CONTROLS.sub("", _LINE_BREAK_CONTROLS.sub("\n", text))
+
+
 def _load_unstructured_data(data_path: Path, diagnostics: Optional[dict] = None) -> pd.DataFrame:
     """
     Load unstructured data (text, PDF, DOCX, etc.) by dispatching to parser via get_parser().
     
     Returns DataFrame with columns: text, metadata, source_path, parser_name.
-    - text: str, non-empty after stripping whitespace
+    - text: str, non-empty after stripping whitespace, with control characters removed
     - metadata: dict, defaults to empty dict if parser returns None
     - source_path: str, normalized to string format
     - parser_name: str, identifies which parser was used
@@ -177,7 +191,7 @@ def _load_unstructured_data(data_path: Path, diagnostics: Optional[dict] = None)
         # Validate and normalize text
         if not isinstance(document.text, (str, type(None))):
             raise ValueError(f"Invalid document.text type: {type(document.text).__name__}")
-        text = (document.text.strip() if isinstance(document.text, str) else "").strip()
+        text = _clean_parsed_text(document.text).strip() if isinstance(document.text, str) else ""
         if not text:
             continue
         
@@ -314,6 +328,10 @@ def setup(data_path: Path,
         # One chunk per document would send whole documents to the LLM (#77).
         chunking_strategy = default_unstructured_chunking_strategy()
 
+    # Parsed documents are indexed by their text only: the metadata, source path and parser name
+    # columns are bookkeeping and are reported in citations, not embedded (#119).
+    text_columns = None if data_path.suffix in STRUCTURED_EXTENSIONS else ["text"]
+
     # Get file name for logging/engine initialization
     file_name = data_path.name
 
@@ -397,6 +415,7 @@ def setup(data_path: Path,
             reranker=reranker,
             observability_max_events=observability_max_events,
             max_context_tokens=max_context_tokens,
+            text_columns=text_columns,
             chromadb_sqlite_path=chromadb_sqlite_path,
             chromadb_collection_name=chromadb_collection_name
         )
@@ -429,6 +448,7 @@ def setup(data_path: Path,
             reranker=reranker,
             observability_max_events=observability_max_events,
             max_context_tokens=max_context_tokens,
+            text_columns=text_columns,
             file_name=file_name
         )
 
