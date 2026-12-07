@@ -291,9 +291,11 @@ def setup(data_path: Path,
     logger.info("Starting setup of the RAG Search Engine...")
     setup_started = perf_counter()
 
-    # Validate data_path type
+    # A path given as text (or any os.PathLike) is accepted as well as a Path.
+    if isinstance(data_path, (str, os.PathLike)) and not isinstance(data_path, Path):
+        data_path = Path(data_path)
     if not isinstance(data_path, Path):
-        raise TypeError(f"data_path must be Path object, got {type(data_path).__name__}")
+        raise TypeError(f"data_path must be a path (str or pathlib.Path), got {type(data_path).__name__}")
     
     # Validate data path exists
     if not data_path.exists():

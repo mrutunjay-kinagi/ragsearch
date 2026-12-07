@@ -11,8 +11,8 @@ written to disk.
 
 Tokenizer rules (``tokenize``):
 
-- Text is lower-cased. There is no stemming and no stop-word list, so the index works the same for
-  every language that separates words with spaces or punctuation.
+- Text is lower-cased. There is no stemming, and every word is indexed, so the index works the
+  same for every language that separates words with spaces or punctuation.
 - A token is a run of letters, digits and ``_``. Runs joined by a single ``.`` or ``-`` stay
   together, so ``CLM-1003``, ``v0.2.0``, ``a_b`` and ``3.5`` are each one token.
 - A joined token is also indexed as its parts: ``CLM-1003`` gives ``clm-1003``, ``clm`` and
@@ -25,8 +25,17 @@ Tokenizer rules (``tokenize``):
 
 Common terms: a query term found in more than half of the records is ignored (``max_df_ratio``),
 when the index holds at least three records. Such a term cannot tell records apart; in the classic
-BM25 formula its weight is zero or negative. This is what keeps ``the``, or the ``clm`` of a table
-where every row has a ``CLM-`` id, from making every record a keyword match.
+BM25 formula its weight is zero or negative. This is what keeps the ``clm`` of a table where every
+row has a ``CLM-`` id from making every record a keyword match.
+
+Function words: a query term in ``QUERY_STOPWORDS`` (``the``, ``in``, ``of``, ``was`` and other
+English function words) is ignored as well. The rule above does not catch them in a small corpus:
+in a table of eight rows ``the`` was in four and ``in`` in two, so a question with no connection to
+the data ("zebra migration patterns in the Serengeti") counted as a keyword match. The list applies
+to queries only; the index holds every word, and a query made of nothing but such words is
+searched as written (``or`` alone still finds the state code). Words that are also common codes
+(``us``, ``it``, ``no``, ``me``) are not on the list. For another language pass ``stopwords=...``
+to ``BM25Index``, or ``frozenset()`` to switch the list off.
 """
 
 from __future__ import annotations
@@ -40,6 +49,15 @@ SEARCH_MODES = ("semantic", "keyword", "hybrid")
 
 # Rank constant of reciprocal rank fusion (Cormack, Clarke and Buettcher, 2009).
 RRF_K = 60
+
+# English function words ignored in queries. Kept short on purpose: words that carry no topic.
+QUERY_STOPWORDS = frozenset(
+    """
+    a an and any are as at be been but by can could did do does for from had has have how if in into
+    is its of on or so than that the their them then there these they this those to
+    was we were what when where which who whom whose why will with would you your
+    """.split()
+)
 
 _TOKEN = re.compile(r"\w+(?:[.\-]\w+)*")
 _PART_SEPARATOR = re.compile(r"[._\-]+")
@@ -72,6 +90,8 @@ class BM25Index:
         b: Length normalisation, 0 to 1 (default 0.75).
         max_df_ratio: A query term found in more than this share of the records is ignored, when
             the index has at least three records. ``None`` keeps every term.
+        stopwords: Lower-case query terms to ignore (default ``QUERY_STOPWORDS``, English function
+            words), unless the query holds nothing else. ``frozenset()`` keeps every term.
 
     The IDF is ``ln(1 + (N - df + 0.5) / (df + 0.5))``, which is never negative. Scores are not
     bounded and are comparable only within one query.
@@ -83,6 +103,7 @@ class BM25Index:
         k1: float = 1.5,
         b: float = 0.75,
         max_df_ratio: Optional[float] = 0.5,
+        stopwords: Optional[Iterable[str]] = None,
     ):
         if k1 < 0:
             raise ValueError("k1 must be >= 0")
@@ -93,6 +114,7 @@ class BM25Index:
         self.k1 = float(k1)
         self.b = float(b)
         self.max_df_ratio = max_df_ratio
+        self.stopwords = QUERY_STOPWORDS if stopwords is None else frozenset(str(word).lower() for word in stopwords)
         self._postings: Dict[str, List[Tuple[int, int]]] = {}
         self._lengths: List[int] = []
         for doc_id, text in enumerate(texts):
@@ -116,7 +138,11 @@ class BM25Index:
         ``include_common`` keeps the terms that ranking ignores for being in too many records.
         """
         terms = []
-        for term in dict.fromkeys(tokenize(query)):
+        tokens = list(dict.fromkeys(tokenize(query)))
+        if not include_common:
+            content = [term for term in tokens if term not in self.stopwords]
+            tokens = content or tokens  # a query of function words only is searched as written
+        for term in tokens:
             frequency = self.document_frequency(term)
             if frequency == 0:
                 continue

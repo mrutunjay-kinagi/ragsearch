@@ -59,7 +59,7 @@ A search result looks like this:
 - `score` is the value that ordered the results, and it depends on the mode: the cosine similarity in `semantic` mode, the BM25 score in `keyword` mode, and in `hybrid` mode the fused rank score, scaled so that 1.0 means "first in both rankings" and 0.5 "first in one of them only". Compare scores only within one result list.
 - Keyword mode returns only records that contain a query word, so it can return fewer than `top_k` results, or none.
 
-Keyword matching works on whole words, lower-cased. `CLM-1003`, `v0.2.0` and `a_b` are each one word and are also found by their parts, so `1003` finds `CLM-1003` (and `INV-1003`). There is no stemming and no prefix matching: `claim` does not find `claims`, and `CLM-10` does not find `CLM-1003`. A word found in more than half of the records is ignored, because it cannot tell records apart.
+Keyword matching works on whole words, lower-cased. English function words in the query (`the`, `in`, `of`, `was`, ...) are ignored unless the query holds nothing else. `CLM-1003`, `v0.2.0` and `a_b` are each one word and are also found by their parts, so `1003` finds `CLM-1003` (and `INV-1003`). There is no stemming and no prefix matching: `claim` does not find `claims`, and `CLM-10` does not find `CLM-1003`. A word found in more than half of the records is ignored, because it cannot tell records apart.
 
 Set the tool's default with `as_tools(search_mode="semantic")`. It is separate from the engine's own `search_mode`, which `engine.search()` and the `answer` tool use and which defaults to `semantic` (see the [API cheat sheet](./reference-api-cheat-sheet.md)).
 

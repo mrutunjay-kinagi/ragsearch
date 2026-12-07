@@ -34,6 +34,8 @@ model; numeric table columns are indexed; documents are indexed by their text on
   same cases, and `ragsearch-mcp --search-mode` sets the served tool's default. See
   `docs/agent-tools.md` and ADR-0013.
   ([#150](https://github.com/mrutunjay-kinagi/ragsearch/issues/150))
+  English function words in a query (`the`, `in`, `of`, ...) are not used as keywords, so a question
+  unrelated to the data is not treated as a keyword match; `BM25Index(stopwords=...)` changes the list.
 
 - **Agent evaluation harness.** `ragsearch.agent_eval.run_agent_eval(target, tasks, model, ...)` runs
   each task through a model in a tool loop over the agent toolkit and reports the task success
@@ -134,6 +136,9 @@ model; numeric table columns are indexed; documents are indexed by their text on
   provider is contacted. ([#79](https://github.com/mrutunjay-kinagi/ragsearch/issues/79))
 
 ### Fixed
+
+- **`setup()` accepts the data path as text.** `setup("claims.csv")` raised `TypeError: data_path must be
+  Path object, got str`; a `str` or any `os.PathLike` now works as well as a `pathlib.Path`.
 
 - **Numeric columns are included in structured `combined_text`.** `utils.extract_textual_columns` only
   extracted `object` dtype columns, omitting numeric fields (counts, ages, amounts, ratings) from

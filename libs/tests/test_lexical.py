@@ -117,7 +117,8 @@ def test_terms_in_more_than_half_of_the_records_are_ignored():
     index = BM25Index(CLAIMS)
 
     assert index.document_frequency("clm") == 4
-    assert index.query_terms("the CLM home claim") == ["the", "home"]
+    assert index.query_terms("the CLM home claim") == ["home"]  # "the" is a function word, "clm" too common
+    assert BM25Index(CLAIMS, stopwords=frozenset()).query_terms("the CLM home claim") == ["the", "home"]
     assert index.search("clm") == []
 
     keep_all = BM25Index(CLAIMS, max_df_ratio=None)
