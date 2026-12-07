@@ -44,6 +44,7 @@ setup(
 | `chunking_strategy` | ChunkingStrategy | None | Chunking strategy. Default: 150-word windows with 30-word overlap for unstructured files, one chunk per row for structured files |
 | `max_context_tokens` | int or None | 3000 | Cap on the estimated tokens of the sources `answer()` sends to the LLM; `None` disables it |
 | `reranker` | Reranker | None | Optional result reranker |
+| `search_mode` | str | "semantic" | Default mode of `search()` and `answer()`: "semantic", "keyword" or "hybrid". See `engine.search` |
 | `observability_max_events` | int | 1000 | Max retained in-memory observability events |
 | `embedding_model_name` | str | None | Provider-specific embedding model name (Cohere default: `embed-v4.0`) |
 | `embedding_api_key` | str | None | Embedding-provider API key. Defaults to `llm_api_key` only when the providers match; required when they differ (except keyless `ollama` / `sentence_transformers`) |
@@ -94,13 +95,26 @@ engine = setup(
 
 ## Core Methods
 
-### `engine.search(query, top_k=5)`
+### `engine.search(query, top_k=5, mode=None)`
 
-Retrieve top-k most similar records to a query.
+Retrieve the top-k most relevant records for a query.
 
 **Parameters:**
 - `query` (str): Search query
 - `top_k` (int): Number of results to return [default: 5]
+- `mode` (str): `"semantic"`, `"keyword"` or `"hybrid"` [default: the engine's `search_mode`, which is `"semantic"` unless set in `setup()`]
+
+| `mode` | Ranking | Embedding request | Score fields of a result |
+|--------|---------|-------------------|--------------------------|
+| `"semantic"` | Nearest embeddings | 1 | `similarity` |
+| `"keyword"` | BM25 over the indexed text; only records containing a query word, so possibly fewer than `top_k` | none | `keyword_score`, `matched_by` (`["keyword"]`) |
+| `"hybrid"` | Reciprocal rank fusion (k=60) of both rankings | 1 | `fusion_score`, `matched_by`, plus `similarity` and/or `keyword_score` for the rankings the record appeared in |
+
+`similarity` is always the cosine similarity; a keyword-only hit has none. `keyword_score` is a BM25 score, unbounded and comparable only within one query. `fusion_score` is the RRF score (at most 2/61). `matched_by` lists `"semantic"`, `"keyword"` or both. A reranker runs on the fused results. Use keyword or hybrid mode for exact identifiers and names (`"CLM-1003"`); the tokenizer and its limits are described in `ragsearch.lexical` and [ADR-0013](./adr/ADR-0013-hybrid-search.md).
+
+```python
+engine.search("CLM-1003", top_k=3, mode="hybrid")
+```
 
 **Returns:** `List[Dict]` with structure:
 
@@ -116,7 +130,7 @@ Retrieve top-k most similar records to a query.
       "parser_name": "...",             # Optional parser identifier
       "excerpt": "Name: Smith | Age: 25 | ..."  # First 200 chars of the matched chunk (display only)
     },
-    "similarity": 0.95                 # Similarity score; higher means more similar
+    "similarity": 0.95                 # Cosine similarity; higher means more similar (semantic mode)
   },
   # ... more results
 ]
@@ -240,9 +254,9 @@ summary = run_regression_gates(
 }
 ```
 
-### `run_retrieval_eval(engine, cases, thresholds=None, k_values=(1, 3, 5))`
+### `run_retrieval_eval(engine, cases, thresholds=None, k_values=(1, 3, 5), mode=None)`
 
-Measure whether `search()` returns the right records. It makes no LLM calls: one embedding request per case.
+Measure whether `search()` returns the right records. It makes no LLM calls: one embedding request per case (none in keyword mode). `mode` is passed to `search()`; run the same cases with `mode="semantic"` and `mode="hybrid"` to compare them. The summary reports the `mode` used.
 
 ```python
 from ragsearch.evaluation import RetrievalThresholds, run_retrieval_eval
@@ -288,7 +302,7 @@ A result is correct when it contains any `expected_text` phrase (a string or a l
 }
 ```
 
-CLI: `python -m ragsearch.evaluation --engine-factory module.factory --cases cases.json --retrieval [--k 1,3,5] [--min-hit-rate 0.9] [--min-mrr 0.5] [--summary-only]`.
+CLI: `python -m ragsearch.evaluation --engine-factory module.factory --cases cases.json --retrieval [--k 1,3,5] [--min-hit-rate 0.9] [--min-mrr 0.5] [--mode semantic|keyword|hybrid] [--summary-only]`.
 
 ---
 

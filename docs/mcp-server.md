@@ -22,7 +22,7 @@ By default the server is retrieval-only: it builds no LLM client and needs only 
 
 | Tool | What it does |
 |------|--------------|
-| `search(query, top_k)` | Semantic search; each result has a `record_id` |
+| `search(query, top_k, mode)` | Hybrid search by default (`mode`: `hybrid`, `keyword` or `semantic`); each result has a `record_id`. `--search-mode` sets the default |
 | `get_record(record_id, field, offset)` | Read one record in full, paging through long text |
 | `describe_index()` | What is indexed: source, kind, size, fields |
 

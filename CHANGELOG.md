@@ -19,6 +19,21 @@ only.
 
 ### Added
 
+- **Hybrid and keyword search.** `search(query, top_k, mode=...)` accepts `"semantic"` (the default,
+  unchanged), `"keyword"` (BM25 over the indexed text, no embedding request) and `"hybrid"`
+  (reciprocal rank fusion, k=60, of both rankings). Exact identifiers and names such as `CLM-1003`
+  are now found. `setup(..., search_mode=...)` sets the engine's default, which `answer()` also
+  uses. Keyword and hybrid results carry `matched_by` and `keyword_score` / `fusion_score`;
+  `similarity` remains the cosine similarity. The keyword index (`ragsearch.lexical.BM25Index`) is
+  pure Python, built in memory at `setup()`, and adds no dependency. The agent toolkit's `search`
+  tool gains a `mode` argument and defaults to hybrid (`as_tools(search_mode=...)`), reports
+  `matched_by` per hit, and flags results that look weak (`weak_results`, `weak_reason` and a hint)
+  without an LLM call; `weak_similarity_threshold` and `weak_similarity_spread` tune or disable the
+  rule. `run_retrieval_eval(..., mode=...)` and the evaluation CLI's `--mode` compare modes on the
+  same cases, and `ragsearch-mcp --search-mode` sets the served tool's default. See
+  `docs/agent-tools.md` and ADR-0013.
+  ([#150](https://github.com/mrutunjay-kinagi/ragsearch/issues/150))
+
 - **MCP server.** `pip install 'ragsearch[mcp]'` adds the `ragsearch-mcp` command, which indexes a
   file and serves the agent toolkit's tools (`search`, `get_record`, `describe_index`, and `answer`
   with `--llm-provider`) to Model Context Protocol clients over stdio. It is retrieval-only by
