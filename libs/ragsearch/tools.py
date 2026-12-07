@@ -965,8 +965,9 @@ class RagSearchToolkit:
                         "description": (
                             "Treat 'pattern' as a Python regular expression (default false: literal text). "
                             "Keep it simple: backreferences, quantifiers or alternations inside a repeated "
-                            "group such as (a+)+, and more than two open-ended quantifiers (*, +) are "
-                            f"rejected, and a match longer than {_grep.REGEX_OVERLAP_CHARS} characters can be missed."
+                            "group such as (a+)+, and several open-ended quantifiers (*, +) in one pattern "
+                            "are rejected (one is always accepted, two only in a short pattern), and a match "
+                            f"longer than {_grep.REGEX_OVERLAP_CHARS} characters can be missed."
                         ),
                     },
                     "max_matches": {
@@ -1224,7 +1225,8 @@ class RagSearchToolkit:
             description=(
                 f"Run one read-only SQL query over {self.corpus_description} to filter, count, sort or "
                 f"aggregate exactly, which {search_name} cannot do. The table is named {SQL_TABLE_NAME} and "
-                f"has {len(self.engine.data)} rows. Columns: {self._sql_column_list(60)}. "
+                f"has {len(self.engine.data)} rows; write FROM {SQL_TABLE_NAME}, not the file name. "
+                f"Columns: {self._sql_column_list(60)}. "
                 "Write a single SELECT in DuckDB SQL; put a column name in double quotes if it has spaces "
                 "or is an SQL keyword, and compare text with ILIKE for case-insensitive matches. Nothing "
                 "else is allowed: no other tables, no files, no changes. Returns 'columns' and 'rows' "
