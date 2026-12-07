@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0]
+
+"Agent tools": an LLM agent can use a ragsearch index as tools. Highlights: `engine.as_tools()` gives
+`search`, `get_record` and `describe_index` in Anthropic and OpenAI formats, with result caps,
+session budgets and usage tracking; `ragsearch-mcp` serves the same tools to MCP clients;
+`setup(..., llm_provider=None)` builds a search-only engine with no LLM key; retrieval can be
+evaluated without LLM calls; numeric table columns are indexed; documents are indexed by their text
+only.
+
 ### Added
 
 - **MCP server.** `pip install 'ragsearch[mcp]'` adds the `ragsearch-mcp` command, which indexes a
