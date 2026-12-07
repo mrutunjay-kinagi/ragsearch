@@ -890,3 +890,23 @@ def test_columns_named_like_keywords_are_shown_quoted(tmp_path):
 
     assert '"select" BIGINT, "from" BIGINT, amount BIGINT' in description
     assert toolkit.call("query_table", {"sql": 'SELECT sum("select") FROM data'})["rows"] == [[3]]
+
+
+def test_settings_that_depend_on_each_other_are_applied_in_order_not_at_connect_time():
+    # DuckDB applies connect-time settings in a platform-dependent order. With temp_directory and
+    # enable_external_access both given at connect time, opening the database failed on Linux.
+    statements = list(sql_module._LOCKDOWN_STATEMENTS)
+    position = {statement.split()[1]: index for index, statement in enumerate(statements)}
+
+    assert not {"temp_directory", "max_temp_directory_size", "enable_external_access"} & set(sql_module._CONNECT_CONFIG)
+    assert position["temp_directory"] < position["enable_external_access"]
+    assert position["max_temp_directory_size"] < position["enable_external_access"]
+    assert statements[-1] == "SET lock_configuration = true"
+
+    # The order the other way round is the failure itself.
+    connection = duckdb.connect(":memory:", config={"enable_external_access": False})
+    try:
+        with pytest.raises(duckdb.Error):
+            connection.execute("SET temp_directory = ''")
+    finally:
+        connection.close()
