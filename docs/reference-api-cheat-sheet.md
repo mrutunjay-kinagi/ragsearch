@@ -169,6 +169,29 @@ for cit in result["citations"]:
     print(f"[{cit['record_id']}] {cit['excerpt'][:50]}...")
 ```
 
+### `engine.as_tools(**options)`
+
+Returns a `ragsearch.tools.RagSearchToolkit`: the engine as tools for an LLM agent. Full guide: [Using ragsearch as an agent tool](./agent-tools.md).
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `name_prefix` | `""` | Prepended to every tool name |
+| `corpus_description` | file name, size, columns | What the data is, shown to the model |
+| `include_answer` | `False` | Also offer an `answer` tool that uses the engine's LLM |
+| `full_source_paths` | `False` | Report full source paths instead of file names |
+| `max_result_tokens` | `2000` | Cap on estimated tokens returned by one call (minimum 200) |
+| `max_top_k` | `20` | Largest `top_k` a search may use |
+| `max_calls` | `None` | Cap on calls per session |
+| `max_total_result_tokens` | `None` | Cap on estimated result tokens per session |
+| `max_call_log` | `1000` | Per-call records kept in `call_log` |
+
+| Member | Purpose |
+| --- | --- |
+| `anthropic_tools()`, `openai_tools()`, `specs` | Tool definitions |
+| `call(name, arguments)`, `call_json(name, arguments)` | Run one tool; errors are returned as `{"error": {...}}` |
+| `anthropic_tool_results(content)`, `openai_tool_messages(tool_calls)` | Run a model's tool calls and build the reply messages |
+| `usage`, `call_log`, `estimated_cost(...)`, `reset_usage()` | Session totals, per-call records, cost estimate, new session |
+
 ---
 
 ## Evaluation and Benchmarking
