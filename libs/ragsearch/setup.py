@@ -70,13 +70,14 @@ def _validate_provider(provider: str, supported: set[str], kind: str) -> str:
 
 def _resolve_embedding_api_key(
     embedding_provider: str,
-    llm_provider: str,
+    llm_provider: Optional[str],
     embedding_api_key: Optional[str],
-    llm_api_key: str,
+    llm_api_key: Optional[str],
 ) -> Optional[str]:
     """Pick the embedding provider's API key without sending one provider's key to another.
 
-    llm_api_key is only reused for embeddings when both providers are the same.
+    llm_api_key is only reused for embeddings when both providers are the same. ``llm_provider`` is
+    None for a retrieval-only engine.
     """
     if embedding_api_key:
         return embedding_api_key
@@ -84,6 +85,11 @@ def _resolve_embedding_api_key(
         return None
     if embedding_provider == llm_provider:
         return llm_api_key
+    if llm_provider is None or (llm_provider in KEYLESS_PROVIDERS and not llm_api_key):
+        raise ValueError(
+            f"embedding_provider '{embedding_provider}' needs an API key: pass embedding_api_key with your "
+            f"{embedding_provider} API key."
+        )
     if llm_provider in KEYLESS_PROVIDERS:
         # The LLM provider ignores llm_api_key, so it can only have been meant for embeddings.
         warnings.warn(
@@ -198,7 +204,7 @@ def _load_unstructured_data(data_path: Path, diagnostics: Optional[dict] = None)
     return pd.DataFrame(rows)
 
 def setup(data_path: Path,
-          llm_api_key: str,
+          llm_api_key: Optional[str] = None,
           use_chromadb: bool = False,
           chromadb_sqlite_path: str = None,
           chromadb_collection_name: str = None,
@@ -210,7 +216,7 @@ def setup(data_path: Path,
           embedding_model_name: Optional[str] = None,
           embedding_api_key: Optional[str] = None,
           embedding_base_url: Optional[str] = None,
-          llm_provider: str = "cohere",
+          llm_provider: Optional[str] = "cohere",
           llm_model_name: Optional[str] = None,
           llm_base_url: Optional[str] = None,
           max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS):
@@ -223,7 +229,8 @@ def setup(data_path: Path,
 
     Args:
         data_path (Path): The path to the data file (structured or unstructured).
-        llm_api_key (str): API key for the LLM provider (Cohere by default).
+        llm_api_key (str): API key for the LLM provider (Cohere by default). Required for cohere and
+            openai; not needed for ollama or when llm_provider is None.
         use_chromadb (bool): Whether to use ChromaDB instead of FAISS (default: False).
         chromadb_sqlite_path (str): Path to ChromaDB SQLite database (required if use_chromadb=True).
         chromadb_collection_name (str): ChromaDB collection name (required if use_chromadb=True).
@@ -239,7 +246,10 @@ def setup(data_path: Path,
             when embedding_provider and llm_provider are the same; required when they differ, unless the
             embedding provider needs no key (ollama, sentence_transformers).
         embedding_base_url (str): Optional base URL for provider endpoints (for OpenAI-compatible or Ollama hosts).
-        llm_provider (str): LLM provider identifier (default: "cohere").
+        llm_provider (str): LLM provider identifier (default: "cohere"). Pass None (or "none") for a
+            retrieval-only engine with no LLM: search() works, and answer() raises
+            LLMNotConfiguredError. No LLM key is needed then; the embedding provider's key, if it
+            needs one, goes in embedding_api_key.
         llm_model_name (str): Optional provider-specific chat model name.
         llm_base_url (str): Optional base URL for provider endpoints (for OpenAI-compatible or Ollama hosts).
         max_context_tokens (Optional[int]): Cap on the estimated tokens of the sources answer() sends to
@@ -252,8 +262,9 @@ def setup(data_path: Path,
         NoDataFoundError: If no data found:
             - Structured: Empty file
             - Unstructured: Parser returns no documents or all content is empty
-        ValueError: If CSV/JSON/Parquet file format is invalid (structured path only), or if the
-            providers differ and embedding_api_key is missing.
+        ValueError: If CSV/JSON/Parquet file format is invalid (structured path only), if llm_api_key
+            is missing for a provider that needs it, or if the embedding provider needs a key and
+            embedding_api_key is missing (providers differ, or there is no LLM).
         EmbeddingProbeError: If the embedding dimension cannot be determined from a probe embedding.
         RagSearchError: If unstructured parser fails (UnsupportedFileTypeError, ParsingError, etc.).
         RuntimeError: For other data loading, Cohere client, or vector database errors.
@@ -306,10 +317,19 @@ def setup(data_path: Path,
     # Get file name for logging/engine initialization
     file_name = data_path.name
 
-    try:
-        llm_provider_name = _validate_provider(llm_provider, SUPPORTED_LLM_PROVIDERS, "LLM")
-    except ValueError as e:
-        raise RuntimeError(f"Failed to initialize LLM client: {e}") from e
+    # llm_provider=None (or "none") builds a retrieval-only engine: no LLM client and no LLM key.
+    if llm_provider is None or _normalize_provider_name(llm_provider) == "none":
+        llm_provider_name = None
+    else:
+        try:
+            llm_provider_name = _validate_provider(llm_provider, SUPPORTED_LLM_PROVIDERS, "LLM")
+        except ValueError as e:
+            raise RuntimeError(f"Failed to initialize LLM client: {e}") from e
+        if llm_provider_name not in KEYLESS_PROVIDERS and not llm_api_key:
+            raise ValueError(
+                f"llm_api_key is required for llm_provider '{llm_provider_name}'. Pass the key, or pass "
+                "llm_provider=None for a retrieval-only engine (search() works without an LLM)."
+            )
 
     try:
         embedding_provider_name = _validate_provider(embedding_provider, SUPPORTED_EMBEDDING_PROVIDERS, "embedding")
@@ -338,16 +358,18 @@ def setup(data_path: Path,
         cohere_client_for(resolved_embedding_api_key) if embedding_provider_name == "cohere" else None
     )
 
-    try:
-        llm_client = create_llm_client(
-            provider=llm_provider_name,
-            api_key=llm_api_key,
-            model=llm_model_name,
-            base_url=llm_base_url,
-            cohere_client=llm_cohere_client,
-        )
-    except Exception as e:
-        raise RuntimeError(f"Failed to initialize LLM client: {e}") from e
+    llm_client = None
+    if llm_provider_name is not None:
+        try:
+            llm_client = create_llm_client(
+                provider=llm_provider_name,
+                api_key=llm_api_key,
+                model=llm_model_name,
+                base_url=llm_base_url,
+                cohere_client=llm_cohere_client,
+            )
+        except Exception as e:
+            raise RuntimeError(f"Failed to initialize LLM client: {e}") from e
 
     try:
         embedding_model = create_embedding_model(
