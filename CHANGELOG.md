@@ -18,6 +18,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   in another program. The base install is unchanged. See `docs/mcp-server.md` and ADR-0012.
   ([#145](https://github.com/mrutunjay-kinagi/ragsearch/issues/145))
 
+- **Retrieval evaluation: hit rate, MRR and result tokens, with no LLM calls.**
+  `ragsearch.evaluation.run_retrieval_eval(engine, cases, thresholds, k_values)` checks whether
+  `search()` returns the right records. A case states what a correct result contains
+  (`expected_text`) or which record it is (`expected_record_ids`). The summary reports the hit rate
+  at each k, MRR, the mean estimated tokens of the results, latency, the queries that missed, and
+  pass/fail against `RetrievalThresholds(min_hit_rate, min_mrr)`. The CLI gains `--retrieval`,
+  `--k`, `--min-hit-rate` and `--min-mrr`. The existing `run_regression_gates()` is unchanged; it
+  only checks that some results and citations came back, and calls the LLM once per case. The
+  quickstart's `eval_cases.json` now carries expectations.
+  ([#142](https://github.com/mrutunjay-kinagi/ragsearch/issues/142))
+
 - **Agent toolkit: use an engine as tools for an LLM agent.** `engine.as_tools()` returns a
   `ragsearch.tools.RagSearchToolkit` with `search`, `get_record` and `describe_index` tools (and an
   opt-in `answer`), their definitions in Anthropic and OpenAI formats, and helpers that run a
@@ -41,6 +52,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Document text no longer ends with the file path and parser name.** For PDF, DOCX, HTML, Markdown
+  and text files, the indexed text was the document's text followed by its metadata, source path and
+  parser name, e.g. `... | {} | docs/report.pdf | fallback/pypdf`. That tail landed in the last chunk
+  of every document, in its embedding and in the context sent to the LLM. Documents are now indexed
+  by their text only; the path and parser are still in each citation. Control characters that
+  parsers leave in extracted text (pypdf emits NULs for some PDFs) are removed; form feeds and
+  vertical tabs become newlines. **On upgrade, the last chunk of each document, and any chunk that
+  held control characters, is re-embedded once.** `RagSearchEngine` gains `text_columns` to choose
+  which columns are indexed when you build an engine yourself.
+  ([#119](https://github.com/mrutunjay-kinagi/ragsearch/issues/119))
 - **Pull requests can add CHANGELOG entries again.** A packaging test written for the 0.2.0 release
   required the `Unreleased` section to be empty, so after the release every pull request that added
   an entry there (as this file asks) failed CI. That rule now runs only when a release is published

@@ -159,4 +159,3 @@ To give the same tools to an agent you do not write yourself, see [Serving an in
 - Search is semantic only. Exact-match lookups ("claim CLM-1003"), filters and aggregates over table columns are not reliable; see [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md).
 - One engine covers one file.
 - ChromaDB mode is not supported ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)); `as_tools()` raises `ValueError` for such an engine.
-- The last passage of a document can end with the file path and parser name, because of [#119](https://github.com/mrutunjay-kinagi/ragsearch/issues/119).

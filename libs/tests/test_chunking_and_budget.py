@@ -215,3 +215,50 @@ def test_docx_table_content_is_not_indexed_yet(tmp_path, offline_providers):
     indexed = " ".join(engine.index_data["combined_text"])
     assert "Neuroscience Center intake form." in indexed
     assert "Lumbar radiculopathy" not in indexed
+
+
+# --- #119: parsed documents are indexed by their text only -------------------------------
+
+
+def test_indexed_document_text_excludes_metadata_path_and_parser(long_pdf, tmp_path, offline_providers):
+    engine = _setup(long_pdf, tmp_path)
+
+    indexed = list(engine.index_data["combined_text"])
+    assert indexed[-1].endswith(LATE_FACT), indexed[-1][-200:]
+    for chunk in indexed:
+        assert " | " not in chunk and "report.pdf" not in chunk and "fallback" not in chunk and "{}" not in chunk
+    # The path and parser are still reported, in the citation.
+    citation = engine.search("cracked mooring bollard", top_k=1)[0]["citation"]
+    assert citation["source_path"].endswith("report.pdf") and citation["parser_name"].startswith("fallback")
+    assert citation["excerpt"] in indexed[-1]
+
+
+def test_answer_context_for_a_document_has_no_bookkeeping_tail(tmp_path, offline_providers):
+    path = tmp_path / "note.txt"
+    path.write_text("The harbour master closed pier seven.", encoding="utf-8")
+
+    engine = _setup(path, tmp_path)
+    payload = engine.answer("Who closed pier seven?", top_k=1)
+
+    assert list(engine.index_data["combined_text"]) == ["The harbour master closed pier seven."]
+    assert offline_providers.prompts[0].endswith("excerpt: The harbour master closed pier seven.")
+    assert payload["context"].endswith("excerpt: The harbour master closed pier seven.")
+
+
+def test_control_characters_are_removed_from_parsed_text(tmp_path, offline_providers):
+    path = tmp_path / "scan.txt"
+    path.write_bytes(b"Licen\x00se number NY0085296\x07.\x0cSecond page\tkeeps tabs\nand line breaks.\x1f")
+
+    engine = _setup(path, tmp_path)
+
+    assert engine.data.iloc[0]["text"] == "License number NY0085296.\nSecond page\tkeeps tabs\nand line breaks."
+    assert "\x00" not in " ".join(engine.index_data["combined_text"])
+
+
+def test_structured_files_still_index_every_text_column(tmp_path, offline_providers):
+    path = tmp_path / "ports.csv"
+    path.write_text("port,note\nHarbour East,cracked bollard\n", encoding="utf-8")
+
+    engine = _setup(path, tmp_path)
+
+    assert list(engine.index_data["combined_text"]) == ["Harbour East | cracked bollard"]
