@@ -16,7 +16,7 @@ from .embedding_models import EmbeddingModel, describe_embedding_model, extract_
 from .llm_clients import LLMClient
 from .chunking import ChunkingStrategy, RowChunkingStrategy, describe_chunking_strategy
 from .reranking import NoOpReranker, Reranker
-from .lexical import BM25Index, reciprocal_rank_fusion, validate_search_mode
+from .lexical import BM25Index, evidence_weighted_fusion, validate_search_mode
 from .utils import (extract_textual_columns,
                     extract_numeric_columns,
                     preprocess_search_text,
@@ -473,7 +473,9 @@ class RagSearchEngine:
             - "keyword": BM25 over the indexed text (``ragsearch.lexical``). No embedding request.
               Best for exact identifiers and names. Returns only records that contain a query term,
               so it can return fewer than ``top_k`` results, or none.
-            - "hybrid": both rankings, fused by reciprocal rank (k=60). One embedding request.
+            - "hybrid": both. Half of the score is the similarity (rescaled over the candidates), half
+              is how much of the query the record contains; a record that holds an identifier from
+              the query comes first. One embedding request.
 
         Returns:
             List[Dict]: Results, best first, each with ``metadata`` (the row, without the embedding)
@@ -483,7 +485,7 @@ class RagSearchEngine:
               modes existed.
             - keyword: ``keyword_score`` (BM25, unbounded, comparable only within one query) and
               ``matched_by == ["keyword"]``. No ``similarity``.
-            - hybrid: ``fusion_score`` (the RRF score that orders the results), ``matched_by`` (a
+            - hybrid: ``fusion_score`` (the fused score that orders the results), ``matched_by`` (a
               list holding "semantic", "keyword" or both), ``similarity`` when the record was among
               the semantic candidates and ``keyword_score`` when it was among the keyword candidates.
 
@@ -513,9 +515,14 @@ class RagSearchEngine:
                 dense = self._dense_candidates(query, depth)
                 similarities = dict(dense)
                 keyword_scores = dict(lexical)
-                # Keyword ranking first: on equal fused scores the exact-term match wins.
-                fused = reciprocal_rank_fusion(
-                    [[record_id for record_id, _ in lexical], [record_id for record_id, _ in dense]]
+                # A keyword hit counts by how much of the query the record contains (#169). On equal
+                # fused scores the keyword hit comes first.
+                keyword_ids = [record_id for record_id, _ in lexical]
+                fused = evidence_weighted_fusion(
+                    keyword_ids,
+                    dense,
+                    self.lexical_index.query_evidence(query, keyword_ids),
+                    self.lexical_index.identifier_matches(query, keyword_ids),
                 )
                 fusion_scores = dict(fused)
                 ranked_ids = [record_id for record_id, _ in fused][: max(int(top_k), 0)]

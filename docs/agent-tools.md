@@ -39,7 +39,7 @@ The `search` tool takes an optional `mode`. The model chooses it per call; the t
 
 | `mode` | How it matches | Use it for | Embedding request |
 | --- | --- | --- | --- |
-| `hybrid` (default) | Meaning and exact words, fused by rank | Most queries | 1 |
+| `hybrid` (default) | Meaning and exact words, combined in one score | Most queries | 1 |
 | `keyword` | Exact words only (BM25) | An identifier, code, number or name, such as `CLM-1003` | none |
 | `semantic` | Meaning only (embeddings) | A question or description whose wording may differ from the data | 1 |
 
@@ -56,7 +56,8 @@ A search result looks like this:
 ```
 
 - `matched_by` says how each hit was found: `semantic` (close in meaning), `keyword` (it contains query words), or both.
-- `score` is the value that ordered the results, and it depends on the mode: the cosine similarity in `semantic` mode, the BM25 score in `keyword` mode, and in `hybrid` mode the fused rank score, scaled so that 1.0 means "first in both rankings" and 0.5 "first in one of them only". Compare scores only within one result list.
+- `score` is the value that ordered the results, and it depends on the mode: the cosine similarity in `semantic` mode, the BM25 score in `keyword` mode, and in `hybrid` mode the fused score: half is the similarity, rescaled so that the closest candidate has 1, and half is the share of the query's words that the record contains. 1.0 means "the closest record, and it holds the whole query"; 0.5 means one of the two. Compare scores only within one result list.
+- In `hybrid` mode a record that holds an identifier from the query comes first, whatever its similarity. An identifier is a query word with a digit in it that is found in at most three records (or 0.1% of them, if that is more): `CLM-1003`, `4.2.1`, an order number. So "What is the status of CLM-1003?" returns that claim first.
 - Keyword mode returns only records that contain a query word, so it can return fewer than `top_k` results, or none.
 
 Keyword matching works on whole words, lower-cased. English function words in the query (`the`, `in`, `of`, `was`, ...) are ignored unless the query holds nothing else. `CLM-1003`, `v0.2.0` and `a_b` are each one word and are also found by their parts, so `1003` finds `CLM-1003` (and `INV-1003`). There is no stemming and no prefix matching: `claim` does not find `claims`, and `CLM-10` does not find `CLM-1003`. A word found in more than half of the records is ignored, because it cannot tell records apart.

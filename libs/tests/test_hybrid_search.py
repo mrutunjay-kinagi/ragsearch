@@ -169,16 +169,16 @@ def test_hybrid_results_carry_fusion_score_and_how_each_matched(themed):
     assert all(result["similarity"] == pytest.approx(semantic[record_id]) for record_id, result in by_id.items())
 
 
-def test_hybrid_fuses_with_rrf_k_60(themed):
+def test_hybrid_score_is_half_similarity_and_half_keyword_evidence(themed):
     results = themed.search("water", top_k=2, mode="hybrid")
 
-    # Rows 0 and 1 are the top two of both rankings, in opposite orders: each is first once, second once.
+    # Rows 0 and 1 hold the whole query ('water') and share the best similarity: 0.5 + 0.5 each.
     assert sorted(_ids(results)) == [0, 1]
-    assert [result["fusion_score"] for result in results] == pytest.approx([1 / 61 + 1 / 62] * 2)
-    # A record in one ranking only gets a single term.
+    assert [result["fusion_score"] for result in results] == pytest.approx([1.0, 1.0])
+    # An identifier from the query puts its record first, with a score above 1.
     single = themed.search("A-4", top_k=1, mode="hybrid")[0]
     assert single["citation"]["record_id"] == 3
-    assert single["fusion_score"] > 1 / 61  # first by keyword, plus its (low) semantic rank
+    assert single["fusion_score"] >= 1.5  # the identifier bonus, plus full keyword evidence
 
 
 def test_hybrid_with_no_keyword_match_falls_back_to_the_semantic_ranking(themed):
@@ -425,11 +425,11 @@ def test_tool_scores_follow_the_mode(themed):
 
     engine_similarity = themed.search("water", top_k=1)[0]["similarity"]
     assert semantic["results"][0]["score"] == round(engine_similarity, 4)
-    # Fused score, scaled so that 1.0 is "first in both rankings". Here each row is first in one
-    # ranking and second in the other.
-    assert [item["score"] for item in hybrid["results"]] == [round((1 / 61 + 1 / 62) * 61 / 2, 4)] * 2
-    assert RagSearchToolkit._result_score({"fusion_score": 2 / 61}, "hybrid") == 1.0
-    assert RagSearchToolkit._result_score({"fusion_score": 1 / 61}, "hybrid") == 0.5
+    # Fused score: 1.0 is "the best similarity and the whole query in the record". Both rows are that.
+    assert [item["score"] for item in hybrid["results"]] == [1.0, 1.0]
+    # The identifier bonus is not shown: the tool's score stops at 1.0.
+    assert RagSearchToolkit._result_score({"fusion_score": 1.75}, "hybrid") == 1.0
+    assert RagSearchToolkit._result_score({"fusion_score": 0.5}, "hybrid") == 0.5
     assert keyword["results"][0]["score"] == round(themed.search("water", top_k=1, mode="keyword")[0]["keyword_score"], 4)
 
 
