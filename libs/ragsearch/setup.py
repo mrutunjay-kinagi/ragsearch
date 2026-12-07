@@ -26,6 +26,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Optional
 import pandas as pd
+from .lexical import validate_search_mode
 try:
     from cohere import Client as CohereClient
 except ImportError:
@@ -233,7 +234,8 @@ def setup(data_path: Path,
           llm_provider: Optional[str] = "cohere",
           llm_model_name: Optional[str] = None,
           llm_base_url: Optional[str] = None,
-          max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS):
+          max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS,
+          search_mode: str = "semantic"):
     """
     Initializes the RAG search engine from structured or unstructured data.
 
@@ -268,6 +270,9 @@ def setup(data_path: Path,
         llm_base_url (str): Optional base URL for provider endpoints (for OpenAI-compatible or Ollama hosts).
         max_context_tokens (Optional[int]): Cap on the estimated tokens of the sources answer() sends to
             the LLM (default 3000); None disables the cap.
+        search_mode (str): What search() and answer() do when no mode is passed: "semantic" (default),
+            "keyword" (BM25 over the indexed text, no embedding request per query) or "hybrid" (both,
+            fused by reciprocal rank). search(query, mode=...) overrides it per call. FAISS backend only.
     Returns:
         RagSearchEngine: The initialized RAG search engine.
     Raises:
@@ -293,6 +298,9 @@ def setup(data_path: Path,
     # Validate data path exists
     if not data_path.exists():
         raise FileNotFoundError(f"Data path does not exist: {data_path}")
+
+    # Fail on a wrong mode before any parsing or provider calls.
+    validate_search_mode(search_mode)
 
     if use_chromadb:
         # chromadb is an optional extra (#125); fail before any parsing or provider calls.
@@ -416,6 +424,7 @@ def setup(data_path: Path,
             observability_max_events=observability_max_events,
             max_context_tokens=max_context_tokens,
             text_columns=text_columns,
+            search_mode=search_mode,
             chromadb_sqlite_path=chromadb_sqlite_path,
             chromadb_collection_name=chromadb_collection_name
         )
@@ -449,6 +458,7 @@ def setup(data_path: Path,
             observability_max_events=observability_max_events,
             max_context_tokens=max_context_tokens,
             text_columns=text_columns,
+            search_mode=search_mode,
             file_name=file_name
         )
 

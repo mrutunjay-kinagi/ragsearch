@@ -95,6 +95,14 @@ for result in results:
 # - excerpt: up to 200 chars of the matched chunk (for display; answer() sends the full chunk to the LLM)
 ```
 
+**Search modes.** `search()` ranks by embedding similarity by default. For an exact identifier or name, pass `mode="keyword"` (BM25 over the indexed text, no embedding request) or `mode="hybrid"` (both rankings, fused by rank):
+
+```python
+rag_engine.search("CLM-1003", top_k=3, mode="hybrid")
+```
+
+`setup(..., search_mode="hybrid")` makes a mode the default for `search()` and `answer()`. Keyword and hybrid results carry `matched_by` and their own score fields; see the [API cheat sheet](./docs/reference-api-cheat-sheet.md).
+
 ### Step 4: Generate a grounded answer
 
 ```python
@@ -149,6 +157,7 @@ for row in result["results"]:
 print(toolkit.usage["calls"], toolkit.usage["result_tokens"])
 ```
 
+- The `search` tool is hybrid by default (meaning plus exact words); the model can pass `mode="keyword"` for an identifier or `mode="semantic"`. Each hit says how it matched (`matched_by`), and a result that looks weak is flagged (`weak_results`) with a hint to rephrase, switch mode or stop.
 - Results are plain JSON, and no call returns more than `max_result_tokens` estimated tokens. Longer values are cut, and the model can page through them with `get_record`.
 - Failures the model can act on (bad arguments, an unknown record, a used-up budget, a provider error) come back as `{"error": {"type", "message", "hint"}}` instead of raising.
 - `toolkit.usage`, `toolkit.call_log` and `toolkit.estimated_cost(...)` report what the agent's calls consumed.
@@ -271,7 +280,7 @@ PYTHONPATH=samples/quickstart python -m ragsearch.evaluation \
     --summary-only
 ```
 
-Add `--retrieval` for the retrieval metrics, with optional `--k 1,3,5`, `--min-hit-rate` and `--min-mrr`:
+Add `--retrieval` for the retrieval metrics, with optional `--k 1,3,5`, `--min-hit-rate`, `--min-mrr` and `--mode semantic|keyword|hybrid`:
 
 ```bash
 PYTHONPATH=samples/quickstart python -m ragsearch.evaluation \

@@ -32,6 +32,7 @@ from typing import Any, Callable, Dict, List, Optional
 import pandas as pd
 
 from .engine import CHARS_PER_TOKEN, RagSearchEngine, estimate_tokens
+from .lexical import RRF_K, SEARCH_MODES, validate_search_mode
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,25 @@ MIN_RESULT_TOKENS = 200
 _ENVELOPE_CHARS = 300
 DEFAULT_MAX_RESULT_TOKENS = 2000
 DEFAULT_MAX_TOP_K = 20
+# Weak-result signal of the search tool (#150). Both values are cosine similarities, so they depend
+# on the embedding model; see RagSearchToolkit and docs/agent-tools.md before relying on them.
+DEFAULT_WEAK_SIMILARITY_THRESHOLD = 0.3
+DEFAULT_WEAK_SIMILARITY_SPREAD = 0.02
+_WEAK_HINTS = {
+    "no_keyword_match": (
+        "No record contains these words (keyword mode matches whole words). Try other words, use "
+        "mode='hybrid' to search by meaning, or conclude that the data does not contain this."
+    ),
+    "no_results": "The search returned nothing. Rephrase the query, or conclude that the data does not contain this.",
+    "no_keyword_overlap_low_similarity": (
+        "These results may be irrelevant: none contains a query word and the similarity is low. Rephrase, "
+        "use mode='keyword' for an exact name or id, or conclude that the data does not contain this."
+    ),
+    "no_keyword_overlap_flat_similarity": (
+        "These results may be irrelevant: none contains a query word and none stands out by similarity. Rephrase, "
+        "use mode='keyword' for an exact name or id, or conclude that the data does not contain this."
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -190,6 +210,20 @@ class RagSearchToolkit:
         max_calls: Optional cap on tool calls per session. ``None`` means no cap.
         max_total_result_tokens: Optional cap on the estimated tokens returned per session.
         max_call_log: How many per-call records ``call_log`` keeps.
+        search_mode: The ``search`` tool's default ``mode``: ``"hybrid"`` (default), ``"semantic"`` or
+            ``"keyword"``. The model can pass another mode per call. Independent of the engine's own
+            ``search_mode``, which ``engine.search()`` and the ``answer`` tool use.
+        weak_similarity_threshold: The search tool flags its results as weak (``weak_results``, with
+            a ``weak_reason`` and a hint) when no returned result contains a query word and the best
+            cosine similarity is below this value (default 0.3). ``None`` switches this rule off.
+        weak_similarity_spread: Results are also flagged when no returned result contains a query
+            word, at least three were returned, and their similarities differ by less than this
+            (default 0.02): nothing stands out. ``None`` switches this rule off.
+
+    The weak-result signal is a heuristic and makes no LLM call. Cosine similarity ranges differ
+    between embedding models (some rarely score below 0.7), so tune or disable the two values for
+    your model; ``docs/agent-tools.md`` lists the limits. A keyword search that matches nothing is
+    always flagged.
 
     A session runs from construction, or from the last ``reset_usage()``.
     """
@@ -207,6 +241,9 @@ class RagSearchToolkit:
         max_calls: Optional[int] = None,
         max_total_result_tokens: Optional[int] = None,
         max_call_log: int = 1000,
+        search_mode: Optional[str] = None,
+        weak_similarity_threshold: Optional[float] = DEFAULT_WEAK_SIMILARITY_THRESHOLD,
+        weak_similarity_spread: Optional[float] = DEFAULT_WEAK_SIMILARITY_SPREAD,
     ):
         if getattr(engine, "vector_db", None) is None:
             raise ValueError(
@@ -225,6 +262,18 @@ class RagSearchToolkit:
                 raise ValueError(f"{label} must be a positive integer or None")
         if isinstance(max_call_log, bool) or not isinstance(max_call_log, int) or max_call_log < 0:
             raise ValueError("max_call_log must be an integer >= 0")
+        # Keyword and hybrid search need the engine's BM25 index; an engine without one is semantic only.
+        has_keyword_index = getattr(engine, "lexical_index", None) is not None
+        if search_mode is None:
+            search_mode = "hybrid" if has_keyword_index else "semantic"
+        elif validate_search_mode(search_mode) != "semantic" and not has_keyword_index:
+            raise ValueError(f"search_mode={search_mode!r} needs an engine with a keyword index (lexical_index).")
+        for label, limit in (
+            ("weak_similarity_threshold", weak_similarity_threshold),
+            ("weak_similarity_spread", weak_similarity_spread),
+        ):
+            if limit is not None and (isinstance(limit, bool) or not isinstance(limit, (int, float))):
+                raise ValueError(f"{label} must be a number or None")
 
         self.engine = engine
         self.name_prefix = name_prefix
@@ -235,6 +284,10 @@ class RagSearchToolkit:
         self.max_calls = max_calls
         self.max_total_result_tokens = max_total_result_tokens
         self.max_call_log = max_call_log
+        self.search_mode = search_mode
+        self.search_modes = list(SEARCH_MODES) if has_keyword_index else ["semantic"]
+        self.weak_similarity_threshold = weak_similarity_threshold
+        self.weak_similarity_spread = weak_similarity_spread
         self.kind = "document" if _DOCUMENT_COLUMNS <= set(engine.data.columns) else "table"
         self.corpus_description = (corpus_description or self._default_corpus_description()).strip()
 
@@ -292,23 +345,29 @@ class RagSearchToolkit:
         specs = [
             ToolSpec(
                 name=search_name,
-                description=(
-                    f"Semantic search over {self.corpus_description}. Returns the most relevant {unit}, "
-                    "best first, each with a record_id and a similarity score (higher is closer). "
-                    "Write the query as a natural-language question or description, not keywords. "
-                    f"Results that do not fit the size limit are counted in 'omitted'; use {record_name} "
-                    "to read a record in full."
-                ),
+                description=self._search_description(unit, record_name),
                 input_schema={
                     "type": "object",
                     "properties": {
-                        "query": {"type": "string", "description": "What to look for, in natural language."},
+                        "query": {
+                            "type": "string",
+                            "description": "What to look for: a question or description, or the exact "
+                            "words, name or identifier to find.",
+                        },
                         "top_k": {
                             "type": "integer",
                             "minimum": 1,
                             "maximum": self.max_top_k,
                             "default": 5,
                             "description": f"How many results to return (1-{self.max_top_k}, default 5).",
+                        },
+                        "mode": {
+                            "type": "string",
+                            "enum": list(self.search_modes),
+                            "default": self.search_mode,
+                            "description": f"How to match (default {self.search_mode}): 'hybrid' = meaning "
+                            "and exact words together; 'keyword' = exact words only, for identifiers, codes, "
+                            "numbers and names; 'semantic' = meaning only.",
                         },
                     },
                     "required": ["query"],
@@ -386,6 +445,31 @@ class RagSearchToolkit:
                 )
             )
         return specs
+
+    def _search_description(self, unit: str, record_name: str) -> str:
+        """The search tool's description: what it returns and when to use each mode."""
+        ending = (
+            "If the result has 'weak_results', follow its hint. "
+            f"Results that do not fit the size limit are counted in 'omitted'; use {record_name} "
+            "to read a record in full."
+        )
+        if len(self.search_modes) == 1:
+            return (
+                f"Semantic search over {self.corpus_description}. Returns the most relevant {unit}, "
+                "best first, each with a record_id and a similarity score (higher is closer). "
+                "Write the query as a natural-language question or description, not keywords. " + ending
+            )
+        return (
+            f"Search {self.corpus_description}. Returns the most relevant {unit}, best first, each with a "
+            "record_id, a score and matched_by (how it matched: 'semantic' = by meaning, 'keyword' = it "
+            f"contains query words, or both). The default mode is '{self.search_mode}'. "
+            "mode='hybrid' combines meaning and exact words and suits most queries. "
+            "Use mode='keyword' when the query is an exact identifier, code, number or name (for example "
+            f"an id such as 'CLM-1003'): it matches whole words, returns only {unit} that contain them, and "
+            "returns nothing if none does. "
+            "Use mode='semantic' for a question or description whose wording may differ from the data. "
+            "Scores are comparable only within one result list. " + ending
+        )
 
     # --- Dispatch ---------------------------------------------------------------------------------
 
@@ -537,6 +621,14 @@ class RagSearchToolkit:
                         "invalid_arguments", f"'{key}' must be a non-empty string.", schema.get("description", "")
                     )
                 value = value.strip()
+                if "enum" in schema:
+                    if value.lower() not in schema["enum"]:
+                        raise _ToolError(
+                            "invalid_arguments",
+                            f"'{key}' must be one of: {', '.join(schema['enum'])}; got {value!r}.",
+                            schema.get("description", ""),
+                        )
+                    value = value.lower()
             elif schema["type"] == "integer":
                 if isinstance(value, str) and re.fullmatch(r"\s*-?\d+\s*", value):
                     value = int(value)
@@ -595,20 +687,32 @@ class RagSearchToolkit:
             neighbours["next_record_id"] = record_id + 1
         return neighbours
 
-    def _search(self, query: str, top_k: int = 5) -> Dict[str, Any]:
+    def _search(self, query: str, top_k: int = 5, mode: Optional[str] = None) -> Dict[str, Any]:
         top_k = min(top_k, self.max_top_k)
-        self._call_usage = {"embedding_requests": 1, "embedding_input_tokens": estimate_tokens(query)}
-        results = self.engine.search(query, top_k=top_k)
+        mode = mode or self.search_mode
+        if mode != "keyword":  # keyword search reads the in-memory index: no embedding request
+            self._call_usage = {"embedding_requests": 1, "embedding_input_tokens": estimate_tokens(query)}
+        results = self.engine.search(query, top_k=top_k, mode=mode)
 
-        budget = self._call_budget_chars - _ENVELOPE_CHARS
-        items: List[Dict[str, Any]] = []
+        response: Dict[str, Any] = {"mode": mode, "results": []}
+        weak_hint = ""
+        weak_reason = self._weak_reason(query, mode, results)
+        if weak_reason:
+            response["weak_results"] = True
+            response["weak_reason"] = weak_reason
+            weak_hint = _WEAK_HINTS[weak_reason]
+
+        # What is left for the records once the envelope, the flags and the hints are paid for.
+        budget = self._call_budget_chars - _ENVELOPE_CHARS - len(_dumps(response)) - len(weak_hint)
+        items: List[Dict[str, Any]] = response["results"]
         used = 0
         any_truncated = False
         for result in results:
             record = self._record(int(result["citation"]["record_id"]))
             item = {
                 "record_id": record.pop("record_id"),
-                "score": round(float(result["similarity"]), 4),
+                "score": self._result_score(result, mode),
+                "matched_by": list(result.get("matched_by") or [mode]),
                 **record,
             }
             size = len(_dumps(item)) + 1
@@ -620,10 +724,9 @@ class RagSearchToolkit:
             items.append(item)
             used += size
 
-        response: Dict[str, Any] = {"results": items}
         omitted = len(results) - len(items)
         record_tool = f"{self.name_prefix}get_record"
-        hints = []
+        hints = [weak_hint] if weak_hint else []
         if omitted:
             response["omitted"] = omitted
             hints.append(
@@ -638,6 +741,48 @@ class RagSearchToolkit:
         if hints:
             response["hint"] = " ".join(hints)
         return response
+
+    @staticmethod
+    def _result_score(result: Dict[str, Any], mode: str) -> float:
+        """The score that ordered ``result``: cosine similarity, BM25 score, or the fused rank score.
+
+        The fused (RRF) score is scaled so that 1.0 means "ranked first by both the semantic and the
+        keyword ranking" and 0.5 "ranked first by one of them only"; the raw value tops out at 0.033.
+        """
+        if mode == "hybrid" and result.get("fusion_score") is not None:
+            return round(float(result["fusion_score"]) * (RRF_K + 1) / 2.0, 4)
+        if mode == "keyword" and result.get("keyword_score") is not None:
+            return round(float(result["keyword_score"]), 4)
+        return round(float(result.get("similarity") or 0.0), 4)
+
+    def _weak_reason(self, query: str, mode: str, results: List[Dict[str, Any]]) -> str:
+        """Why ``results`` look weak, or "" when they do not. Makes no embedding or LLM request.
+
+        - Nothing returned: ``no_keyword_match`` in keyword mode, ``no_results`` otherwise.
+        - Semantic and hybrid: no returned record contains a query word (per the engine's keyword
+          index, which ignores words found in more than half of the records), and either the best
+          cosine similarity is below ``weak_similarity_threshold`` or, with three or more results,
+          the similarities differ by less than ``weak_similarity_spread``.
+
+        A keyword-mode result always contains a query word, so it is never flagged.
+        """
+        if not results:
+            return "no_keyword_match" if mode == "keyword" else "no_results"
+        index = getattr(self.engine, "lexical_index", None)
+        if mode == "keyword" or index is None:
+            return ""
+        record_ids = [int(result["citation"]["record_id"]) for result in results]
+        if index.matching(query, record_ids):
+            return ""
+        similarities = [float(result["similarity"]) for result in results if result.get("similarity") is not None]
+        if not similarities:
+            return ""
+        threshold, spread = self.weak_similarity_threshold, self.weak_similarity_spread
+        if threshold is not None and max(similarities) < threshold:
+            return "no_keyword_overlap_low_similarity"
+        if spread is not None and len(similarities) >= 3 and max(similarities) - min(similarities) < spread:
+            return "no_keyword_overlap_flat_similarity"
+        return ""
 
     def _check_record_id(self, record_id: int) -> None:
         total = len(self.engine.index_data)
@@ -727,9 +872,10 @@ class RagSearchToolkit:
         payload = self.engine.answer(query, top_k=top_k)
         answer_text = str(payload.get("answer", ""))
         prompt = RagSearchEngine._build_answer_prompt(query, [], context=payload.get("context", ""))
+        embeds = getattr(self.engine, "search_mode", "semantic") != "keyword"
         self._call_usage = {
-            "embedding_requests": 1,
-            "embedding_input_tokens": estimate_tokens(query),
+            "embedding_requests": 1 if embeds else 0,
+            "embedding_input_tokens": estimate_tokens(query) if embeds else 0,
             "llm_requests": 1,
             "llm_input_tokens": estimate_tokens(prompt),
             "llm_output_tokens": estimate_tokens(answer_text),

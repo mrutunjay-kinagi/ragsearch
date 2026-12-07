@@ -41,6 +41,7 @@ Complete guide to retrieval-augmented generation with ragsearch.
 - **Default chunking and answer context budget** (accepted) → [ADR-0010](./adr/ADR-0010-default-chunking-and-context-budget.md)
 - **Agent toolkit** (proposed) → [ADR-0011](./adr/ADR-0011-agent-toolkit.md)
 - **MCP server** (proposed) → [ADR-0012](./adr/ADR-0012-mcp-server.md)
+- **Hybrid search and weak-result signal** (proposed) → [ADR-0013](./adr/ADR-0013-hybrid-search.md)
 
 ## Support
 
@@ -74,7 +75,8 @@ docs/
 │   ├── ADR-0009-structured-aggregation-readonly-sql.md
 │   ├── ADR-0010-default-chunking-and-context-budget.md
 │   ├── ADR-0011-agent-toolkit.md
-│   └── ADR-0012-mcp-server.md
+│   ├── ADR-0012-mcp-server.md
+│   └── ADR-0013-hybrid-search.md
 └── _build/                               # Generated Sphinx docs (HTML)
 ```
 

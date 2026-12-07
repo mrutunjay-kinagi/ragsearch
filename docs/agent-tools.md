@@ -22,7 +22,7 @@ print(toolkit.call("get_record", {"record_id": 99}))
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `search` | `query`, `top_k` (default 5) | The most relevant records, best first, each with `record_id` and `score` |
+| `search` | `query`, `top_k` (default 5), `mode` (default `hybrid`) | The most relevant records, best first, each with `record_id`, `score` and `matched_by` |
 | `get_record` | `record_id`, optional `field` and `offset` | One full record, or one slice of a long value |
 | `describe_index` | none | The source, the record count and, for tables, the columns and their types |
 | `answer` | `query`, `top_k` | An answer written by the engine's own LLM, with citations. Only with `as_tools(include_answer=True)` |
@@ -30,6 +30,66 @@ print(toolkit.call("get_record", {"record_id": 99}))
 A record from a table (CSV, JSON, Parquet) has `fields`, the row's columns. A record from a document (PDF, DOCX, HTML, Markdown, text) is a passage: it has `text`, `source` (the file name) and `chunk_index`, and `get_record` adds `prev_record_id` and `next_record_id` so the model can read on either side of a hit.
 
 Every value is plain JSON. Missing values (`NaN`, `NaT`, `None`) become `null`, and dates become ISO strings.
+
+## Search modes
+
+The `search` tool takes an optional `mode`. The model chooses it per call; the tool description tells it when to use each.
+
+| `mode` | How it matches | Use it for | Embedding request |
+| --- | --- | --- | --- |
+| `hybrid` (default) | Meaning and exact words, fused by rank | Most queries | 1 |
+| `keyword` | Exact words only (BM25) | An identifier, code, number or name, such as `CLM-1003` | none |
+| `semantic` | Meaning only (embeddings) | A question or description whose wording may differ from the data | 1 |
+
+A search result looks like this:
+
+```json
+{
+  "mode": "hybrid",
+  "results": [
+    {"record_id": 2, "score": 1.0, "matched_by": ["semantic", "keyword"], "fields": {"claim_id": "CLM-1003", "...": "..."}},
+    {"record_id": 5, "score": 0.4919, "matched_by": ["semantic"], "fields": {"claim_id": "CLM-1006", "...": "..."}}
+  ]
+}
+```
+
+- `matched_by` says how each hit was found: `semantic` (close in meaning), `keyword` (it contains query words), or both.
+- `score` is the value that ordered the results, and it depends on the mode: the cosine similarity in `semantic` mode, the BM25 score in `keyword` mode, and in `hybrid` mode the fused rank score, scaled so that 1.0 means "first in both rankings" and 0.5 "first in one of them only". Compare scores only within one result list.
+- Keyword mode returns only records that contain a query word, so it can return fewer than `top_k` results, or none.
+
+Keyword matching works on whole words, lower-cased. `CLM-1003`, `v0.2.0` and `a_b` are each one word and are also found by their parts, so `1003` finds `CLM-1003` (and `INV-1003`). There is no stemming and no prefix matching: `claim` does not find `claims`, and `CLM-10` does not find `CLM-1003`. A word found in more than half of the records is ignored, because it cannot tell records apart.
+
+Set the tool's default with `as_tools(search_mode="semantic")`. It is separate from the engine's own `search_mode`, which `engine.search()` and the `answer` tool use and which defaults to `semantic` (see the [API cheat sheet](./reference-api-cheat-sheet.md)).
+
+## Weak results
+
+Embedding search always returns `top_k` results, even when nothing in the data fits. When the results look weak, the search result says so, and the model can change course instead of answering from irrelevant records:
+
+```json
+{
+  "mode": "hybrid",
+  "results": ["..."],
+  "weak_results": true,
+  "weak_reason": "no_keyword_overlap_low_similarity",
+  "hint": "These results may be irrelevant: none contains a query word and the similarity is low. Rephrase, use mode='keyword' for an exact name or id, or conclude that the data does not contain this."
+}
+```
+
+| `weak_reason` | When |
+| --- | --- |
+| `no_keyword_match` | `keyword` mode found no record containing a query word |
+| `no_keyword_overlap_low_similarity` | No returned record contains a query word, and the best cosine similarity is below `weak_similarity_threshold` (default 0.3) |
+| `no_keyword_overlap_flat_similarity` | No returned record contains a query word, at least three were returned, and their similarities differ by less than `weak_similarity_spread` (default 0.02): none stands out |
+| `no_results` | Nothing was returned in `semantic` or `hybrid` mode |
+
+The check makes no LLM or embedding request. The results are still returned; the flag is advice. Tune it with `as_tools(weak_similarity_threshold=..., weak_similarity_spread=...)`; pass `None` to switch a rule off.
+
+Know its limits before you rely on it:
+
+- **The thresholds depend on the embedding model.** Cosine similarity ranges differ between models. The default of 0.3 is a starting point, not a measured value. Some models rarely score below 0.7; for them the threshold rule never fires and only the spread rule can. Look at the `score` values your model gives for good and bad queries (use `mode="semantic"`), then set the threshold between them.
+- **It can flag good results.** A correct record found by paraphrase alone, with no word in common with the query and a low similarity, is flagged. So are several equally relevant records that share no word with the query (they look "flat").
+- **It can miss bad results.** A wrong record that shares one uncommon word with the query is not flagged.
+- A result in `keyword` mode always contains a query word, so only an empty keyword result is flagged.
 
 ## With the Anthropic API
 
@@ -156,6 +216,7 @@ To give the same tools to an agent you do not write yourself, see [Serving an in
 
 ## Limits
 
-- Search is semantic only. Exact-match lookups ("claim CLM-1003"), filters and aggregates over table columns are not reliable; see [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md).
+- Exact identifiers and names are found in `keyword` and `hybrid` mode ([ADR-0013](./adr/ADR-0013-hybrid-search.md)), by whole words only: no stemming, prefix or fuzzy matching.
+- Filters and aggregates over table columns ("how many claims were denied") are not reliable; see [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md).
 - One engine covers one file.
 - ChromaDB mode is not supported ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)); `as_tools()` raises `ValueError` for such an engine.
