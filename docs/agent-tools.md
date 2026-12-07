@@ -10,7 +10,7 @@ The examples below continue from the [Quickstart](./quickstart.md): `rag_engine`
 toolkit = rag_engine.as_tools()
 
 print([tool["name"] for tool in toolkit.anthropic_tools()])
-# ['search', 'get_record', 'describe_index']
+# ['search', 'get_record', 'describe_index', 'grep']
 
 result = toolkit.call("search", {"query": "water damage from a burst pipe", "top_k": 2})
 for row in result["results"]:
@@ -25,6 +25,7 @@ print(toolkit.call("get_record", {"record_id": 99}))
 | `search` | `query`, `top_k` (default 5), `mode` (default `hybrid`) | The most relevant records, best first, each with `record_id`, `score` and `matched_by` |
 | `get_record` | `record_id`, optional `field` and `offset` | One full record, or one slice of a long value |
 | `describe_index` | none | The source, the record count and, for tables, the columns and their types |
+| `grep` | `pattern`, optional `field`, `ignore_case`, `regex`, `max_matches` | The records that contain an exact string, in record order, each with `record_id`, `field` and a snippet. See [Exact-match lookups](#exact-match-lookups-with-grep) |
 | `answer` | `query`, `top_k` | An answer written by the engine's own LLM, with citations. Only with `as_tools(include_answer=True)` |
 
 A record from a table (CSV, JSON, Parquet) has `fields`, the row's columns. A record from a document (PDF, DOCX, HTML, Markdown, text) is a passage: it has `text`, `source` (the file name) and `chunk_index`, and `get_record` adds `prev_record_id` and `next_record_id` so the model can read on either side of a hit.
@@ -90,6 +91,51 @@ Know its limits before you rely on it:
 - **It can flag good results.** A correct record found by paraphrase alone, with no word in common with the query and a low similarity, is flagged. So are several equally relevant records that share no word with the query (they look "flat").
 - **It can miss bad results.** A wrong record that shares one uncommon word with the query is not flagged.
 - A result in `keyword` mode always contains a query word, so only an empty keyword result is flagged.
+
+## Exact-match lookups with grep
+
+`search` in `keyword` or `hybrid` mode matches whole words and ranks the results. `grep` is for what that misses: any exact substring or pattern, such as part of an identifier (`CLM-10`), a quoted phrase, or a value in one named column. It returns every record that contains the string, in record order. It scans the indexed records and makes no embedding or LLM request, so it costs nothing but the tokens of its result. Its description tells the model to use it when it knows the characters to look for, and `search` for topics and questions.
+
+```python
+toolkit = rag_engine.as_tools()
+
+found = toolkit.call("grep", {"pattern": "clm-1003"})
+for match in found["matches"]:
+    print(match["record_id"], match["field"], match["snippet"])
+# 2 claim_id CLM-1003
+print(found["total_matches"], found["records_matched"])
+# 1 1
+
+codes = toolkit.call("grep", {"pattern": r"CLM-100[12]\b", "regex": True, "field": "claim_id"})
+print([match["snippet"] for match in codes["matches"]])
+# ['CLM-1001', 'CLM-1002']
+```
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `pattern` | required | The text to find, at most 200 characters. Leading and trailing spaces are ignored |
+| `field` | all | For a table, search only this column. For a document the only field is `text`, the passage text |
+| `ignore_case` | `true` | Match upper and lower case alike |
+| `regex` | `false` | `false`: `pattern` is a literal substring. `true`: a Python regular expression, with the limits below |
+| `max_matches` | 20 | How many matches to return, at most 100 |
+
+A match is one field of one record that contains the pattern. Each has `record_id`, `field`, and a `snippet`: the first occurrence with about 60 characters on each side, on one line, with `...` where text was left out. `offset` is the position of that occurrence in a text value, which `get_record(record_id, field=..., offset=...)` can read from, and `occurrences` is given when the value contains the pattern more than once. `total_matches` and `records_matched` count everything found; matches beyond `max_matches`, or beyond the per-call token cap, are counted in `omitted`. When nothing matches, `matches` is empty and a `hint` suggests `search`.
+
+For a table, every column is searched. Numbers, booleans and dates match as the text `get_record` shows (`4500`, `true`, `2026-02-10T00:00:00`); missing values never match. A table row that was split into chunks is reported once, at its first chunk. For a document, each passage's text is searched; file names and metadata are not.
+
+The scan reads every record, so its time grows with the size of the data. There is no keyword index.
+
+### Regular expressions
+
+The pattern is written by a model, and Python's `re` module has no timeout: a backtracking pattern such as `(a+)+$` can run for hours. So `grep` is literal unless `regex` is true, and in regex mode:
+
+- Backreferences, and a quantifier or alternation inside a repeated group (`(a+)+`, `(a|ab)*`), are rejected.
+- A pattern may hold two open-ended quantifiers (`*`, `+`, `{n,}`) and little else that varies. `\w+\s+\w+\s+\w+` is rejected; `\w+\s{1,3}\w+` is accepted. The error's hint says how to rewrite the pattern.
+- A pattern that matches the empty string is rejected.
+- Text is scanned in overlapping windows of 400 characters. A match up to 200 characters long is always found; a longer one can be missed or cut short.
+- The scan stops after 2 seconds with an error that tells the model to simplify the pattern or name a `field`.
+
+A refused pattern returns `invalid_arguments` with a hint; it does not raise. These limits bound the time a pattern can take; they do not prove it linear. To leave the tool out, use `as_tools(include_grep=False)`.
 
 ## With the Anthropic API
 
@@ -190,7 +236,7 @@ print(round(cost["total"], 6))
 
 | `type` | When |
 | --- | --- |
-| `invalid_arguments` | A missing, unknown or wrongly typed argument |
+| `invalid_arguments` | A missing, unknown or wrongly typed argument, or a `grep` pattern that is refused |
 | `unknown_tool` | No tool with that name; the hint lists the tools |
 | `not_found` | No record with that id; the hint gives the valid range |
 | `budget_exhausted` | A session budget is used up |
@@ -205,7 +251,7 @@ Give each toolkit a prefix and a one-line description of its data, then pass all
 ```python
 claims = rag_engine.as_tools(name_prefix="claims_", corpus_description="insurance claims filed this year")
 print([tool["name"] for tool in claims.anthropic_tools()])
-# ['claims_search', 'claims_get_record', 'claims_describe_index']
+# ['claims_search', 'claims_get_record', 'claims_describe_index', 'claims_grep']
 ```
 
 ## Without an LLM
@@ -218,5 +264,6 @@ To give the same tools to an agent you do not write yourself, see [Serving an in
 
 - Exact identifiers and names are found in `keyword` and `hybrid` mode ([ADR-0013](./adr/ADR-0013-hybrid-search.md)), by whole words only: no stemming, prefix or fuzzy matching.
 - Filters and aggregates over table columns ("how many claims were denied") are not reliable; see [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md).
+- `grep` finds any exact substring or pattern, including part of an identifier or a quoted phrase, but it scans every record and does not rank by relevance.
 - One engine covers one file.
 - ChromaDB mode is not supported ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)); `as_tools()` raises `ValueError` for such an engine.

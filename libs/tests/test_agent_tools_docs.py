@@ -55,14 +55,28 @@ def _run(block, namespace):
 
 
 def test_guide_has_the_expected_examples():
-    assert len(_blocks()) == 5
+    assert len(_blocks()) == 6
+
+
+def test_grep_example_runs_as_written_without_an_embedding_request(namespace, capsys):
+    def refuse(texts):
+        raise AssertionError("grep must not call the embedding provider")
+
+    namespace["rag_engine"].embedding_model.embed = refuse
+
+    _run(_block_containing('toolkit.call("grep", {"pattern": "clm-1003"})'), namespace)
+
+    output = capsys.readouterr().out
+    assert "2 claim_id CLM-1003" in output
+    assert "\n1 1\n" in output
+    assert "['CLM-1001', 'CLM-1002']" in output
 
 
 def test_toolkit_example_runs_as_written(namespace, capsys):
     _run(_block_containing('toolkit.call("get_record", {"record_id": 99})'), namespace)
 
     output = capsys.readouterr().out
-    assert "['search', 'get_record', 'describe_index']" in output
+    assert "['search', 'get_record', 'describe_index', 'grep']" in output
     assert "CLM-1002" in output
     assert "'type': 'not_found'" in output
 
@@ -93,7 +107,7 @@ def test_anthropic_loop_runs_as_written_against_a_scripted_model(namespace, caps
 
     assert capsys.readouterr().out.strip() == "CLM-1003 was denied: no glass coverage."
     assert len(requests) == 2
-    assert [tool["name"] for tool in requests[0]["tools"]] == ["search", "get_record", "describe_index"]
+    assert [tool["name"] for tool in requests[0]["tools"]] == ["search", "get_record", "describe_index", "grep"]
     assert [message["role"] for message in requests[1]["messages"]] == ["user", "assistant", "user"]
     (tool_result,) = requests[1]["messages"][2]["content"]
     assert tool_result["type"] == "tool_result" and tool_result["tool_use_id"] == "toolu_1"
@@ -135,4 +149,4 @@ def test_usage_and_prefix_examples_run_as_written(namespace, capsys):
 
     output = capsys.readouterr().out
     assert "search {'query': 'windshield'} True" in output
-    assert "['claims_search', 'claims_get_record', 'claims_describe_index']" in output
+    assert "['claims_search', 'claims_get_record', 'claims_describe_index', 'claims_grep']" in output
