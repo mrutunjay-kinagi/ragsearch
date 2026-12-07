@@ -31,6 +31,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import pandas as pd
 
+from . import _grep
 from .engine import CHARS_PER_TOKEN, RagSearchEngine, estimate_tokens
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,9 @@ MIN_RESULT_TOKENS = 200
 _ENVELOPE_CHARS = 300
 DEFAULT_MAX_RESULT_TOKENS = 2000
 DEFAULT_MAX_TOP_K = 20
+# grep: matches returned when the model does not say, and the most it may ask for.
+DEFAULT_GREP_MATCHES = 20
+MAX_GREP_MATCHES = 100
 
 
 @dataclass(frozen=True)
@@ -182,6 +186,8 @@ class RagSearchToolkit:
             model knows when to use them. Defaults to the file name, size and columns.
         include_answer: Also offer an ``answer`` tool that runs the engine's own LLM. Off by default:
             an agent normally reads the sources and writes the answer itself.
+        include_grep: Offer the ``grep`` tool, which finds records containing an exact string or
+            regular expression. On by default: it makes no embedding or LLM request.
         full_source_paths: Report each passage's source as the full path given to ``setup()``. Off by
             default: results then carry only the file name, which keeps local directory names out of
             the model's context and saves tokens.
@@ -201,6 +207,7 @@ class RagSearchToolkit:
         name_prefix: str = "",
         corpus_description: Optional[str] = None,
         include_answer: bool = False,
+        include_grep: bool = True,
         full_source_paths: bool = False,
         max_result_tokens: int = DEFAULT_MAX_RESULT_TOKENS,
         max_top_k: int = DEFAULT_MAX_TOP_K,
@@ -229,6 +236,7 @@ class RagSearchToolkit:
         self.engine = engine
         self.name_prefix = name_prefix
         self.include_answer = include_answer
+        self.include_grep = bool(include_grep)
         self.full_source_paths = full_source_paths
         self.max_result_tokens = max_result_tokens
         self.max_top_k = max_top_k
@@ -358,6 +366,8 @@ class RagSearchToolkit:
                 handler=self._describe_index,
             ),
         ]
+        if self.include_grep:
+            specs.append(self._grep_spec())
         if self.include_answer:
             specs.append(
                 ToolSpec(
@@ -695,6 +705,192 @@ class RagSearchToolkit:
             if len(_dumps(response)) <= budget or cap <= 1:
                 return response
             cap = int(cap * 0.8)
+
+    def _grep_spec(self) -> ToolSpec:
+        prefix = self.name_prefix
+        unit = "passages" if self.kind == "document" else "rows"
+        if self.kind == "document":
+            field_help = "Optional. Only 'text', the passage text, can be searched; it is the default."
+        else:
+            field_help = (
+                f"Optional. Search only this column (names are listed by {prefix}describe_index). "
+                "Default: every column."
+            )
+        return ToolSpec(
+            name=f"{prefix}grep",
+            description=(
+                f"Find the {unit} of {self.corpus_description} that contain an exact string: an identifier, "
+                f"a code, a number, a name or a quoted phrase. Use it instead of {prefix}search when you know "
+                f"the characters to look for: {prefix}search matches meaning and can miss or misrank an exact "
+                f"string. Use {prefix}search for topics, paraphrases and questions. The pattern is a literal "
+                "substring, case-insensitive, unless you set 'regex'. Returns matches in record order, each "
+                "with record_id, the field that matched and a short snippet around the first occurrence, plus "
+                f"total_matches; read a whole record with {prefix}get_record. No match means the string is "
+                "not in the data."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "description": (
+                            "The exact text to find, or a regular expression when 'regex' is true. "
+                            f"At most {_grep.MAX_PATTERN_CHARS} characters."
+                        ),
+                    },
+                    "field": {"type": "string", "description": field_help},
+                    "ignore_case": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Match upper and lower case alike (default true).",
+                    },
+                    "regex": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": (
+                            "Treat 'pattern' as a Python regular expression (default false: literal text). "
+                            "Keep it simple: backreferences, quantifiers or alternations inside a repeated "
+                            "group such as (a+)+, and more than two open-ended quantifiers (*, +) are "
+                            f"rejected, and a match longer than {_grep.REGEX_OVERLAP_CHARS} characters can be missed."
+                        ),
+                    },
+                    "max_matches": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": MAX_GREP_MATCHES,
+                        "default": DEFAULT_GREP_MATCHES,
+                        "description": (
+                            f"How many matches to return (1-{MAX_GREP_MATCHES}, default {DEFAULT_GREP_MATCHES})."
+                        ),
+                    },
+                },
+                "required": ["pattern"],
+                "additionalProperties": False,
+            },
+            handler=self._grep,
+        )
+
+    @staticmethod
+    def _flag(name: str, value: Any) -> bool:
+        """A boolean argument; models sometimes send it as the string 'true' or 'false'."""
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            return value.strip().lower() == "true"
+        if not isinstance(value, bool):
+            raise _ToolError("invalid_arguments", f"'{name}' must be true or false.")
+        return value
+
+    @staticmethod
+    def _grep_text(value: Any) -> Optional[str]:
+        """A stored value as the text grep scans: strings as they are, other values as their JSON text."""
+        if isinstance(value, str):
+            return value
+        value = json_safe(value)
+        if value is None or isinstance(value, str):
+            return value
+        return _dumps(value)
+
+    def _grep_fields(self) -> List[Any]:
+        """The searchable values, as ``(field name, one value per indexed record)`` pairs."""
+        frame = self.engine.index_data
+        if self.kind == "document":
+            chunked = "chunk_index" in frame.columns
+            texts = frame["text"].tolist() if "text" in frame.columns else [None] * len(frame)
+            chunks = frame["combined_text"].tolist() if "combined_text" in frame.columns else [None] * len(frame)
+            rows = (
+                {"chunk_index": 0, "combined_text": chunk, "text": text} if chunked
+                else {"combined_text": chunk, "text": text}
+                for chunk, text in zip(chunks, texts)
+            )
+            return [("text", [RagSearchEngine._result_text(row) for row in rows])]
+        return [(str(column), frame[column].tolist()) for column in frame.columns if column not in _INTERNAL_COLUMNS]
+
+    def _grep(
+        self,
+        pattern: str,
+        field: Optional[str] = None,
+        ignore_case: bool = True,
+        regex: bool = False,
+        max_matches: int = DEFAULT_GREP_MATCHES,
+    ) -> Dict[str, Any]:
+        ignore_case = self._flag("ignore_case", ignore_case)
+        regex = self._flag("regex", regex)
+        max_matches = min(max_matches, MAX_GREP_MATCHES)
+        try:
+            compiled = _grep.compile_pattern(pattern, regex=regex, ignore_case=ignore_case)
+        except _grep.PatternError as error:
+            raise _ToolError("invalid_arguments", error.message, error.hint) from error
+
+        fields = self._grep_fields()
+        if field is not None:
+            names = [name for name, _ in fields]
+            fields = [entry for entry in fields if entry[0] == field]
+            if not fields:
+                shown = ", ".join(names[:40]) + (", ..." if len(names) > 40 else "")
+                raise _ToolError(
+                    "invalid_arguments",
+                    f"There is no field named '{field}' to search.",
+                    f"Fields that can be searched: {shown or 'none'}.",
+                )
+
+        frame = self.engine.index_data
+        record_ids: Any = range(len(frame))
+        if self.kind == "table" and "chunk_index" in frame.columns:
+            # A chunked row repeats its columns in every chunk; report it once, at its first chunk.
+            record_ids = [index for index, chunk in enumerate(frame["chunk_index"].tolist()) if chunk == 0]
+
+        budget = self._call_budget_chars - _ENVELOPE_CHARS
+        deadline = perf_counter() + _grep.REGEX_SECONDS if regex else None
+        matches: List[Dict[str, Any]] = []
+        used = total = records_matched = 0
+        full = False
+        try:
+            for record_id in record_ids:
+                matched = False
+                for name, values in fields:
+                    value = values[record_id]
+                    text = self._grep_text(value)
+                    found = _grep.first_match(compiled, text, windowed=regex, deadline=deadline) if text else None
+                    if found is None:
+                        continue
+                    total += 1
+                    matched = True
+                    if full or len(matches) >= max_matches:
+                        continue
+                    start, end, occurrences = found
+                    entry: Dict[str, Any] = {
+                        "record_id": int(record_id),
+                        "field": name,
+                        "snippet": _grep.snippet(text, start, end),
+                    }
+                    if isinstance(value, str):  # a position get_record(record_id, field, offset) can read from
+                        entry["offset"] = start
+                    if occurrences > 1:
+                        entry["occurrences"] = occurrences
+                    while not matches and entry["snippet"] and len(_dumps(entry)) + 1 > budget:
+                        entry["snippet"] = entry["snippet"][: len(entry["snippet"]) // 2]
+                    size = len(_dumps(entry)) + 1
+                    if used + size > budget:
+                        full = True  # keep counting, so the model learns how many matches there are
+                        continue
+                    matches.append(entry)
+                    used += size
+                records_matched += 1 if matched else 0
+        except _grep.PatternError as error:  # the regex deadline
+            raise _ToolError("invalid_arguments", error.message, error.hint) from error
+
+        response: Dict[str, Any] = {"matches": matches, "total_matches": total, "records_matched": records_matched}
+        if not total:
+            response["hint"] = (
+                f"Nothing contains this {'regular expression' if regex else 'exact text'}. Try a shorter or "
+                f"differently spelled pattern, or use {self.name_prefix}search to search by meaning."
+            )
+        elif total > len(matches):
+            response["omitted"] = total - len(matches)
+            response["hint"] = (
+                f"{total - len(matches)} more match(es) are not shown. Make the pattern more specific or "
+                "pass 'field' to see fewer."
+            )
+        return response
 
     def _describe_index(self) -> Dict[str, Any]:
         engine = self.engine

@@ -18,13 +18,14 @@ COHERE_API_KEY=... ragsearch-mcp /data/claims.csv
 
 The command indexes the file, then speaks MCP on stdin and stdout until the client disconnects. A client normally starts it for you (see below). Logs and errors go to stderr.
 
-By default the server is retrieval-only: it builds no LLM client and needs only the embedding provider's key. It offers three tools:
+By default the server is retrieval-only: it builds no LLM client and needs only the embedding provider's key. It offers four tools:
 
 | Tool | What it does |
 |------|--------------|
 | `search(query, top_k)` | Semantic search; each result has a `record_id` |
 | `get_record(record_id, field, offset)` | Read one record in full, paging through long text |
 | `describe_index()` | What is indexed: source, kind, size, fields |
+| `grep(pattern, field, ignore_case, regex, max_matches)` | Find an exact string (an identifier, a code, a phrase); no embedding request |
 
 Results, the per-call token cap and the error objects are described in the [agent tools guide](./agent-tools.md). A tool error is returned with `isError` set and the error object as its content, so the model can read the hint and recover.
 
@@ -84,6 +85,7 @@ To serve several files, add one server entry per file, each with its own `--name
 | `--max-result-tokens` | 2000 | Cap on the estimated tokens of one tool result |
 | `--max-top-k` | 20 | Largest `top_k` a search may use |
 | `--full-source-paths` | off | Report full source paths instead of file names |
+| `--no-grep` | off | Do not offer the `grep` tool |
 | `--server-name` | `ragsearch` | Name the server reports to the client |
 | `--verbose` | off | Log progress, and usage totals on exit, to stderr |
 

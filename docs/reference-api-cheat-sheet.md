@@ -178,12 +178,15 @@ Returns a `ragsearch.tools.RagSearchToolkit`: the engine as tools for an LLM age
 | `name_prefix` | `""` | Prepended to every tool name |
 | `corpus_description` | file name, size, columns | What the data is, shown to the model |
 | `include_answer` | `False` | Also offer an `answer` tool that uses the engine's LLM |
+| `include_grep` | `True` | Offer the `grep` tool: exact-match lookups, with no embedding or LLM request |
 | `full_source_paths` | `False` | Report full source paths instead of file names |
 | `max_result_tokens` | `2000` | Cap on estimated tokens returned by one call (minimum 200) |
 | `max_top_k` | `20` | Largest `top_k` a search may use |
 | `max_calls` | `None` | Cap on calls per session |
 | `max_total_result_tokens` | `None` | Cap on estimated result tokens per session |
 | `max_call_log` | `1000` | Per-call records kept in `call_log` |
+
+Tools: `search(query, top_k)`, `get_record(record_id, field, offset)`, `describe_index()`, `grep(pattern, field, ignore_case, regex, max_matches)` and, with `include_answer=True`, `answer(query, top_k)`.
 
 | Member | Purpose |
 | --- | --- |

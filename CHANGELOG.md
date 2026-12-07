@@ -40,6 +40,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   dependencies. See [Using ragsearch as an agent tool](./docs/agent-tools.md) and ADR-0011.
   ([#139](https://github.com/mrutunjay-kinagi/ragsearch/issues/139))
 
+- **Agent toolkit: a `grep` tool for exact-match lookups.** `engine.as_tools()` now also offers
+  `grep(pattern, field, ignore_case, regex, max_matches)`, which finds the records containing an
+  exact string (an identifier, a code, a name, a phrase) that semantic search ranks poorly. It
+  scans the indexed records, makes no embedding or LLM request, and returns matches in record
+  order with `record_id`, the field and a short snippet, plus `total_matches` and `omitted`. It
+  obeys the per-call token cap and the session budgets. Matching is literal by default; regex mode
+  rejects patterns that can backtrack catastrophically and stops after 2 seconds. It is on by
+  default and served by `ragsearch-mcp`; turn it off with `as_tools(include_grep=False)` or
+  `ragsearch-mcp --no-grep`. Code that asserts the exact tool list now sees four tools. See
+  [Exact-match lookups with grep](./docs/agent-tools.md#exact-match-lookups-with-grep).
+  ([#152](https://github.com/mrutunjay-kinagi/ragsearch/issues/152))
+
 - **Retrieval-only engines, and no placeholder key for local providers.** `setup(...,
   llm_provider=None)` builds an engine with no LLM client: `search()` works, no LLM key is needed,
   and `answer()` raises the new `LLMNotConfiguredError` (the HTTP `/answer` route returns 501). With

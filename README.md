@@ -135,7 +135,7 @@ Parser behavior:
 
 ## Use it as an agent tool
 
-An agent is already an LLM, so it needs retrieval it can call rather than a second model writing the answer. `as_tools()` turns an engine into tools: `search`, `get_record` and `describe_index`.
+An agent is already an LLM, so it needs retrieval it can call rather than a second model writing the answer. `as_tools()` turns an engine into tools: `search`, `get_record` and `describe_index`, plus `grep` for exact strings such as identifiers and codes, which semantic search handles poorly.
 
 ```python
 toolkit = rag_engine.as_tools(max_result_tokens=2000, max_calls=10)
