@@ -1,6 +1,6 @@
 # ADR-0014: Agent evaluation harness and synthetic evaluation cases
 
-- Status: proposed
+- Status: accepted (2026-12-07). Implemented in 0.3.0.
 - Date: 2026-12-07
 - Related issues: #151, #139, #142
 

@@ -40,10 +40,10 @@ Complete guide to retrieval-augmented generation with ragsearch.
 - **Observability & evaluation baseline** → [ADR-0008](./adr/ADR-0008-observability-evaluation-baseline.md)
 - **Structured-data aggregation via read-only SQL** (accepted; implemented for the agent toolkit) → [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md)
 - **Default chunking and answer context budget** (accepted) → [ADR-0010](./adr/ADR-0010-default-chunking-and-context-budget.md)
-- **Agent toolkit** (proposed) → [ADR-0011](./adr/ADR-0011-agent-toolkit.md)
-- **MCP server** (proposed) → [ADR-0012](./adr/ADR-0012-mcp-server.md)
-- **Hybrid search and weak-result signal** (proposed) → [ADR-0013](./adr/ADR-0013-hybrid-search.md)
-- **Agent evaluation** (proposed) → [ADR-0014](./adr/ADR-0014-agent-evaluation.md)
+- **Agent toolkit** (accepted) → [ADR-0011](./adr/ADR-0011-agent-toolkit.md)
+- **MCP server** (accepted) → [ADR-0012](./adr/ADR-0012-mcp-server.md)
+- **Hybrid search and weak-result signal** (accepted) → [ADR-0013](./adr/ADR-0013-hybrid-search.md)
+- **Agent evaluation** (accepted) → [ADR-0014](./adr/ADR-0014-agent-evaluation.md)
 
 ## Support
 
