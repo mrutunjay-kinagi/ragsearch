@@ -71,6 +71,7 @@ Then explore:
 - An [agent toolkit](#use-it-as-an-agent-tool): `engine.as_tools()` exposes search to an LLM agent as tools, with token budgets, structured errors and usage tracking.
 - An [MCP server](./docs/mcp-server.md) (optional extra) that serves the same tools over stdio.
 - [Search-only engines](#retrieval-only-no-llm) that need no LLM, or `answer()` for grounded, cited answers.
+- Semantic, keyword (BM25) and hybrid search; for agents, also a `grep` tool and an opt-in read-only SQL tool over tables.
 - Citations on every search result and answer.
 - Pluggable providers: Cohere (default), OpenAI and [OpenAI-compatible servers](#openai-compatible-endpoints), Ollama, and local sentence-transformers embeddings.
 - FAISS for fast in-memory vector search. ChromaDB support is an optional extra and is being reworked (see [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
@@ -185,7 +186,7 @@ Parser behavior:
 
 ## Use it as an agent tool
 
-An agent is already an LLM, so it needs retrieval it can call rather than a second model writing the answer. `as_tools()` turns an engine into tools: `search`, `get_record` and `describe_index`, plus `grep` for exact strings such as identifiers and codes, which semantic search handles poorly.
+An agent is already an LLM, so it needs retrieval it can call rather than a second model writing the answer. `as_tools()` turns an engine into tools: `search`, `get_record` and `describe_index`, plus `grep` for exact substrings and patterns, such as part of an identifier or a quoted phrase.
 
 ```python
 toolkit = rag_engine.as_tools(max_result_tokens=2000, max_calls=10)

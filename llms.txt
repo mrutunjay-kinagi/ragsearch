@@ -4,7 +4,7 @@
 
 Install with `pip install ragsearch`; the MCP server needs `pip install 'ragsearch[mcp]'`. Python 3.10 or newer. Embedding and LLM providers: Cohere (the default), OpenAI and OpenAI-compatible servers, Ollama, and local sentence-transformers for embeddings. `setup(path, llm_provider=None, ...)` builds a retrieval-only engine that needs no LLM key.
 
-The links below are the Markdown sources on the `master` branch, which matches the latest release. Things to know before writing code against ragsearch: one engine covers one file; retrieval is semantic, so filters and aggregates over table columns are not reliable; ChromaDB mode cannot search yet, so use the default FAISS backend.
+The links below are the Markdown sources on the `master` branch, which matches the latest release. Things to know before writing code against ragsearch: one engine covers one file; `search()` is semantic by default, with `keyword` and `hybrid` modes for exact words; filters and aggregates over table columns need the opt-in SQL tool (`as_tools(include_sql=True)`); ChromaDB mode cannot search yet, so use the default FAISS backend.
 
 ## Docs
 
