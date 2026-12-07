@@ -1,0 +1,12 @@
+[
+  {"query": "wifi keeps cutting out at night", "expected_text": "TCK-2001"},
+  {"query": "customer billed two times", "expected_text": "TCK-2011"},
+  {"query": "device damaged by weather", "expected_text": "TCK-2006"},
+  {"query": "someone took the camera", "expected_text": "TCK-2018"},
+  {"query": "locked out of the account", "expected_text": "TCK-2023"},
+  {"query": "kids can still open blocked sites", "expected_text": "TCK-2016"},
+  {"query": "connection is slow because of interference", "expected_text": "TCK-2017"},
+  {"query": "TCK-2017", "expected_text": "TCK-2017"},
+  {"query": "firmware 4.2.1", "expected_text": "TCK-2001"},
+  {"query": "2.4 GHz", "expected_text": "TCK-2021"}
+]

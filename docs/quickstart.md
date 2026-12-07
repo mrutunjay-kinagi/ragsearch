@@ -117,7 +117,7 @@ The first run also creates an `embeddings/` folder: a cache that lets later runs
 ## Next Steps
 
 - **Your own data**: pass any CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text file to `setup()`.
-- **Deeper learning**: read [cookbook-dataset-analytics.md](./cookbook-dataset-analytics.md).
-- **Run examples interactively**: open [notebook-dataset-analytics.ipynb](./notebook-dataset-analytics.ipynb).
+- **A longer walkthrough**: the [cookbook](./cookbook-dataset-analytics.md) covers keyword search, SQL over a table, weak results and evaluation, without an API key.
+- **Run it interactively**: open [notebook-dataset-analytics.ipynb](./notebook-dataset-analytics.ipynb).
 - **API reference**: see [reference-api-cheat-sheet.md](./reference-api-cheat-sheet.md).
 - **Troubleshooting**: see [troubleshooting.md](./troubleshooting.md).

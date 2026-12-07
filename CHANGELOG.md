@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **The dataset analytics cookbook is rewritten and tested** (#112). `docs/cookbook-dataset-analytics.md` now walks through one table of support tickets (`samples/cookbook/`): questions by meaning, by exact value and by counting (the `query_table` SQL tool), the weak-result signal, and a retrieval evaluation that compares the three search modes. Its examples run without an API key, except `answer()`, and run in the test suite. The notebook is generated from the page by `.github/ci/build_cookbook_notebook.py`, and a test fails when the two differ. The old page used examples that plain retrieval could not answer.
+
 ## [0.3.0] - 2026-12-07
 
 "Agent tools": an LLM agent can use a ragsearch index as tools. Highlights: `engine.as_tools()` gives

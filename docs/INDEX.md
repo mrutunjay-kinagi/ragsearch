@@ -15,7 +15,7 @@ Complete guide to retrieval-augmented generation with ragsearch.
 | Document | Purpose | Audience |
 |----------|---------|----------|
 | [Quickstart Guide](./quickstart.md) | Get up and running in 5 minutes | New users |
-| [Cookbook: Dataset Analytics](./cookbook-dataset-analytics.md) | Real-world example with Titanic data | All users |
+| [Cookbook: Dataset Analytics](./cookbook-dataset-analytics.md) | One table of support tickets: semantic and keyword search, SQL, weak results, evaluation | All users |
 | [Using ragsearch as an agent tool](./agent-tools.md) | Tool definitions, agent loops, budgets, usage and errors | Agent builders |
 | [Serving an index over MCP](./mcp-server.md) | The `ragsearch-mcp` command and client configuration | Users of MCP clients |
 | [Evaluating an agent that uses ragsearch](./agent-evaluation.md) | Agent tasks, spending limits, the report, and generating cases with an LLM | Agent builders, QA |
@@ -59,7 +59,7 @@ Complete guide to retrieval-augmented generation with ragsearch.
 docs/
 ├── INDEX.md                              # This file
 ├── quickstart.md                         # Getting started (5 min)
-├── cookbook-dataset-analytics.md         # End-to-end example
+├── cookbook-dataset-analytics.md         # Walkthrough on one table: search, SQL, evaluation
 ├── agent-tools.md                        # Search tools for LLM agents
 ├── mcp-server.md                         # The ragsearch-mcp command
 ├── agent-evaluation.md                   # Agent evaluation and generated cases

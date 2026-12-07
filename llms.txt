@@ -30,7 +30,7 @@ The links below are the Markdown sources on the `master` branch, which matches t
 
 ## Optional
 
-- [Dataset analytics cookbook](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/cookbook-dataset-analytics.md): A longer walkthrough that predates 0.2.0; read its opening note first, because parts are illustrative only
+- [Dataset analytics cookbook](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/cookbook-dataset-analytics.md): A tested walkthrough on one table: semantic and keyword search, SQL with query_table, the weak-result signal, and a retrieval evaluation that compares the search modes
 - [Documentation index](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/INDEX.md): The human-oriented table of contents for the docs folder
 - [Samples](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/README.md): The example scripts in the repository
 - [ADR overview](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/README.md): The list of architecture decision records and their status

@@ -26,6 +26,11 @@ This folder contains example scripts to help new users get started with the rags
      poetry run python samples/demo_hello_world.py
      ```
 
+## Sample Data
+
+- `quickstart/`: the insurance claims table and claim letter used by the README and the [quickstart](../docs/quickstart.md).
+- `cookbook/`: the support tickets table and evaluation cases used by the [cookbook](../docs/cookbook-dataset-analytics.md).
+
 ## Sample Scripts
 
 - `demo_chromadb_real.py`: Demonstrates querying a ChromaDB SQLite file with natural language queries.
