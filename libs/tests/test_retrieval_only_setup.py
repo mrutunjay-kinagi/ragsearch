@@ -150,3 +150,12 @@ def test_positional_key_calls_are_unchanged(data_path, tmp_path, providers):
     assert providers["llm"][0]["api_key"] == "cohere-key"
     assert providers["embedding"][0]["api_key"] == "cohere-key"
     assert engine.answer("harbour", top_k=1)["answer"] == "Canned answer [1]."
+
+
+def test_setup_accepts_the_path_as_text(data_path, tmp_path, providers):
+    # setup("claims.csv") used to raise TypeError: data_path must be Path object, got str.
+    engine = _setup(str(data_path), tmp_path, llm_provider=None, embedding_provider="sentence_transformers")
+
+    assert engine.search("roof", top_k=1)[0]["metadata"]["claim_id"] == "C2"
+    with pytest.raises(TypeError, match="str or pathlib.Path"):
+        _setup(123, tmp_path, llm_provider=None, embedding_provider="sentence_transformers")

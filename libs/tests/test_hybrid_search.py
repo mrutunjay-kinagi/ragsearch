@@ -660,3 +660,38 @@ def test_a_negative_top_k_gives_no_hybrid_results(tmp_path):
     engine = _engine(tmp_path, pd.DataFrame({"description": ["water", "windshield", "luggage"]}))
 
     assert engine.search("water", top_k=-1, mode="hybrid") == []
+
+
+def test_function_words_in_a_question_are_not_keyword_matches(tmp_path):
+    # Found with a real embedding model: 'in' and 'the' matched rows of a small table, so an
+    # off-topic question was not flagged and keyword noise entered the hybrid ranking.
+    data = pd.DataFrame(
+        {
+            "claim_id": [f"CLM-100{number}" for number in range(8)],
+            "description": [
+                "Burst pipe in the kitchen", "Windshield cracked on the motorway", "Theft of a bicycle",
+                "Luggage lost in transit", "Roof damaged by hail", "Laptop stolen", "Phone screen cracked",
+                "Fence blown down",
+            ],
+        }
+    )
+    engine = _engine(tmp_path, data)
+    index = engine.lexical_index
+
+    assert index.query_terms("zebra migration patterns in the Serengeti") == []
+    assert engine.search("zebra migration patterns in the Serengeti", top_k=3, mode="keyword") == []
+    assert index.query_terms("Why was the windshield cracked?") == ["windshield", "cracked"]
+    flagged = engine.as_tools().call("search", {"query": "zebra migration patterns in the Serengeti", "top_k": 3})
+    assert flagged["weak_results"] is True
+    assert all(item["matched_by"] == ["semantic"] for item in flagged["results"])
+
+
+def test_a_query_of_function_words_only_is_searched_as_written_and_the_list_can_be_replaced():
+    from libs.ragsearch.lexical import BM25Index
+
+    texts = ["state: OR", "state: WA", "state: CA", "state: NV", "der Hund", "the dog"]
+
+    assert BM25Index(texts).search("or") == [(0, pytest.approx(BM25Index(texts).search("or")[0][1]))]
+    assert BM25Index(texts).query_terms("the dog") == ["dog"]
+    assert BM25Index(texts, stopwords=frozenset()).query_terms("the dog") == ["the", "dog"]
+    assert BM25Index(texts, stopwords={"der"}).query_terms("der Hund") == ["hund"]
