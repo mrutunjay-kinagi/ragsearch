@@ -65,7 +65,7 @@ Then explore:
 - 🔍 [API Reference & Cheat Sheet](./docs/reference-api-cheat-sheet.md): full parameter reference and usage patterns.
 - ❓ [Troubleshooting Guide](./docs/troubleshooting.md): common issues and how to solve them.
 - 📊 [Benchmark Interpretation](./docs/benchmark-interpretation.md): understanding evaluation results and metrics.
-- 📖 [Dataset Analytics Cookbook](./docs/cookbook-dataset-analytics.md): older end-to-end examples with a Jupyter notebook (being rewritten).
+- 📖 [Dataset Analytics Cookbook](./docs/cookbook-dataset-analytics.md): one table, three kinds of question (by meaning, by exact value, by counting), with a weak-result check and a measured comparison of the search modes. Runs without an API key; also a Jupyter notebook.
 
 ---
 
