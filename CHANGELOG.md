@@ -10,6 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **MCP server.** `pip install 'ragsearch[mcp]'` adds the `ragsearch-mcp` command, which indexes a
+  file and serves the agent toolkit's tools (`search`, `get_record`, `describe_index`, and `answer`
+  with `--llm-provider`) to Model Context Protocol clients over stdio. It is retrieval-only by
+  default and reads API keys from environment variables only. `--engine-factory module.function`
+  serves an engine built in Python; `ragsearch.mcp_server.build_server(toolkit)` embeds the server
+  in another program. The base install is unchanged. See `docs/mcp-server.md` and ADR-0012.
+  ([#145](https://github.com/mrutunjay-kinagi/ragsearch/issues/145))
+
 - **Agent toolkit: use an engine as tools for an LLM agent.** `engine.as_tools()` returns a
   `ragsearch.tools.RagSearchToolkit` with `search`, `get_record` and `describe_index` tools (and an
   opt-in `answer`), their definitions in Anthropic and OpenAI formats, and helpers that run a
