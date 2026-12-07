@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Pull requests can add CHANGELOG entries again.** A packaging test written for the 0.2.0 release
+  required the `Unreleased` section to be empty, so after the release every pull request that added
+  an entry there (as this file asks) failed CI. That rule now runs only when a release is published
+  (`check_release.py --changelog`, called by the publish workflow), where it also checks that the
+  version being released has its own section.
+
 ## [0.2.0] - 2026-09-30
 
 "It works": `pip install ragsearch` in a fresh environment and the README examples run, including on

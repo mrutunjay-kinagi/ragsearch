@@ -89,14 +89,16 @@ def test_keywords_and_classifiers_are_declared():
 # --- Release preparation (#109) ---------------------------------------------------------------------
 
 
-def test_changelog_has_a_section_for_the_release_being_prepared():
+def test_changelog_has_a_section_for_the_current_version():
+    # Between releases, pull requests add entries under "Unreleased" (see the top of CHANGELOG.md),
+    # so that section may hold entries here. The publish workflow's release gate
+    # (.github/ci/check_release.py --changelog) checks it is empty when a release is cut.
     version = _poetry_value("version")
     final = re.match(r"^(\d+\.\d+\.\d+)", version).group(1)  # 0.2.0rc1 -> 0.2.0
     changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 
     assert re.search(rf"^## \[{re.escape(final)}\]", changelog, re.MULTILINE), f"CHANGELOG.md has no '## [{final}]' section"
-    unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-    assert not re.search(r"^### ", unreleased, re.MULTILINE), "entries should move from Unreleased into the release section"
+    assert "## [Unreleased]" in changelog, "CHANGELOG.md needs an '## [Unreleased]' section for pull requests to add to"
 
 
 def test_final_release_has_a_dated_changelog_and_no_prerelease_install_notes():
