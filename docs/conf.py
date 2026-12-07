@@ -30,3 +30,6 @@ templates_path = ['_templates']
 exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store', 'release-*.md']
 
 html_theme = 'sphinx_rtd_theme'
+# Copied as they are to the root of the built site: llms.txt is the docs index for LLM agents
+# (https://llmstxt.org). It lives at the repository root so that it is found there too.
+html_extra_path = ['../llms.txt']

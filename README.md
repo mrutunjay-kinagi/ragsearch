@@ -486,6 +486,10 @@ The ChromaDB tests are skipped unless the extra is installed: `poetry install --
 
 Changes are recorded in [CHANGELOG.md](./CHANGELOG.md).
 
+## For coding agents
+
+[llms.txt](./llms.txt) is a short index of this project's documentation for LLM agents, in the [llmstxt.org](https://llmstxt.org) format: a summary of the library, then links to the Markdown source of each guide with a one-line description. The docs build copies it to the root of the documentation site.
+
 ## Contributing
 Contributions are welcome: open an issue, a feature request, or a pull request.
 

@@ -1,0 +1,46 @@
+# ragsearch
+
+> ragsearch is a Python library for retrieval-augmented generation over one file: a table (CSV, JSON, Parquet) or a document (PDF, DOCX, HTML, Markdown, text). `setup()` embeds and indexes the file (FAISS by default), `search()` returns the most relevant records with citations, and `answer()` has an LLM write a cited answer. `engine.as_tools()` exposes the same index as tools for an LLM agent, and `ragsearch-mcp` serves those tools over the Model Context Protocol.
+
+Install with `pip install ragsearch`; the MCP server needs `pip install 'ragsearch[mcp]'`. Python 3.10 or newer. Embedding and LLM providers: Cohere (the default), OpenAI and OpenAI-compatible servers, Ollama, and local sentence-transformers for embeddings. `setup(path, llm_provider=None, ...)` builds a retrieval-only engine that needs no LLM key.
+
+The links below are the Markdown sources on the `master` branch, which matches the latest release. Things to know before writing code against ragsearch: one engine covers one file; retrieval is semantic, so filters and aggregates over table columns are not reliable; ChromaDB mode cannot search yet, so use the default FAISS backend.
+
+## Docs
+
+- [Quickstart](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/quickstart.md): Install, index a small insurance-claims CSV, and get a cited answer; the script is tested as written
+- [API reference and cheat sheet](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/reference-api-cheat-sheet.md): Every `setup()` parameter, the result shapes of `search()` and `answer()`, `as_tools()` options, the evaluation functions and the engine's diagnostics
+- [Using ragsearch as an agent tool](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/agent-tools.md): `engine.as_tools()`: tool definitions for the Anthropic and OpenAI APIs, complete tool loops, token budgets, usage tracking and the error format
+- [Serving an index over MCP](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/mcp-server.md): The `ragsearch-mcp` command, its options, and configuration for Claude Code, Claude Desktop and other MCP clients
+- [Troubleshooting](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/troubleshooting.md): Empty results, setup and API-key errors, embedding-cache warnings, slow indexing, and the list of known limitations
+- [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, feature list, provider configuration, the built-in web UI and the evaluation command line
+
+## Evaluation
+
+- [Benchmark interpretation](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/benchmark-interpretation.md): How to read evaluation summaries, per-case metrics and pass/fail results
+- [Evaluation cases example](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/quickstart/eval_cases.json): The JSON format of evaluation cases, with retrieval expectations
+- [Engine factory example](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/quickstart/build_engine.py): A `build_engine()` function for `python -m ragsearch.evaluation --engine-factory`
+
+## Project
+
+- [Changelog](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/CHANGELOG.md): What changed in each release, and what is unreleased
+- [Issues](https://github.com/mrutunjay-kinagi/ragsearch/issues): Known bugs and planned work
+- [Package on PyPI](https://pypi.org/project/ragsearch/): Released versions
+
+## Optional
+
+- [Dataset analytics cookbook](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/cookbook-dataset-analytics.md): A longer walkthrough that predates 0.2.0; read its opening note first, because parts are illustrative only
+- [Documentation index](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/INDEX.md): The human-oriented table of contents for the docs folder
+- [Samples](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/README.md): The example scripts in the repository
+- [ADR overview](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/README.md): The list of architecture decision records and their status
+- [ADR-0002](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0002-document-parsing-pipeline.md): Document parsing pipeline for unstructured files
+- [ADR-0003](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0003-embedding-model-abstraction.md): Embedding model abstraction and providers
+- [ADR-0004](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0004-llm-provider-registry.md): LLM provider registry and factory
+- [ADR-0005](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0005-retrieval-generation-pipeline.md): Retrieval-to-generation pipeline and citations
+- [ADR-0006](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0006-incremental-indexing-manifest.md): Incremental indexing manifest and changed-file detection
+- [ADR-0007](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0007-retrieval-quality-hooks.md): Retrieval quality hooks for chunking and reranking
+- [ADR-0008](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0008-observability-evaluation-baseline.md): Structured observability events and the evaluation harness
+- [ADR-0009](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0009-structured-aggregation-readonly-sql.md): Aggregation over structured data through read-only SQL
+- [ADR-0010](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0010-default-chunking-and-context-budget.md): Default chunking for unstructured files and the answer context budget
+- [ADR-0011](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0011-agent-toolkit.md): The agent toolkit: tools, budgets and usage tracking
+- [ADR-0012](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0012-mcp-server.md): The MCP server over the agent toolkit
