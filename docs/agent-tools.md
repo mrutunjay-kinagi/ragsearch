@@ -148,10 +148,15 @@ print([tool["name"] for tool in claims.anthropic_tools()])
 # ['claims_search', 'claims_get_record', 'claims_describe_index']
 ```
 
+## Without an LLM
+
+An agent that reads the search results itself does not need ragsearch's own LLM. Build the engine with `setup(data_path, llm_provider=None, embedding_api_key=...)`: no LLM client is created and no LLM key is needed. `as_tools()` works as usual; `include_answer=True` is refused for such an engine.
+
+To give the same tools to an agent you do not write yourself, see [Serving an index over MCP](./mcp-server.md).
+
 ## Limits
 
 - Search is semantic only. Exact-match lookups ("claim CLM-1003"), filters and aggregates over table columns are not reliable; see [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md).
 - One engine covers one file.
 - ChromaDB mode is not supported ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)); `as_tools()` raises `ValueError` for such an engine.
 - The last passage of a document can end with the file path and parser name, because of [#119](https://github.com/mrutunjay-kinagi/ragsearch/issues/119).
-- `setup()` still needs an LLM key even when only the search tools are used ([#79](https://github.com/mrutunjay-kinagi/ragsearch/issues/79)).
