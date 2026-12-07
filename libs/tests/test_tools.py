@@ -83,7 +83,7 @@ def test_as_tools_returns_a_toolkit_with_search_record_and_describe_tools(claims
     toolkit = claims.as_tools()
 
     assert isinstance(toolkit, RagSearchToolkit)
-    assert [spec.name for spec in toolkit.specs] == ["search", "get_record", "describe_index"]
+    assert [spec.name for spec in toolkit.specs] == ["search", "get_record", "describe_index", "grep"]
 
 
 def test_anthropic_and_openai_definitions_share_names_descriptions_and_schemas(claims):
@@ -92,7 +92,7 @@ def test_anthropic_and_openai_definitions_share_names_descriptions_and_schemas(c
     anthropic = toolkit.anthropic_tools()
     openai = toolkit.openai_tools()
 
-    assert [set(tool) for tool in anthropic] == [{"name", "description", "input_schema"}] * 3
+    assert [set(tool) for tool in anthropic] == [{"name", "description", "input_schema"}] * 4
     for spec, a_tool, o_tool in zip(toolkit.specs, anthropic, openai):
         assert a_tool == {"name": spec.name, "description": spec.description, "input_schema": spec.input_schema}
         assert o_tool == {
@@ -125,7 +125,9 @@ def test_descriptions_say_what_the_data_is(claims, letter):
 def test_name_prefix_is_applied_and_validated(claims):
     toolkit = claims.as_tools(name_prefix="claims_")
 
-    assert [spec.name for spec in toolkit.specs] == ["claims_search", "claims_get_record", "claims_describe_index"]
+    assert [spec.name for spec in toolkit.specs] == [
+        "claims_search", "claims_get_record", "claims_describe_index", "claims_grep",
+    ]
     assert "claims_get_record" in toolkit.specs[0].description
     assert "results" in toolkit.call("claims_search", {"query": "water"})
     with pytest.raises(ValueError, match="not valid"):
@@ -292,7 +294,7 @@ def test_describe_index_for_a_table_and_a_document(claims, letter):
         {"name": "score", "type": "number"},
         {"name": "filed", "type": "datetime"},
     ]
-    assert table["tools"] == ["search", "get_record", "describe_index"]
+    assert table["tools"] == ["search", "get_record", "describe_index", "grep"]
     assert document["kind"] == "document" and document["documents"] == 2
     assert document["records"] == len(letter.index_data)
     assert document["record_ids"] == f"0 to {len(letter.index_data) - 1}"
@@ -335,7 +337,7 @@ def test_arguments_may_be_a_json_string_and_numbers_may_be_strings(claims):
 @pytest.mark.parametrize(
     "name, arguments, error_type, fragment",
     [
-        ("lookup", {"query": "water"}, "unknown_tool", "Available tools: search, get_record, describe_index"),
+        ("lookup", {"query": "water"}, "unknown_tool", "Available tools: search, get_record, describe_index, grep"),
         ("search", {}, "invalid_arguments", "Missing required argument 'query'"),
         ("search", {"query": "   "}, "invalid_arguments", "'query' must be a non-empty string"),
         ("search", {"query": "water", "limit": 3}, "invalid_arguments", "Unknown argument(s): limit"),

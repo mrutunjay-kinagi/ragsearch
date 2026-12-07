@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -138,6 +139,7 @@ def run_retrieval_eval(
     cases: list[dict[str, Any]],
     thresholds: RetrievalThresholds | None = None,
     k_values: Sequence[int] = (1, 3, 5),
+    mode: str | None = None,
 ) -> dict[str, Any]:
     """Measure whether ``engine.search()`` returns the right records, and what its results cost.
 
@@ -147,6 +149,10 @@ def run_retrieval_eval(
     ``expected_record_ids``. Prefer ``expected_text``: record ids change when chunking changes.
 
     Only ``search()`` is called, so a run costs one embedding request per case and no LLM requests.
+
+    ``mode`` ("semantic", "keyword" or "hybrid") is passed to ``search()``; None uses the engine's
+    own ``search_mode``. Run the same cases with two modes to compare them. Keyword mode makes no
+    embedding requests.
 
     Returns hit rate at each k (the share of cases with a correct result in the top k), MRR (mean of
     1/rank of the first correct result, 0 when there is none), the mean estimated tokens of the
@@ -174,7 +180,7 @@ def run_retrieval_eval(
         phrases, ids = _retrieval_expectations(case, position)
 
         started = perf_counter()
-        retrieved = engine.search(query, top_k=depth)
+        retrieved = engine.search(query, top_k=depth, **({} if mode is None else {"mode": mode}))
         latency_ms = round((perf_counter() - started) * 1000.0, 3)
 
         first_hit_rank = None
@@ -214,7 +220,8 @@ def run_retrieval_eval(
         "mrr": mrr,
         "mean_result_tokens": round(sum(item["result_tokens"] for item in results) / total, 1),
         "mean_latency_ms": round(sum(item["latency_ms"] for item in results) / total, 3),
-        "embedding_requests": total,
+        "mode": mode or getattr(engine, "search_mode", "semantic"),
+        "embedding_requests": 0 if (mode or getattr(engine, "search_mode", "semantic")) == "keyword" else total,
         "llm_requests": 0,
         "missed_queries": [item["query"] for item in results if item["first_hit_rank"] is None],
         "thresholds": {"min_hit_rate": thresholds.min_hit_rate, "min_mrr": thresholds.min_mrr},
@@ -235,6 +242,12 @@ def _load_engine_factory(path: str):
 
 
 def _run_cli(argv: list[str] | None = None) -> int:
+    # Subcommands that live in their own modules (#151): "agent ..." and "generate ...".
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    if arguments and arguments[0] in ("agent", "generate"):
+        module = importlib.import_module(".agent_eval" if arguments[0] == "agent" else ".eval_generation", __package__)
+        return module._run_cli(arguments[1:])
+
     parser = argparse.ArgumentParser(description="Run ragsearch evaluation regression gates")
     parser.add_argument(
         "--engine-factory",
@@ -256,6 +269,11 @@ def _run_cli(argv: list[str] | None = None) -> int:
         "--min-hit-rate", type=float, default=0.0, help="With --retrieval: minimum hit rate at the largest k (0-1)"
     )
     parser.add_argument("--min-mrr", type=float, default=0.0, help="With --retrieval: minimum MRR (0-1)")
+    parser.add_argument(
+        "--mode",
+        choices=["semantic", "keyword", "hybrid"],
+        help="With --retrieval: search mode to measure (default: the engine's own search_mode)",
+    )
     args = parser.parse_args(argv)
 
     cases = load_cases(Path(args.cases))
@@ -270,6 +288,7 @@ def _run_cli(argv: list[str] | None = None) -> int:
             cases,
             RetrievalThresholds(min_hit_rate=args.min_hit_rate, min_mrr=args.min_mrr),
             k_values=k_values,
+            mode=args.mode,
         )
         if args.summary_only:
             rates = " ".join(f"hit_rate@{k}={rate}" for k, rate in summary["hit_rate"].items())

@@ -8,7 +8,90 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0]
+
+"Agent tools": an LLM agent can use a ragsearch index as tools. Highlights: `engine.as_tools()` gives
+`search`, `get_record`, `describe_index` and `grep` in Anthropic and OpenAI formats, with result caps,
+session budgets and usage tracking; search is semantic, keyword (BM25) or hybrid, and flags weak
+results; an opt-in read-only SQL tool filters and aggregates tables; `ragsearch-mcp` serves the same
+tools to MCP clients; `setup(..., llm_provider=None)` builds a search-only engine with no LLM key;
+retrieval can be evaluated without LLM calls and agents can be evaluated against a real or scripted
+model; numeric table columns are indexed; documents are indexed by their text only.
+
 ### Added
+
+- **Hybrid and keyword search.** `search(query, top_k, mode=...)` accepts `"semantic"` (the default,
+  unchanged), `"keyword"` (BM25 over the indexed text, no embedding request) and `"hybrid"`
+  (reciprocal rank fusion, k=60, of both rankings). Exact identifiers and names such as `CLM-1003`
+  are now found. `setup(..., search_mode=...)` sets the engine's default, which `answer()` also
+  uses. Keyword and hybrid results carry `matched_by` and `keyword_score` / `fusion_score`;
+  `similarity` remains the cosine similarity. The keyword index (`ragsearch.lexical.BM25Index`) is
+  pure Python, built in memory at `setup()`, and adds no dependency. The agent toolkit's `search`
+  tool gains a `mode` argument and defaults to hybrid (`as_tools(search_mode=...)`), reports
+  `matched_by` per hit, and flags results that look weak (`weak_results`, `weak_reason` and a hint)
+  without an LLM call; `weak_similarity_threshold` and `weak_similarity_spread` tune or disable the
+  rule. `run_retrieval_eval(..., mode=...)` and the evaluation CLI's `--mode` compare modes on the
+  same cases, and `ragsearch-mcp --search-mode` sets the served tool's default. See
+  `docs/agent-tools.md` and ADR-0013.
+  ([#150](https://github.com/mrutunjay-kinagi/ragsearch/issues/150))
+
+- **Agent evaluation harness.** `ragsearch.agent_eval.run_agent_eval(target, tasks, model, ...)` runs
+  each task through a model in a tool loop over the agent toolkit and reports the task success
+  rate, mean turns and tool calls, tool error rate, tokens as reported by the provider, and an
+  estimated cost from prices you pass per million tokens. A task is a `question` with any of
+  `expected_text`, `expected_record_ids`, `expected_tools`, `forbidden_tools` and `max_tool_calls`.
+  `AnthropicMessagesModel` and `OpenAIChatCompletionsModel` run a real model (the SDK is imported
+  only when used, the key comes from an environment variable, and you name the model);
+  `ScriptedModel` replays fixed tool calls offline. A provider run does not start without
+  `max_cost_usd` or `max_total_tokens` (or `allow_unguarded=True`); the limit is checked before
+  every model request and a stopped run is reported as stopped. CLI:
+  `python -m ragsearch.agent_eval` (also `python -m ragsearch.evaluation agent`), with thresholds
+  and exit codes for CI. No new dependencies, no shipped model ids or prices. The provider adapters
+  are tested against stand-in clients only. See
+  [Evaluating an agent that uses ragsearch](./docs/agent-evaluation.md) and ADR-0014.
+  ([#151](https://github.com/mrutunjay-kinagi/ragsearch/issues/151))
+
+- **Synthetic evaluation cases.** `ragsearch.eval_generation.generate_eval_cases(engine,
+  llm_client=None, n=20, seed=0)` samples records across the index, asks an LLM for a question and
+  a short answer for each, and returns cases that `run_retrieval_eval` and `run_agent_eval` read.
+  LLM requests are capped and counted; unusable replies are skipped and counted by reason. CLI:
+  `python -m ragsearch.eval_generation --output cases.json` (also
+  `python -m ragsearch.evaluation generate`). Synthetic questions are easier than real ones and
+  need review by a person.
+  ([#151](https://github.com/mrutunjay-kinagi/ragsearch/issues/151))
+
+- **Agent toolkit: a `grep` tool for exact-match lookups.** `engine.as_tools()` now also offers
+  `grep(pattern, field, ignore_case, regex, max_matches)`, which finds the records containing an
+  exact string (an identifier, a code, a name, a phrase) that semantic search ranks poorly. It
+  scans the indexed records, makes no embedding or LLM request, and returns matches in record
+  order with `record_id`, the field and a short snippet, plus `total_matches` and `omitted`. It
+  obeys the per-call token cap and the session budgets. Matching is literal by default; regex mode
+  rejects patterns that can backtrack catastrophically and stops after 2 seconds. It is on by
+  default and served by `ragsearch-mcp`; turn it off with `as_tools(include_grep=False)` or
+  `ragsearch-mcp --no-grep`. Code that asserts the exact tool list now sees four tools. See
+  [Exact-match lookups with grep](./docs/agent-tools.md#exact-match-lookups-with-grep).
+  ([#152](https://github.com/mrutunjay-kinagi/ragsearch/issues/152))
+
+- **`llms.txt`: a documentation index for coding agents.** The repository root now has an
+  `llms.txt` in the [llmstxt.org](https://llmstxt.org) format: a summary of the library, then
+  links to the Markdown source of each guide, example and ADR with a one-line description. The
+  Sphinx build copies it to the root of the documentation site (`html_extra_path`). A test checks
+  that every link into the repository points to a file that exists and that every guide is listed.
+  ([#153](https://github.com/mrutunjay-kinagi/ragsearch/issues/153))
+
+- **Read-only SQL tool for agents: filter, count and aggregate over a table.**
+  `pip install 'ragsearch[sql]'` (DuckDB) and `engine.as_tools(include_sql=True)` add a
+  `query_table(sql)` tool for CSV, JSON and Parquet engines; `ragsearch-mcp --sql` serves it over
+  MCP. The table is named `data`, and the tool description gives the model its columns and types.
+  Only one `SELECT` over that table is accepted. Each query runs in its own in-memory DuckDB
+  database with external access and the local file system disabled, no extension loading, a locked
+  configuration, a row limit (`sql_max_rows`, 1000), a timeout (`sql_timeout_seconds`, 10) and a
+  memory limit; the DataFrame is never modified. Results are JSON rows that fit
+  `max_result_tokens`, with `rows_returned`, `rows_total` and `truncated`; SQL errors come back as
+  `invalid_arguments` with DuckDB's message. `ragsearch.sql.run_readonly_query(data, sql)` runs a
+  query from Python with the same protections. The base install is unchanged. See
+  `docs/agent-tools.md` and ADR-0009.
+  ([#148](https://github.com/mrutunjay-kinagi/ragsearch/issues/148))
 
 - **MCP server.** `pip install 'ragsearch[mcp]'` adds the `ragsearch-mcp` command, which indexes a
   file and serves the agent toolkit's tools (`search`, `get_record`, `describe_index`, and `answer`

@@ -31,7 +31,20 @@ from typing import Any, Callable, Dict, List, Optional
 
 import pandas as pd
 
+from . import _grep
 from .engine import CHARS_PER_TOKEN, RagSearchEngine, estimate_tokens
+from .lexical import RRF_K, SEARCH_MODES, tokenize, validate_search_mode
+from .errors import MissingOptionalDependencyError
+from .sql import (
+    DEFAULT_MAX_ROWS,
+    DEFAULT_TIMEOUT_SECONDS,
+    SqlQueryError,
+    check_limits,
+    describe_table,
+    reserved_words,
+    run_readonly_query,
+)
+from .sql import TABLE_NAME as SQL_TABLE_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +60,36 @@ MIN_RESULT_TOKENS = 200
 _ENVELOPE_CHARS = 300
 DEFAULT_MAX_RESULT_TOKENS = 2000
 DEFAULT_MAX_TOP_K = 20
+# Weak-result signal of the search tool (#150). Both values are cosine similarities, so they depend
+# on the embedding model; see RagSearchToolkit and docs/agent-tools.md before relying on them.
+DEFAULT_WEAK_SIMILARITY_THRESHOLD = 0.3
+DEFAULT_WEAK_SIMILARITY_SPREAD = 0.02
+# String arguments that are used exactly as sent; the others have surrounding whitespace removed.
+_VERBATIM_ARGUMENTS = frozenset({"pattern"})
+_WEAK_HINTS = {
+    "no_keyword_match": (
+        "No record contains these words (keyword mode matches whole words). Try other words, use "
+        "mode='hybrid' to search by meaning, or conclude that the data does not contain this."
+    ),
+    "only_common_words": (
+        "Every query word that is in the data appears in more than half of the records, so keyword mode "
+        "cannot rank by it and returned nothing. The words ARE in the data. Add a more specific word, "
+        "use mode='hybrid', or use grep to list the records that contain an exact string."
+    ),
+    "no_results": "The search returned nothing. Rephrase the query, or conclude that the data does not contain this.",
+    "no_keyword_overlap_low_similarity": (
+        "These results may be irrelevant: none contains a query word and the similarity is low. Rephrase, "
+        "use mode='keyword' for an exact name or id, or conclude that the data does not contain this."
+    ),
+    "no_keyword_overlap_flat_similarity": (
+        "These results may be irrelevant: none contains a query word and none stands out by similarity. Rephrase, "
+        "use mode='keyword' for an exact name or id, or conclude that the data does not contain this."
+    ),
+}
+
+# grep: matches returned when the model does not say, and the most it may ask for.
+DEFAULT_GREP_MATCHES = 20
+MAX_GREP_MATCHES = 100
 
 
 @dataclass(frozen=True)
@@ -108,6 +151,11 @@ def _column_type(dtype: Any) -> str:
 def _file_name(path: str) -> str:
     """The last component of a POSIX or Windows path."""
     return PureWindowsPath(path).name if "\\" in path else PurePath(path).name
+
+
+def _quote_identifier(name: str) -> str:
+    """``name`` as a double-quoted SQL identifier."""
+    return '"' + name.replace('"', '""') + '"'
 
 
 def _field(item: Any, name: str) -> Any:
@@ -182,6 +230,8 @@ class RagSearchToolkit:
             model knows when to use them. Defaults to the file name, size and columns.
         include_answer: Also offer an ``answer`` tool that runs the engine's own LLM. Off by default:
             an agent normally reads the sources and writes the answer itself.
+        include_grep: Offer the ``grep`` tool, which finds records containing an exact string or
+            regular expression. On by default: it makes no embedding or LLM request.
         full_source_paths: Report each passage's source as the full path given to ``setup()``. Off by
             default: results then carry only the file name, which keeps local directory names out of
             the model's context and saves tokens.
@@ -190,6 +240,25 @@ class RagSearchToolkit:
         max_calls: Optional cap on tool calls per session. ``None`` means no cap.
         max_total_result_tokens: Optional cap on the estimated tokens returned per session.
         max_call_log: How many per-call records ``call_log`` keeps.
+        search_mode: The ``search`` tool's default ``mode``: ``"hybrid"`` (default), ``"semantic"`` or
+            ``"keyword"``. The model can pass another mode per call. Independent of the engine's own
+            ``search_mode``, which ``engine.search()`` and the ``answer`` tool use.
+        weak_similarity_threshold: The search tool flags its results as weak (``weak_results``, with
+            a ``weak_reason`` and a hint) when no returned result contains a query word and the best
+            cosine similarity is below this value (default 0.3). ``None`` switches this rule off.
+        weak_similarity_spread: Results are also flagged when no returned result contains a query
+            word, at least three were returned, and their similarities differ by less than this
+            (default 0.02): nothing stands out. ``None`` switches this rule off.
+        include_sql: Also offer a ``query_table`` tool that runs one read-only SQL SELECT over the
+            table (filter, count, sort, aggregate). Tables only; needs ``pip install 'ragsearch[sql]'``.
+            Off by default. See ``ragsearch.sql`` for how queries are checked and contained.
+        sql_max_rows: Most rows one SQL query may produce before the result is cut (default 1000).
+        sql_timeout_seconds: Wall-clock limit of one SQL query (default 10).
+
+    The weak-result signal is a heuristic and makes no LLM call. Cosine similarity ranges differ
+    between embedding models (some rarely score below 0.7), so tune or disable the two values for
+    your model; ``docs/agent-tools.md`` lists the limits. A keyword search that matches nothing is
+    always flagged.
 
     A session runs from construction, or from the last ``reset_usage()``.
     """
@@ -201,12 +270,19 @@ class RagSearchToolkit:
         name_prefix: str = "",
         corpus_description: Optional[str] = None,
         include_answer: bool = False,
+        include_grep: bool = True,
         full_source_paths: bool = False,
         max_result_tokens: int = DEFAULT_MAX_RESULT_TOKENS,
         max_top_k: int = DEFAULT_MAX_TOP_K,
         max_calls: Optional[int] = None,
         max_total_result_tokens: Optional[int] = None,
         max_call_log: int = 1000,
+        search_mode: Optional[str] = None,
+        weak_similarity_threshold: Optional[float] = DEFAULT_WEAK_SIMILARITY_THRESHOLD,
+        weak_similarity_spread: Optional[float] = DEFAULT_WEAK_SIMILARITY_SPREAD,
+        include_sql: bool = False,
+        sql_max_rows: int = DEFAULT_MAX_ROWS,
+        sql_timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     ):
         if getattr(engine, "vector_db", None) is None:
             raise ValueError(
@@ -225,18 +301,39 @@ class RagSearchToolkit:
                 raise ValueError(f"{label} must be a positive integer or None")
         if isinstance(max_call_log, bool) or not isinstance(max_call_log, int) or max_call_log < 0:
             raise ValueError("max_call_log must be an integer >= 0")
+        # Keyword and hybrid search need the engine's BM25 index; an engine without one is semantic only.
+        has_keyword_index = getattr(engine, "lexical_index", None) is not None
+        if search_mode is None:
+            search_mode = "hybrid" if has_keyword_index else "semantic"
+        elif validate_search_mode(search_mode) != "semantic" and not has_keyword_index:
+            raise ValueError(f"search_mode={search_mode!r} needs an engine with a keyword index (lexical_index).")
+        for label, limit in (
+            ("weak_similarity_threshold", weak_similarity_threshold),
+            ("weak_similarity_spread", weak_similarity_spread),
+        ):
+            if limit is not None and (isinstance(limit, bool) or not isinstance(limit, (int, float))):
+                raise ValueError(f"{label} must be a number or None")
 
         self.engine = engine
         self.name_prefix = name_prefix
         self.include_answer = include_answer
+        self.include_grep = bool(include_grep)
         self.full_source_paths = full_source_paths
         self.max_result_tokens = max_result_tokens
         self.max_top_k = max_top_k
         self.max_calls = max_calls
         self.max_total_result_tokens = max_total_result_tokens
         self.max_call_log = max_call_log
+        self.search_mode = search_mode
+        self.search_modes = list(SEARCH_MODES) if has_keyword_index else ["semantic"]
+        self.weak_similarity_threshold = weak_similarity_threshold
+        self.weak_similarity_spread = weak_similarity_spread
         self.kind = "document" if _DOCUMENT_COLUMNS <= set(engine.data.columns) else "table"
         self.corpus_description = (corpus_description or self._default_corpus_description()).strip()
+        self.include_sql = bool(include_sql)
+        self.sql_max_rows = sql_max_rows
+        self.sql_timeout_seconds = sql_timeout_seconds
+        self._sql_columns = self._prepare_sql() if self.include_sql else []
 
         self._specs = self._build_specs()
         for spec in self._specs:
@@ -292,23 +389,33 @@ class RagSearchToolkit:
         specs = [
             ToolSpec(
                 name=search_name,
-                description=(
-                    f"Semantic search over {self.corpus_description}. Returns the most relevant {unit}, "
-                    "best first, each with a record_id and a similarity score (higher is closer). "
-                    "Write the query as a natural-language question or description, not keywords. "
-                    f"Results that do not fit the size limit are counted in 'omitted'; use {record_name} "
-                    "to read a record in full."
-                ),
+                description=self._search_description(unit, record_name),
                 input_schema={
                     "type": "object",
                     "properties": {
-                        "query": {"type": "string", "description": "What to look for, in natural language."},
+                        "query": {
+                            "type": "string",
+                            "description": "What to look for: a question or description, or the exact "
+                            "words, name or identifier to find.",
+                        },
                         "top_k": {
                             "type": "integer",
                             "minimum": 1,
                             "maximum": self.max_top_k,
                             "default": 5,
                             "description": f"How many results to return (1-{self.max_top_k}, default 5).",
+                        },
+                        "mode": {
+                            "type": "string",
+                            "enum": list(self.search_modes),
+                            "default": self.search_mode,
+                            "description": (
+                                f"How to match (default {self.search_mode}): 'hybrid' = meaning "
+                                "and exact words together; 'keyword' = exact words only, for identifiers, "
+                                "codes, numbers and names; 'semantic' = meaning only."
+                                if len(self.search_modes) > 1
+                                else "How to match. This index offers 'semantic' only: by meaning."
+                            ),
                         },
                     },
                     "required": ["query"],
@@ -358,6 +465,8 @@ class RagSearchToolkit:
                 handler=self._describe_index,
             ),
         ]
+        if self.include_grep:
+            specs.append(self._grep_spec())
         if self.include_answer:
             specs.append(
                 ToolSpec(
@@ -385,7 +494,34 @@ class RagSearchToolkit:
                     handler=self._answer,
                 )
             )
+        if self.include_sql:
+            specs.append(self._sql_spec())
         return specs
+
+    def _search_description(self, unit: str, record_name: str) -> str:
+        """The search tool's description: what it returns and when to use each mode."""
+        ending = (
+            "If the result has 'weak_results', follow its hint. "
+            f"Results that do not fit the size limit are counted in 'omitted'; use {record_name} "
+            "to read a record in full."
+        )
+        if len(self.search_modes) == 1:
+            return (
+                f"Semantic search over {self.corpus_description}. Returns the most relevant {unit}, "
+                "best first, each with a record_id and a similarity score (higher is closer). "
+                "Write the query as a natural-language question or description, not keywords. " + ending
+            )
+        return (
+            f"Search {self.corpus_description}. Returns the most relevant {unit}, best first, each with a "
+            "record_id, a score and matched_by (how it matched: 'semantic' = by meaning, 'keyword' = it "
+            f"contains query words, or both). The default mode is '{self.search_mode}'. "
+            "mode='hybrid' combines meaning and exact words and suits most queries. "
+            "Use mode='keyword' when the query is an exact identifier, code, number or name (for example "
+            f"an id such as 'CLM-1003'): it matches whole words, returns only {unit} that contain them, and "
+            "returns nothing if none does. "
+            "Use mode='semantic' for a question or description whose wording may differ from the data. "
+            "Scores are comparable only within one result list. " + ending
+        )
 
     # --- Dispatch ---------------------------------------------------------------------------------
 
@@ -400,11 +536,13 @@ class RagSearchToolkit:
         self._call_usage = {}
         counted = False
         try:
+            if not isinstance(name, str):
+                name = str(name)[:80]
             spec = self._by_name.get(name)
             if spec is None:
                 raise _ToolError(
                     "unknown_tool",
-                    f"There is no tool named {name!r}.",
+                    f"There is no tool named {name[:80]!r}.",
                     f"Available tools: {', '.join(self._by_name)}.",
                 )
             self._call_budget_chars = self._claim_budget()
@@ -536,7 +674,16 @@ class RagSearchToolkit:
                     raise _ToolError(
                         "invalid_arguments", f"'{key}' must be a non-empty string.", schema.get("description", "")
                     )
-                value = value.strip()
+                if key not in _VERBATIM_ARGUMENTS:
+                    value = value.strip()
+                if "enum" in schema:
+                    if value.lower() not in schema["enum"]:
+                        raise _ToolError(
+                            "invalid_arguments",
+                            f"'{key}' must be one of: {', '.join(schema['enum'])}; got {value!r}.",
+                            schema.get("description", ""),
+                        )
+                    value = value.lower()
             elif schema["type"] == "integer":
                 if isinstance(value, str) and re.fullmatch(r"\s*-?\d+\s*", value):
                     value = int(value)
@@ -595,20 +742,32 @@ class RagSearchToolkit:
             neighbours["next_record_id"] = record_id + 1
         return neighbours
 
-    def _search(self, query: str, top_k: int = 5) -> Dict[str, Any]:
+    def _search(self, query: str, top_k: int = 5, mode: Optional[str] = None) -> Dict[str, Any]:
         top_k = min(top_k, self.max_top_k)
-        self._call_usage = {"embedding_requests": 1, "embedding_input_tokens": estimate_tokens(query)}
-        results = self.engine.search(query, top_k=top_k)
+        mode = mode or self.search_mode
+        if mode != "keyword":  # keyword search reads the in-memory index: no embedding request
+            self._call_usage = {"embedding_requests": 1, "embedding_input_tokens": estimate_tokens(query)}
+        results = self.engine.search(query, top_k=top_k, mode=mode)
 
-        budget = self._call_budget_chars - _ENVELOPE_CHARS
-        items: List[Dict[str, Any]] = []
+        response: Dict[str, Any] = {"mode": mode, "results": []}
+        weak_hint = ""
+        weak_reason = self._weak_reason(query, mode, results)
+        if weak_reason:
+            response["weak_results"] = True
+            response["weak_reason"] = weak_reason
+            weak_hint = _WEAK_HINTS[weak_reason]
+
+        # What is left for the records once the envelope, the flags and the hints are paid for.
+        budget = self._call_budget_chars - _ENVELOPE_CHARS - len(_dumps(response)) - len(weak_hint)
+        items: List[Dict[str, Any]] = response["results"]
         used = 0
         any_truncated = False
         for result in results:
             record = self._record(int(result["citation"]["record_id"]))
             item = {
                 "record_id": record.pop("record_id"),
-                "score": round(float(result["similarity"]), 4),
+                "score": self._result_score(result, mode),
+                "matched_by": list(result.get("matched_by") or [mode]),
                 **record,
             }
             size = len(_dumps(item)) + 1
@@ -620,10 +779,9 @@ class RagSearchToolkit:
             items.append(item)
             used += size
 
-        response: Dict[str, Any] = {"results": items}
         omitted = len(results) - len(items)
         record_tool = f"{self.name_prefix}get_record"
-        hints = []
+        hints = [weak_hint] if weak_hint else []
         if omitted:
             response["omitted"] = omitted
             hints.append(
@@ -638,6 +796,66 @@ class RagSearchToolkit:
         if hints:
             response["hint"] = " ".join(hints)
         return response
+
+    @staticmethod
+    def _result_score(result: Dict[str, Any], mode: str) -> float:
+        """The score that ordered ``result``: cosine similarity, BM25 score, or the fused rank score.
+
+        The fused (RRF) score is scaled so that 1.0 means "ranked first by both the semantic and the
+        keyword ranking" and 0.5 "ranked first by one of them only"; the raw value tops out at 0.033.
+        """
+        if mode == "hybrid" and result.get("fusion_score") is not None:
+            return round(float(result["fusion_score"]) * (RRF_K + 1) / 2.0, 4)
+        if mode == "keyword" and result.get("keyword_score") is not None:
+            return round(float(result["keyword_score"]), 4)
+        return round(float(result.get("similarity") or 0.0), 4)
+
+    def _weak_reason(self, query: str, mode: str, results: List[Dict[str, Any]]) -> str:
+        """Why ``results`` look weak, or "" when they do not. Makes no embedding or LLM request.
+
+        - Nothing returned: in keyword mode ``no_keyword_match``, or ``only_common_words`` when the
+          query's words are in the data but each in more than half of the records, which keyword
+          ranking ignores; ``no_results`` in the other modes.
+        - Semantic and hybrid: no returned record contains a query word (per the engine's keyword
+          index; a word found in more than half of the records counts only when every query word
+          is in the data), and either the best
+          cosine similarity is below ``weak_similarity_threshold`` or, with three or more results,
+          the similarities differ by less than ``weak_similarity_spread``.
+
+        A keyword-mode result always contains a query word, so it is never flagged.
+        """
+        index = getattr(self.engine, "lexical_index", None)
+        if not results:
+            if mode != "keyword":
+                return "no_results"
+            # Words that are in the data but in too many records to rank by are not "no match".
+            if index is not None and index.query_terms(query, include_common=True):
+                return "only_common_words"
+            return "no_keyword_match"
+        if mode == "keyword" or index is None:
+            return ""
+        record_ids = [int(result["citation"]["record_id"]) for result in results]
+        if index.matching(query, record_ids):
+            return ""
+        # Words in more than half of the records say little, so they do not count as overlap, unless
+        # the query has nothing else: when every query word is in the data and the results contain
+        # them, there is no sign of a miss ('water damage' in a table of water damage claims).
+        words = set(tokenize(query))
+        if (
+            words
+            and len(index.query_terms(query, include_common=True)) == len(words)
+            and index.matching(query, record_ids, include_common=True)
+        ):
+            return ""
+        similarities = [float(result["similarity"]) for result in results if result.get("similarity") is not None]
+        if not similarities:
+            return ""
+        threshold, spread = self.weak_similarity_threshold, self.weak_similarity_spread
+        if threshold is not None and max(similarities) < threshold:
+            return "no_keyword_overlap_low_similarity"
+        if spread is not None and len(similarities) >= 3 and max(similarities) - min(similarities) < spread:
+            return "no_keyword_overlap_flat_similarity"
+        return ""
 
     def _check_record_id(self, record_id: int) -> None:
         total = len(self.engine.index_data)
@@ -696,6 +914,206 @@ class RagSearchToolkit:
                 return response
             cap = int(cap * 0.8)
 
+    def _grep_spec(self) -> ToolSpec:
+        prefix = self.name_prefix
+        unit = "passages" if self.kind == "document" else "rows"
+        if self.kind == "document":
+            field_help = "Optional. Only 'text', the passage text, can be searched; it is the default."
+        else:
+            field_help = (
+                f"Optional. Search only this column (names are listed by {prefix}describe_index). "
+                "Default: every column."
+            )
+        return ToolSpec(
+            name=f"{prefix}grep",
+            description=(
+                f"Find every one of the {unit} of {self.corpus_description} that contains an exact string. "
+                f"Use it when {prefix}search is the wrong fit: for part of a word or identifier (such as "
+                "'CLM-10'), an exact multi-word phrase, a pattern, a value in one named column, or when you "
+                f"need all occurrences and their count. For a whole identifier, name or topic, {prefix}search "
+                "is better: it ranks results, and its keyword mode matches whole words. The pattern is a literal "
+                "substring, case-insensitive, unless you set 'regex'. Returns matches in record order, each "
+                "with record_id, the field that matched and a short snippet around the first occurrence, plus "
+                f"total_matches; read a whole record with {prefix}get_record. "
+                + (
+                    "Each passage is searched on its own, so a phrase that runs from one passage into the "
+                    "next is not found: on no match, try a shorter part of the phrase before concluding "
+                    "that it is absent."
+                    if self.kind == "document"
+                    else "No match means the string is not in the data."
+                )
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "description": (
+                            "The exact text to find, or a regular expression when 'regex' is true. "
+                            f"At most {_grep.MAX_PATTERN_CHARS} characters."
+                        ),
+                    },
+                    "field": {"type": "string", "description": field_help},
+                    "ignore_case": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Match upper and lower case alike (default true).",
+                    },
+                    "regex": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": (
+                            "Treat 'pattern' as a Python regular expression (default false: literal text). "
+                            "Keep it simple: backreferences, quantifiers or alternations inside a repeated "
+                            "group such as (a+)+, and more than two open-ended quantifiers (*, +) are "
+                            f"rejected, and a match longer than {_grep.REGEX_OVERLAP_CHARS} characters can be missed."
+                        ),
+                    },
+                    "max_matches": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": MAX_GREP_MATCHES,
+                        "default": DEFAULT_GREP_MATCHES,
+                        "description": (
+                            f"How many matches to return (1-{MAX_GREP_MATCHES}, default {DEFAULT_GREP_MATCHES})."
+                        ),
+                    },
+                },
+                "required": ["pattern"],
+                "additionalProperties": False,
+            },
+            handler=self._grep,
+        )
+
+    @staticmethod
+    def _flag(name: str, value: Any) -> bool:
+        """A boolean argument; models sometimes send it as the string 'true' or 'false'."""
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            return value.strip().lower() == "true"
+        if not isinstance(value, bool):
+            raise _ToolError("invalid_arguments", f"'{name}' must be true or false.")
+        return value
+
+    @staticmethod
+    def _grep_text(value: Any) -> Optional[str]:
+        """A stored value as the text grep scans: strings as they are, other values as their JSON text."""
+        if isinstance(value, str):
+            return value
+        value = json_safe(value)
+        if value is None or isinstance(value, str):
+            return value
+        return _dumps(value)
+
+    def _grep_fields(self) -> List[Any]:
+        """The searchable values, as ``(field name, one value per indexed record)`` pairs."""
+        frame = self.engine.index_data
+        if self.kind == "document":
+            chunked = "chunk_index" in frame.columns
+            texts = frame["text"].tolist() if "text" in frame.columns else [None] * len(frame)
+            chunks = frame["combined_text"].tolist() if "combined_text" in frame.columns else [None] * len(frame)
+            rows = (
+                {"chunk_index": 0, "combined_text": chunk, "text": text} if chunked
+                else {"combined_text": chunk, "text": text}
+                for chunk, text in zip(chunks, texts)
+            )
+            return [("text", [RagSearchEngine._result_text(row) for row in rows])]
+        return [(str(column), frame[column].tolist()) for column in frame.columns if column not in _INTERNAL_COLUMNS]
+
+    def _grep(
+        self,
+        pattern: str,
+        field: Optional[str] = None,
+        ignore_case: bool = True,
+        regex: bool = False,
+        max_matches: int = DEFAULT_GREP_MATCHES,
+    ) -> Dict[str, Any]:
+        ignore_case = self._flag("ignore_case", ignore_case)
+        regex = self._flag("regex", regex)
+        max_matches = min(max_matches, MAX_GREP_MATCHES)
+        try:
+            compiled = _grep.compile_pattern(pattern, regex=regex, ignore_case=ignore_case)
+        except _grep.PatternError as error:
+            raise _ToolError("invalid_arguments", error.message, error.hint) from error
+
+        fields = self._grep_fields()
+        if field is not None:
+            names = [name for name, _ in fields]
+            fields = [entry for entry in fields if entry[0] == field]
+            if not fields:
+                shown = ", ".join(names[:40]) + (", ..." if len(names) > 40 else "")
+                if len(shown) > 600:
+                    shown = shown[:600] + "..."
+                raise _ToolError(
+                    "invalid_arguments",
+                    f"There is no field named '{field[:80]}' to search.",
+                    f"Fields that can be searched: {shown or 'none'}.",
+                )
+
+        frame = self.engine.index_data
+        record_ids: Any = range(len(frame))
+        if self.kind == "table" and "chunk_index" in frame.columns:
+            # A chunked row repeats its columns in every chunk; report it once, at its first chunk.
+            record_ids = [index for index, chunk in enumerate(frame["chunk_index"].tolist()) if chunk == 0]
+
+        budget = self._call_budget_chars - _ENVELOPE_CHARS
+        deadline = perf_counter() + _grep.REGEX_SECONDS if regex else None
+        matches: List[Dict[str, Any]] = []
+        used = total = records_matched = 0
+        full = False
+        try:
+            for record_id in record_ids:
+                matched = False
+                for name, values in fields:
+                    value = values[record_id]
+                    text = self._grep_text(value)
+                    found = _grep.first_match(compiled, text, windowed=regex, deadline=deadline) if text else None
+                    if found is None:
+                        continue
+                    total += 1
+                    matched = True
+                    if full or len(matches) >= max_matches:
+                        continue
+                    start, end, occurrences = found
+                    entry: Dict[str, Any] = {
+                        "record_id": int(record_id),
+                        "field": name,
+                        "snippet": _grep.snippet(text, start, end),
+                    }
+                    if isinstance(value, str):  # a position get_record(record_id, field, offset) can read from
+                        entry["offset"] = start
+                    if occurrences > 1:
+                        entry["occurrences"] = occurrences
+                    while not matches and entry["snippet"] and len(_dumps(entry)) + 1 > budget:
+                        entry["snippet"] = entry["snippet"][: len(entry["snippet"]) // 2]
+                    size = len(_dumps(entry)) + 1
+                    if used + size > budget:
+                        full = True  # keep counting, so the model learns how many matches there are
+                        continue
+                    matches.append(entry)
+                    used += size
+                records_matched += 1 if matched else 0
+        except _grep.PatternError as error:  # the regex deadline
+            raise _ToolError("invalid_arguments", error.message, error.hint) from error
+
+        response: Dict[str, Any] = {"matches": matches, "total_matches": total, "records_matched": records_matched}
+        if not total:
+            response["hint"] = (
+                f"Nothing contains this {'regular expression' if regex else 'exact text'}. Try a shorter or "
+                f"differently spelled pattern, or use {self.name_prefix}search to search by meaning."
+                + (
+                    " A phrase that runs from one passage into the next is not found; try part of it."
+                    if self.kind == "document"
+                    else ""
+                )
+            )
+        elif total > len(matches):
+            response["omitted"] = total - len(matches)
+            response["hint"] = (
+                f"{total - len(matches)} more match(es) are not shown. Make the pattern more specific or "
+                "pass 'field' to see fewer."
+            )
+        return response
+
     def _describe_index(self) -> Dict[str, Any]:
         engine = self.engine
         description: Dict[str, Any] = {
@@ -727,9 +1145,10 @@ class RagSearchToolkit:
         payload = self.engine.answer(query, top_k=top_k)
         answer_text = str(payload.get("answer", ""))
         prompt = RagSearchEngine._build_answer_prompt(query, [], context=payload.get("context", ""))
+        embeds = getattr(self.engine, "search_mode", "semantic") != "keyword"
         self._call_usage = {
-            "embedding_requests": 1,
-            "embedding_input_tokens": estimate_tokens(query),
+            "embedding_requests": 1 if embeds else 0,
+            "embedding_input_tokens": estimate_tokens(query) if embeds else 0,
             "llm_requests": 1,
             "llm_input_tokens": estimate_tokens(prompt),
             "llm_output_tokens": estimate_tokens(answer_text),
@@ -763,6 +1182,143 @@ class RagSearchToolkit:
                 response["citations_omitted"] = len(citations) - len(response["citations"])
                 break
         return response
+
+    # --- SQL (opt-in, #148) -----------------------------------------------------------------------
+
+    def _prepare_sql(self) -> List[tuple]:
+        """Check that the SQL tool can be offered and return the table's (column, DuckDB type) pairs."""
+        if self.kind != "table":
+            raise ValueError(
+                "include_sql=True needs a table (CSV, JSON or Parquet). This engine indexes a document, "
+                "which has no columns to query."
+            )
+        try:
+            check_limits(self.sql_max_rows, self.sql_timeout_seconds)
+        except ValueError as error:
+            raise ValueError(f"sql_{error}") from error
+        try:
+            columns = describe_table(self.engine.data)
+            self._sql_reserved = reserved_words()
+            return columns
+        except MissingOptionalDependencyError as error:
+            raise ValueError(f"include_sql=True is not available. {error.message}") from error
+        except SqlQueryError as error:
+            raise ValueError(f"include_sql=True is not available for this table. {error.message}") from error
+
+    def _sql_column_list(self, limit: int) -> str:
+        """Column names and types for the model, e.g. ``claim_id VARCHAR, "claim type" VARCHAR``."""
+        reserved = getattr(self, "_sql_reserved", frozenset())
+
+        def written(name: str) -> str:
+            plain = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and name.lower() not in reserved
+            return name if plain else _quote_identifier(name)
+
+        shown = [f"{written(name)} {kind}" for name, kind in self._sql_columns[:limit]]
+        rest = len(self._sql_columns) - len(shown)
+        return ", ".join(shown) + (f", and {rest} more (run DESCRIBE {SQL_TABLE_NAME})" if rest > 0 else "")
+
+    def _sql_spec(self) -> ToolSpec:
+        search_name = f"{self.name_prefix}search"
+        return ToolSpec(
+            name=f"{self.name_prefix}query_table",
+            description=(
+                f"Run one read-only SQL query over {self.corpus_description} to filter, count, sort or "
+                f"aggregate exactly, which {search_name} cannot do. The table is named {SQL_TABLE_NAME} and "
+                f"has {len(self.engine.data)} rows. Columns: {self._sql_column_list(60)}. "
+                "Write a single SELECT in DuckDB SQL; put a column name in double quotes if it has spaces "
+                "or is an SQL keyword, and compare text with ILIKE for case-insensitive matches. Nothing "
+                "else is allowed: no other tables, no files, no changes. Returns 'columns' and 'rows' "
+                f"(at most {self.sql_max_rows} rows, fewer if they do not fit the size limit; "
+                "'truncated' says so), so prefer aggregates and LIMIT over reading many rows. "
+                f"Use {search_name} to find rows by meaning."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "sql": {
+                        "type": "string",
+                        "description": (
+                            f"One SELECT statement over the table {SQL_TABLE_NAME}, e.g. "
+                            f"SELECT count(*) FROM {SQL_TABLE_NAME}."
+                        ),
+                    },
+                },
+                "required": ["sql"],
+                "additionalProperties": False,
+            },
+            handler=self._query_table,
+        )
+
+    def _sql_error_hint(self, kind: str) -> str:
+        if kind in ("timeout", "resources"):
+            return "Make the query cheaper: filter with WHERE, aggregate, and do not join the table with itself."
+        if kind == "rejected":
+            return f"Send one SELECT statement that reads only the table {SQL_TABLE_NAME}."
+        return (
+            f"Correct the SQL (DuckDB dialect) and call again. The table is {SQL_TABLE_NAME}; "
+            f"columns: {self._sql_column_list(30)}."
+        )
+
+    def _query_table(self, sql: str) -> Dict[str, Any]:
+        try:
+            result = run_readonly_query(
+                self.engine.data, sql, max_rows=self.sql_max_rows, timeout_seconds=self.sql_timeout_seconds
+            )
+        except SqlQueryError as error:
+            raise _ToolError("invalid_arguments", error.message, self._sql_error_hint(error.kind)) from error
+
+        budget = self._call_budget_chars - _ENVELOPE_CHARS - len(_dumps(result.columns))
+        if budget <= 0:
+            raise _ToolError(
+                "invalid_arguments",
+                f"The result has {len(result.columns)} columns, which do not fit the size limit.",
+                "Select fewer columns.",
+            )
+        rows: List[List[Any]] = []
+        used = 0
+        values_cut = False
+        for row in result.rows:
+            item = json_safe(list(row))
+            size = len(_dumps(item)) + 1
+            if used + size > budget:
+                if not rows:  # always return the first row, with its long text values shortened to fit
+                    fitted = _fit_to_chars({"fields": {str(index): value for index, value in enumerate(item)}}, budget)
+                    if "fields" in fitted:
+                        rows.append(list(fitted["fields"].values()))
+                        values_cut = True
+                break
+            rows.append(item)
+            used += size
+
+        def response() -> Dict[str, Any]:
+            hints = []
+            if result.truncated:
+                hints.append(
+                    f"The query produces more than {self.sql_max_rows} rows and was cut there. Aggregate "
+                    "(count, sum, avg, GROUP BY) or narrow it with WHERE."
+                )
+            if len(rows) < len(result.rows):
+                hints.append(
+                    f"{len(rows)} of {len(result.rows)} fetched rows fit the size limit. Select fewer columns, "
+                    f"aggregate, or page with ORDER BY ... LIMIT {max(len(rows), 1)} OFFSET n."
+                )
+            if values_cut and rows:
+                hints.append("A long value was cut to fit; shorten values in SQL, e.g. left(column, 200).")
+            payload: Dict[str, Any] = {
+                "columns": result.columns,
+                "rows": rows,
+                "rows_returned": len(rows),
+                # Known only when the query ran to its end, i.e. the row limit was not reached.
+                "rows_total": None if result.truncated else len(result.rows),
+                "truncated": bool(hints),
+            }
+            if hints:
+                payload["hint"] = " ".join(hints)
+            return payload
+
+        while rows and len(_dumps(response())) > self._call_budget_chars:
+            rows.pop()
+        return response()
 
     # --- Usage ------------------------------------------------------------------------------------
 

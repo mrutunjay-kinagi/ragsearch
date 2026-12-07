@@ -5,7 +5,7 @@ MCP server: serve a ragsearch index to MCP clients over stdio (#145).
     COHERE_API_KEY=... ragsearch-mcp ./claims.csv
 
 The server exposes the tools of ``ragsearch.tools.RagSearchToolkit`` (search, get_record,
-describe_index, and answer when an LLM is configured). Tool schemas, the per-call token cap and the
+describe_index, grep, and answer when an LLM is configured). Tool schemas, the per-call token cap and the
 structured errors are the toolkit's; this module only translates between MCP and ``toolkit.call()``.
 
 It is built on version 2 of the ``mcp`` package, an optional extra.
@@ -91,6 +91,9 @@ def build_server(toolkit, name: str = "ragsearch", instructions: Optional[str] =
             f"Search tools over {toolkit.corpus_description}. Use {search_tool} with a natural-language "
             "query; results carry a record_id you can pass to the record tool to read a record in full."
         )
+        grep_tool = f"{toolkit.name_prefix}grep"
+        if toolkit.has_tool(grep_tool):
+            instructions += f" Use {grep_tool} to find an exact string such as an identifier or a phrase."
     return Server(name, instructions=instructions, on_list_tools=on_list_tools, on_call_tool=on_call_tool)
 
 
@@ -169,7 +172,18 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--description", help="One sentence on what the data is, shown to the model")
     parser.add_argument("--max-result-tokens", type=int, help="Cap on estimated tokens per tool result (default 2000)")
     parser.add_argument("--max-top-k", type=int, help="Largest top_k a search may use (default 20)")
+    parser.add_argument(
+        "--search-mode",
+        choices=["semantic", "keyword", "hybrid"],
+        help="Default mode of the search tool (default: hybrid); the model can pass another per call",
+    )
     parser.add_argument("--full-source-paths", action="store_true", help="Report full source paths, not file names")
+    parser.add_argument("--no-grep", action="store_true", help="Do not offer the grep (exact-match) tool")
+    parser.add_argument(
+        "--sql",
+        action="store_true",
+        help="Tables only: also offer query_table, a read-only SQL tool (needs pip install 'ragsearch[sql]')",
+    )
     parser.add_argument("--server-name", default="ragsearch", help="MCP server name (default: ragsearch)")
     parser.add_argument("--verbose", action="store_true", help="Log progress to stderr")
     return parser
@@ -210,11 +224,16 @@ def build_toolkit(args: argparse.Namespace):
         "corpus_description": args.description,
         "include_answer": include_answer,
         "full_source_paths": args.full_source_paths,
+        "include_grep": not args.no_grep,
     }
     if args.max_result_tokens is not None:
         options["max_result_tokens"] = args.max_result_tokens
     if args.max_top_k is not None:
         options["max_top_k"] = args.max_top_k
+    if getattr(args, "search_mode", None) is not None:
+        options["search_mode"] = args.search_mode
+    if args.sql:
+        options["include_sql"] = True
     return engine.as_tools(**options)
 
 

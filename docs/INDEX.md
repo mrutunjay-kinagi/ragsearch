@@ -18,6 +18,7 @@ Complete guide to retrieval-augmented generation with ragsearch.
 | [Cookbook: Dataset Analytics](./cookbook-dataset-analytics.md) | Real-world example with Titanic data | All users |
 | [Using ragsearch as an agent tool](./agent-tools.md) | Tool definitions, agent loops, budgets, usage and errors | Agent builders |
 | [Serving an index over MCP](./mcp-server.md) | The `ragsearch-mcp` command and client configuration | Users of MCP clients |
+| [Evaluating an agent that uses ragsearch](./agent-evaluation.md) | Agent tasks, spending limits, the report, and generating cases with an LLM | Agent builders, QA |
 | [API Reference & Cheat Sheet](./reference-api-cheat-sheet.md) | Complete API contract and schemas | Developers |
 
 ### Troubleshooting & Quality
@@ -37,10 +38,12 @@ Complete guide to retrieval-augmented generation with ragsearch.
 - **Incremental indexing manifest** → [ADR-0006](./adr/ADR-0006-incremental-indexing-manifest.md)
 - **Retrieval quality hooks** → [ADR-0007](./adr/ADR-0007-retrieval-quality-hooks.md)
 - **Observability & evaluation baseline** → [ADR-0008](./adr/ADR-0008-observability-evaluation-baseline.md)
-- **Structured-data aggregation via read-only SQL** (accepted) → [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md)
+- **Structured-data aggregation via read-only SQL** (accepted; implemented for the agent toolkit) → [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md)
 - **Default chunking and answer context budget** (accepted) → [ADR-0010](./adr/ADR-0010-default-chunking-and-context-budget.md)
 - **Agent toolkit** (proposed) → [ADR-0011](./adr/ADR-0011-agent-toolkit.md)
 - **MCP server** (proposed) → [ADR-0012](./adr/ADR-0012-mcp-server.md)
+- **Hybrid search and weak-result signal** (proposed) → [ADR-0013](./adr/ADR-0013-hybrid-search.md)
+- **Agent evaluation** (proposed) → [ADR-0014](./adr/ADR-0014-agent-evaluation.md)
 
 ## Support
 
@@ -59,6 +62,7 @@ docs/
 ├── cookbook-dataset-analytics.md         # End-to-end example
 ├── agent-tools.md                        # Search tools for LLM agents
 ├── mcp-server.md                         # The ragsearch-mcp command
+├── agent-evaluation.md                   # Agent evaluation and generated cases
 ├── reference-api-cheat-sheet.md          # API contracts + examples
 ├── troubleshooting.md                    # Common issues & solutions
 ├── benchmark-interpretation.md           # Metrics & test results
@@ -74,7 +78,9 @@ docs/
 │   ├── ADR-0009-structured-aggregation-readonly-sql.md
 │   ├── ADR-0010-default-chunking-and-context-budget.md
 │   ├── ADR-0011-agent-toolkit.md
-│   └── ADR-0012-mcp-server.md
+│   ├── ADR-0012-mcp-server.md
+│   ├── ADR-0013-hybrid-search.md
+│   └── ADR-0014-agent-evaluation.md
 └── _build/                               # Generated Sphinx docs (HTML)
 ```
 

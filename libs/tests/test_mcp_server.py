@@ -52,7 +52,7 @@ def test_client_lists_the_toolkit_tools_with_descriptions_and_schemas():
 
     assert info.name == "ragsearch"
     assert "the table 'claims.csv'" in instructions
-    assert [tool.name for tool in listed.tools] == ["search", "get_record", "describe_index"]
+    assert [tool.name for tool in listed.tools] == ["search", "get_record", "describe_index", "grep"]
     for tool, spec in zip(listed.tools, toolkit.specs):
         assert tool.description == spec.description
         assert tool.input_schema == spec.input_schema
@@ -74,6 +74,34 @@ def test_client_can_search_and_read_a_record():
     assert _text(search)["results"][0]["fields"]["claim_id"] == "CLM-2"
     assert _text(record)["fields"]["description"] == "Burst water pipe flooded the kitchen."
     assert toolkit.usage["calls"] == 2
+
+
+def test_client_can_grep_for_an_exact_string_without_an_embedding_request():
+    engine = build_engine()
+    toolkit = engine.as_tools(name_prefix="claims_")
+    server = mcp_server.build_server(toolkit)
+
+    def refuse(texts):
+        raise AssertionError("grep must not call the embedding provider")
+
+    engine.embedding_model.embed = refuse
+
+    async def scenario():
+        async with mcp.Client(server) as client:
+            listed = await client.list_tools()
+            found = await client.call_tool("claims_grep", {"pattern": "clm-2"})
+            bad = await client.call_tool("claims_grep", {"pattern": "(a+)+$", "regex": True})
+            return listed, found, bad, client.instructions
+
+    listed, found, bad, instructions = _run(scenario)
+
+    grep_tool = {tool.name: tool for tool in listed.tools}["claims_grep"]
+    assert grep_tool.input_schema["required"] == ["pattern"]
+    assert "when claims_search is the wrong fit" in grep_tool.description
+    assert found.is_error is False
+    assert _text(found)["matches"] == [{"record_id": 1, "field": "claim_id", "snippet": "CLM-2", "offset": 0}]
+    assert bad.is_error is True and _text(bad)["error"]["type"] == "invalid_arguments"
+    assert "claims_grep to find an exact string" in instructions
 
 
 def test_toolkit_errors_are_returned_with_is_error_and_the_error_object():
@@ -161,7 +189,7 @@ def test_command_builds_a_retrieval_only_toolkit_with_the_key_from_the_environme
     (args, kwargs), = setup_calls
     assert args == (csv_path, None)
     assert kwargs["llm_provider"] is None and kwargs["embedding_api_key"] == "cohere-key-from-env"
-    assert [spec.name for spec in toolkit.specs] == ["search", "get_record", "describe_index"]
+    assert [spec.name for spec in toolkit.specs] == ["search", "get_record", "describe_index", "grep"]
     assert toolkit.engine.llm_client is None
 
 
@@ -192,10 +220,21 @@ def test_command_options_reach_setup_and_the_toolkit(setup_calls, csv_path, tmp_
     assert kwargs["embedding_api_key"] == "embed-key"
     assert kwargs["llm_provider"] == "openai" and kwargs["llm_model_name"] == "gpt-4o-mini"
     assert [spec.name for spec in toolkit.specs] == [
-        "claims_search", "claims_get_record", "claims_describe_index", "claims_answer",
+        "claims_search", "claims_get_record", "claims_describe_index", "claims_grep", "claims_answer",
     ]
     assert "insurance claims" in toolkit.specs[0].description
     assert (toolkit.max_result_tokens, toolkit.max_top_k, toolkit.full_source_paths) == (500, 7, True)
+
+
+def test_no_grep_option_removes_the_grep_tool(setup_calls):
+    factory = ["--engine-factory", "libs.tests.mcp_engine_factory.build_engine"]
+
+    without = mcp_server.build_toolkit(_parse(*factory, "--no-grep"))
+    default = mcp_server.build_toolkit(_parse(*factory))
+
+    assert [spec.name for spec in without.specs] == ["search", "get_record", "describe_index"]
+    assert "grep" in [spec.name for spec in default.specs]
+    assert "grep" not in mcp_server.build_server(without).instructions
 
 
 def test_command_serves_an_engine_from_a_factory(setup_calls):
@@ -282,7 +321,7 @@ def test_stdio_round_trip_with_the_command_as_a_subprocess():
     name, listed, search, missing = _run(scenario)
 
     assert name == "claims-index"
-    assert [tool.name for tool in listed.tools] == ["search", "get_record", "describe_index"]
+    assert [tool.name for tool in listed.tools] == ["search", "get_record", "describe_index", "grep"]
     assert _text(search)["results"][0]["fields"]["claim_id"] == "CLM-1"
     assert missing.is_error is True and _text(missing)["error"]["type"] == "not_found"
 
