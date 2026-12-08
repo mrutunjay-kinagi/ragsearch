@@ -1,0 +1,34 @@
+name: Feature request
+description: Something ragsearch cannot do yet, or makes harder than it should be.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [roadmap](https://github.com/mrutunjay-kinagi/ragsearch/blob/master/ROADMAP.md) lists what is planned and what is not.
+
+        Describe the task before the feature: a concrete case moves an item up faster than a feature name.
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: The task, the kind of data (a table, a PDF, several files), and who calls ragsearch (your code, an agent, an MCP client).
+    validations:
+      required: true
+  - type: textarea
+    id: obstacle
+    attributes:
+      label: Where does ragsearch get in the way today?
+      description: What you tried, and what happened. Code is welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like instead?
+      description: Optional. An API sketch, or a description of the result you want.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds you use now
+      description: Optional.
