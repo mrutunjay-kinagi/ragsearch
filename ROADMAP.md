@@ -18,7 +18,7 @@ Two things follow from that:
 
 ## Next: 0.3.1, search quality
 
-Small release, no new surface.
+Small release.
 
 | Item | Issue | State |
 | --- | --- | --- |
@@ -27,13 +27,13 @@ Small release, no new surface.
 | A reranker receives a wider candidate pool than `top_k` | [#116](https://github.com/mrutunjay-kinagi/ragsearch/issues/116) | Done, unreleased |
 | A scanned PDF says it has no text layer and what to do | [#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83) | Done, unreleased |
 | ChromaDB mode is deprecated | [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76) | Done, unreleased |
+| A one-command evaluation report: retrieval scores, unflagged misses and the worst questions on your own data, as a page you can share | none | Done, unreleased |
 
 ## Then: 0.4.0, more than one file
 
 | Item | Issue | State |
 | --- | --- | --- |
 | A folder of documents as one index: `setup()` takes a directory or a list of files, and every result says which file it came from. A design record comes first | not filed yet | Planned |
-| A one-command evaluation report: retrieval scores, weak results and the worst questions on your own data, as a page you can share | not filed yet | Planned |
 | Remove ChromaDB mode, which has never worked | [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76) | Planned |
 | `answer()` sends the whole document when it fits the context limit | [#120](https://github.com/mrutunjay-kinagi/ragsearch/issues/120) | Planned |
 | Support the official LiteParse command-line tool as an optional parser | [#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102) | Planned |

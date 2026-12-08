@@ -242,10 +242,11 @@ def _load_engine_factory(path: str):
 
 
 def _run_cli(argv: list[str] | None = None) -> int:
-    # Subcommands that live in their own modules (#151): "agent ..." and "generate ...".
+    # Subcommands that live in their own modules: "agent ...", "generate ..." (#151) and "report ...".
     arguments = sys.argv[1:] if argv is None else list(argv)
-    if arguments and arguments[0] in ("agent", "generate"):
-        module = importlib.import_module(".agent_eval" if arguments[0] == "agent" else ".eval_generation", __package__)
+    subcommands = {"agent": ".agent_eval", "generate": ".eval_generation", "report": ".eval_report"}
+    if arguments and arguments[0] in subcommands:
+        module = importlib.import_module(subcommands[arguments[0]], __package__)
         return module._run_cli(arguments[1:])
 
     parser = argparse.ArgumentParser(description="Run ragsearch evaluation regression gates")
