@@ -49,3 +49,4 @@ The links below are the Markdown sources on the `master` branch, which matches t
 - [ADR-0013](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0013-hybrid-search.md): Hybrid search: a keyword index beside the embeddings, and the weak-result signal
 - [ADR-0014](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0014-agent-evaluation.md): The agent evaluation harness and synthetic evaluation cases
 - [ADR-0015](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0015-remove-chromadb-mode.md): ChromaDB mode is deprecated and removed in 0.4.0
+- [ADR-0016](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0016-document-folders.md): Proposed for 0.4.0, not implemented: a folder of documents as one index

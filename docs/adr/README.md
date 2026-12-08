@@ -18,6 +18,7 @@ This folder stores Architecture Decision Records (ADRs) for ragsearch.
 - ADR-0013: hybrid search, a keyword index beside the embeddings, and a weak-result signal (accepted)
 - ADR-0014: agent evaluation harness and synthetic evaluation cases (accepted)
 - ADR-0015: remove ChromaDB mode (proposed)
+- ADR-0016: a folder of documents as one index (proposed)
 
 ## Conventions
 
