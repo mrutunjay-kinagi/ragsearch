@@ -417,7 +417,7 @@ openai_embeddings_engine = setup(
 )
 ```
 
-Custom embedding models must provide `embed(texts=[...])` and return an object with an `embeddings` attribute holding a non-empty sequence of numeric vectors.
+Custom embedding models must provide `embed(texts=[...])` and return an object with an `embeddings` attribute holding a non-empty sequence of numeric vectors. A model may also provide `embed_query(texts=[...])` with the same return value; search queries are then embedded with it and the indexed records with `embed`. The Cohere adapter does this (`input_type="search_query"` for queries, `"search_document"` for records), because Cohere's models are trained on the pair.
 
 `setup()` probes the embedding model to find the vector dimension. If the probe fails (an invalid response shape, a provider or network error), `setup()` raises `EmbeddingProbeError` (a `RuntimeError`) explaining what failed, instead of guessing a dimension. An unknown or retired model name raises `ModelNotFoundError` naming the parameter to change.
 

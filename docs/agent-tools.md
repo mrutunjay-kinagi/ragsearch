@@ -90,6 +90,7 @@ The check makes no LLM or embedding request. The results are still returned; the
 
 Know its limits before you rely on it:
 
+- **Similarities are lower for Cohere after 0.3.0.** Queries are now embedded as `search_query` instead of `search_document`. On the cookbook's support tickets with `embed-v4.0`, the right ticket's similarity fell from 0.45 to 0.39 on average. The default threshold of 0.3 still separated the two kinds there: the ten on-topic questions scored 0.31 or more and two off-topic ones 0.08 and 0.26. That is twelve questions on one table, and 0.31 is close to the threshold; look at your own scores.
 - **The thresholds depend on the embedding model.** Cosine similarity ranges differ between models. The default of 0.3 is a starting point, not a measured value. Some models rarely score below 0.7; for them the threshold rule never fires and only the spread rule can. Look at the `score` values your model gives for good and bad queries (use `mode="semantic"`), then set the threshold between them.
 - **It can flag good results.** A correct record found by paraphrase alone, with no word in common with the query and a low similarity, is flagged. So are several equally relevant records that share no word with the query (they look "flat").
 - **It can miss bad results.** A wrong record that shares one uncommon word with the query is not flagged.
