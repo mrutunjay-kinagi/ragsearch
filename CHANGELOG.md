@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **A retrieval benchmark script** (#169). `benchmarks/retrieval_benchmark.py` measures the search modes on public BEIR datasets, on identifier lookups built from them and on the cookbook's tickets, with a local embedding model, and prints hit rates and nDCG per mode. It reproduces the table in ADR-0013. It is a development tool: it is not in the installed package and not run by the tests, which cover its ranking and metric code offline.
+
 ### Changed
 
 - **Cohere search queries are embedded as queries** (#92). Cohere's embedding models expect `input_type="search_query"` for a query and `"search_document"` for a record; ragsearch sent `search_document` for both. The Cohere adapter now has `embed_query()`, and the engine uses a model's `embed_query(texts)` for search queries when it defines one, and `embed(texts)` otherwise, so the other providers and custom models are unchanged. Indexed records are embedded as before: no cache is invalidated and nothing is re-embedded. **Changed results for Cohere:** similarity values are lower, and the order of semantic and hybrid results can change. Measured with `embed-v4.0` on the cookbook's support tickets: the right ticket was first for 9 of 10 questions both before and after (a different one missed), so this set shows no gain in ranking; the right ticket's mean similarity fell from 0.45 to 0.39. The weak-result threshold of 0.3 separated on-topic from off-topic questions better after the change (0.31 or more against 0.26 or less; before, one off-topic question scored 0.32). To keep the old behaviour, build the model with `CohereEmbeddingAdapter(client, query_input_type="search_document")`.
