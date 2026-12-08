@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **A retrieval benchmark script** (#169). `benchmarks/retrieval_benchmark.py` measures the search modes on public BEIR datasets, on identifier lookups built from them and on the cookbook's tickets, with a local embedding model, and prints hit rates and nDCG per mode. It reproduces the table in ADR-0013. It is a development tool: it is not in the installed package and not run by the tests, which cover its ranking and metric code offline.
+
 ### Changed
 
 - **Hybrid search ranks a paraphrased answer above a record that only shares a common word** (#169). Hybrid mode used reciprocal rank fusion, which gave a record a full share for each ranking it was in: a ticket that shared the word "night" with a question outranked the ticket that answered it in other words. The fused score is now half the similarity (rescaled over the candidates) and half the share of the query that the record contains, and a record that holds an identifier from the query (a rare word with a digit, such as `CLM-1003`) comes first, also when the identifier is inside a sentence. On nine datasets the right record is first in 0.586 of cases (0.491 before) and nDCG@10 is 0.617 (0.570); it is a trade, slightly worse where keyword search is the stronger side (TREC-COVID nDCG@10 0.563, was 0.609). See the amendment to ADR-0013. **Changed results:** the order of `mode="hybrid"` results, which is the default of the agent tools and the MCP server; `fusion_score` now runs from 0 to 1 (above 1 for an identifier match) instead of at most 2/61. `semantic` and `keyword` modes, and so `search()` and `answer()` by default, are unchanged. New in `ragsearch.lexical`: `BM25Index.query_evidence()`, `BM25Index.identifier_matches()` and `evidence_weighted_fusion()`; `reciprocal_rank_fusion()` stays.
