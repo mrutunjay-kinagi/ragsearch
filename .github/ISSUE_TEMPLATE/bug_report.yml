@@ -1,0 +1,76 @@
+name: Bug report
+description: Something in ragsearch fails or returns a wrong result.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting. A report that someone else can run is fixed much faster.
+
+        **Leave out API keys and private document text.** Replace your data with a few made-up rows or sentences that still show the problem.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: search() returns ... for the query "...". I expected the record ...
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Smallest code that shows it
+      description: A complete script, including the data (a few inline rows or a short text file is enough). It is shown as Python.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Full error or output
+      description: The whole traceback, not only the last line. Remove any key that appears in it.
+      render: text
+  - type: input
+    id: ragsearch-version
+    attributes:
+      label: ragsearch version
+      description: The "Version" line of `pip show ragsearch`.
+      placeholder: 0.3.0
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version and operating system
+      placeholder: Python 3.12.4, macOS 15
+    validations:
+      required: true
+  - type: input
+    id: providers
+    attributes:
+      label: Embedding and LLM providers and models
+      description: For example the `embedding_provider`, `embedding_model_name`, `llm_provider` and `llm_model_name` you pass to `setup()`. Write "defaults" if you pass none.
+      placeholder: "embedding: cohere embed-v4.0; LLM: none (llm_provider=None)"
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - setup() and indexing
+        - search() or answer()
+        - Agent tools (as_tools)
+        - MCP server
+        - Evaluation
+        - Web interface or HTTP API
+        - Installation or packaging
+        - Documentation
+        - Other
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: The report contains no API key and no private document text.
+          required: true
+        - label: I looked at the troubleshooting guide and the open issues.
+          required: false

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting guide
+    url: https://github.com/mrutunjay-kinagi/ragsearch/blob/master/docs/troubleshooting.md
+    about: Empty results, setup failures, slow indexing and known limitations, with fixes.
+  - name: Roadmap
+    url: https://github.com/mrutunjay-kinagi/ragsearch/blob/master/ROADMAP.md
+    about: What is planned, in what order, and what is not planned.
