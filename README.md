@@ -337,6 +337,28 @@ PYTHONPATH=samples/quickstart python -m ragsearch.evaluation \
     --retrieval --min-hit-rate 1.0 --summary-only
 ```
 
+### A report in one command
+
+`python -m ragsearch.evaluation report` indexes a file, runs your questions in every search mode and writes one HTML page you can open or send to someone:
+
+```bash
+export COHERE_API_KEY=...
+python -m ragsearch.evaluation report samples/cookbook/support_tickets.csv \
+    --cases samples/cookbook/eval_cases.json
+# semantic: hit_rate@1=... mrr=... missed=... unflagged_misses=...
+# report written to ragsearch-eval-report.html
+```
+
+![A retrieval evaluation report: headline numbers, a chart of how often the right record was found per search mode, and the questions that went wrong](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/images/eval-report.png)
+
+The page shows, per search mode, how often the right record came first and in the top k, the questions that went wrong with what came back instead, and the **unflagged misses**: questions with no right record in the results and no weak-result flag, which is where an agent is wrong without a sign of it.
+
+- It calls `search()` only: no LLM request, and one embedding request per question for semantic and for hybrid mode.
+- The cases are those of `run_retrieval_eval`: a `query` with `expected_text` or `expected_record_ids`. `python -m ragsearch.evaluation generate` can draft them with an LLM.
+- Options: `--out`, `--json` (the numbers as JSON), `--modes semantic,hybrid`, `--k 1,3,5`, `--title`, `--embedding-provider` and `--embedding-model`, `--engine-factory module.function` instead of a file, and `--no-text` to leave the text of the results out of the page.
+- The page is one file with no scripts and no network requests. It contains your questions and, unless you pass `--no-text`, the start of the top result for each, so treat it like the data.
+- From Python: `ragsearch.eval_report.write_retrieval_report(engine, cases, "report.html")` returns the numbers as a dict.
+
 ### Evaluating an agent
 
 `run_retrieval_eval` measures the search results. To measure an agent using the [tools](./docs/agent-tools.md), `ragsearch.agent_eval.run_agent_eval(engine, tasks, model, ...)` runs each task through a model in a tool loop and reports the task success rate, turns, tool calls, tool error rate, tokens and an estimated cost. A task is a `question` plus expectations: `expected_text` in the final answer, `expected_record_ids` returned by a tool call, `expected_tools`, `forbidden_tools`, `max_tool_calls`.
