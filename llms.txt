@@ -25,6 +25,7 @@ The links below are the Markdown sources on the `master` branch, which matches t
 ## Project
 
 - [Changelog](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/CHANGELOG.md): What changed in each release, and what is unreleased
+- [Roadmap](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/ROADMAP.md): What is planned for the next releases, and what is not planned
 - [Issues](https://github.com/mrutunjay-kinagi/ragsearch/issues): Known bugs and planned work
 - [Package on PyPI](https://pypi.org/project/ragsearch/): Released versions
 
