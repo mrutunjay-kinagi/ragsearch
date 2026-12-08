@@ -17,6 +17,7 @@ This folder stores Architecture Decision Records (ADRs) for ragsearch.
 - ADR-0012: MCP server over the agent toolkit (accepted)
 - ADR-0013: hybrid search, a keyword index beside the embeddings, and a weak-result signal (accepted)
 - ADR-0014: agent evaluation harness and synthetic evaluation cases (accepted)
+- ADR-0015: remove ChromaDB mode (proposed)
 
 ## Conventions
 

@@ -330,4 +330,4 @@ To run a query from your own code with the same protections, use `ragsearch.sql.
 - `grep` finds any exact substring or pattern, including part of an identifier or a quoted phrase, but it scans every record and does not rank by relevance. In a document it searches each passage on its own, so a phrase that runs from one passage into the next is not found.
 - Filters, counts and aggregates over table columns ("how many claims were denied") need the SQL tool described above (`include_sql=True`, tables only). Without it they are not reliable.
 - One engine covers one file.
-- ChromaDB mode is not supported ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)); `as_tools()` raises `ValueError` for such an engine.
+- ChromaDB mode is not supported; it is deprecated and will be removed in 0.4.0 ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)). `as_tools()` raises `ValueError` for such an engine.

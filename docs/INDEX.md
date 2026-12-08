@@ -44,6 +44,7 @@ Complete guide to retrieval-augmented generation with ragsearch.
 - **MCP server** (accepted) → [ADR-0012](./adr/ADR-0012-mcp-server.md)
 - **Hybrid search and weak-result signal** (accepted) → [ADR-0013](./adr/ADR-0013-hybrid-search.md)
 - **Agent evaluation** (accepted) → [ADR-0014](./adr/ADR-0014-agent-evaluation.md)
+- **Remove ChromaDB mode** (proposed) → [ADR-0015](./adr/ADR-0015-remove-chromadb-mode.md)
 
 ## Support
 
@@ -80,7 +81,8 @@ docs/
 │   ├── ADR-0011-agent-toolkit.md
 │   ├── ADR-0012-mcp-server.md
 │   ├── ADR-0013-hybrid-search.md
-│   └── ADR-0014-agent-evaluation.md
+│   ├── ADR-0014-agent-evaluation.md
+│   └── ADR-0015-remove-chromadb-mode.md
 └── _build/                               # Generated Sphinx docs (HTML)
 ```
 

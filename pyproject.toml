@@ -39,6 +39,7 @@ pandas = "^2.2.3"
 # Optional extra (#125): pip install 'ragsearch[chromadb]'. Kept out of the base install because
 # chromadb 1.x has unpatched server-side advisories (GHSA-f4j7-r4q5-qw2c and others) that security
 # scanners flag, even though ragsearch only uses the embedded client, and ChromaDB mode is broken (#76).
+# Deprecated: the mode and this extra are removed in 0.4.0.
 chromadb = {version = "^1.0.20", optional = true}
 # Optional extra (#145): pip install 'ragsearch[mcp]', for the ragsearch-mcp server. Version 2 of the
 # SDK replaced the decorator-based server API that version 1 had, so the two are not interchangeable.

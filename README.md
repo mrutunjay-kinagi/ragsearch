@@ -77,7 +77,7 @@ Then explore:
 - Semantic, keyword (BM25) and hybrid search; for agents, also a `grep` tool and an opt-in read-only SQL tool over tables.
 - Citations on every search result and answer.
 - Pluggable providers: Cohere (default), OpenAI and [OpenAI-compatible servers](#openai-compatible-endpoints), Ollama, and local sentence-transformers embeddings.
-- FAISS for fast in-memory vector search. ChromaDB support is an optional extra and is being reworked (see [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
+- FAISS for fast in-memory vector search. ChromaDB mode is deprecated and will be removed in 0.4.0 (see [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
 - Built-in PDF, DOCX and HTML parsing (pypdf, python-docx, beautifulsoup4), included in the default install.
 - Incremental indexing: unchanged records reuse cached embeddings across runs.
 - [Evaluation](#evaluation) for retrieval and answers, diagnostics and observability events built in.
@@ -257,7 +257,7 @@ Observability events:
 ## Retrieval quality hooks
 
 - `chunking_strategy`: controls how each record is split before embedding and indexing.
-- `reranker`: post-processes retrieval results before they are returned.
+- `reranker`: post-processes retrieval results before they are returned. It is given a wider pool than you asked for, `max(4 * top_k, 20)` results by default, and the first `top_k` of what it returns are returned to you, so it can bring in a result the first ranking placed lower. Set the pool with `candidate_k`. A result found by keyword only has no `similarity` field; read it with `result.get("similarity")`.
 - Defaults: unstructured files (PDF, DOCX, HTML, Markdown, text) are split into overlapping windows of 150 words with 30 words of overlap (`FixedWordChunkingStrategy(words_per_chunk=150, overlap_words=30)`); structured files (CSV, JSON, Parquet) keep one chunk per row (`RowChunkingStrategy`); no reranking (`NoOpReranker`).
 - Changing the chunking strategy or its settings invalidates the embedding cache: the next `setup()` logs a warning and re-embeds every record once.
 
@@ -496,7 +496,7 @@ local_engine = setup(
 
 ### Using the ChromaDB backend
 
-> **Currently broken ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)):** in ChromaDB mode, `search()` and `answer()` fail with `'NoneType' object has no attribute 'search'`, and `data_path` is not indexed. Use the default FAISS backend until this is fixed. The code below shows the intended API and does not work yet.
+> **Deprecated, removed in 0.4.0 ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).** ChromaDB mode never indexed your data: `search()` and `answer()` fail in it with `'NoneType' object has no attribute 'search'`. Using it now emits a `DeprecationWarning`. Use the default FAISS backend. The rest of this section describes the mode as it is until it is removed.
 
 ChromaDB is an **optional extra**, not part of the base install:
 
@@ -520,7 +520,7 @@ chroma_engine = setup(
 )
 ```
 
-As a stopgap, `chroma_engine.chromadb_search(query, top_k)` queries an existing collection directly. It uses the collection's own embedding function (Chroma's default is all-MiniLM-L6-v2, downloaded on first use) and returns Chroma's raw result dict, not ragsearch results with citations.
+`chroma_engine.chromadb_search(query, top_k)` (deprecated with the mode) queries an existing collection directly. It uses the collection's own embedding function (Chroma's default is all-MiniLM-L6-v2, downloaded on first use) and returns Chroma's raw result dict, not ragsearch results with citations.
 
 ### Customizing the web interface
 Edit `index.html` in `libs/ragsearch/templates` to adjust the UI layout.
