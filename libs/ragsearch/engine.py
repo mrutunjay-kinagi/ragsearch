@@ -201,8 +201,11 @@ class RagSearchEngine:
     def chromadb_search(self, query: str, top_k: int = 5):
         """
         Query the ChromaDB collection for similar documents to the query text.
+
+        Deprecated: ChromaDB mode is removed in ragsearch 0.4.0 (#76).
         """
-        from .vector_db import query_chromadb
+        from .vector_db import query_chromadb, warn_chromadb_deprecated
+        warn_chromadb_deprecated()
         if not self.chromadb_sqlite_path or not self.chromadb_collection_name:
             raise ValueError("ChromaDB path and collection name must be set for chromadb_search.")
         return query_chromadb(self.chromadb_sqlite_path, self.chromadb_collection_name, query, n_results=top_k)

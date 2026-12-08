@@ -78,7 +78,8 @@ def test_default_faiss_setup_works_without_chromadb(csv_path, tmp_path, without_
 
 
 def test_chromadb_mode_without_the_extra_raises_a_clear_error(csv_path, tmp_path, without_chromadb, offline_providers):
-    with pytest.raises(MissingOptionalDependencyError) as excinfo:
+    # The mode is deprecated (#76); the warning is covered in test_chromadb_deprecation.py.
+    with pytest.warns(DeprecationWarning), pytest.raises(MissingOptionalDependencyError) as excinfo:
         setup(
             csv_path,
             llm_api_key="offline-key",

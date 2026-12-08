@@ -44,7 +44,7 @@ from .llm_clients import create_llm_client
 from .parsers import FallbackParser, LiteParseAdapter, get_parser
 from .chunking import ChunkingStrategy, default_unstructured_chunking_strategy
 from .reranking import Reranker
-from .vector_db import VectorDB, import_chromadb
+from .vector_db import VectorDB, import_chromadb, warn_chromadb_deprecated
 from .engine import DEFAULT_MAX_CONTEXT_TOKENS, RagSearchEngine
 
 
@@ -307,6 +307,9 @@ def setup(data_path: Path,
     # Fail on a wrong mode before any parsing or provider calls.
     validate_search_mode(search_mode)
 
+    if use_chromadb or chromadb_sqlite_path is not None or chromadb_collection_name is not None:
+        # Deprecated, removed in 0.4.0 (#76). Reported at the caller of setup().
+        warn_chromadb_deprecated()
     if use_chromadb:
         # chromadb is an optional extra (#125); fail before any parsing or provider calls.
         import_chromadb()

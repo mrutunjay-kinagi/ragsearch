@@ -40,7 +40,7 @@ setup(
 | `llm_api_key` | str | None | LLM provider API key. Required for `cohere` and `openai`; not needed for `ollama` or when `llm_provider` is `None` |
 | `embedding_provider` | str | "cohere" | Options: "cohere", "sentence_transformers", "openai", "ollama" |
 | `llm_provider` | str or None | "cohere" | Options: "cohere", "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
-| `use_chromadb` | bool | False | Use ChromaDB instead of FAISS; needs `pip install 'ragsearch[chromadb]'` (`search()`/`answer()` currently fail in this mode, [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)) |
+| `use_chromadb` | bool | False | **Deprecated, removed in 0.4.0** ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)). `search()`/`answer()` fail in this mode; using it emits a `DeprecationWarning`. The same goes for `chromadb_sqlite_path` and `chromadb_collection_name` |
 | `embeddings_dir` | str | None | Directory for embedding manifests and cache files |
 | `chunking_strategy` | ChunkingStrategy | None | Chunking strategy. Default: 150-word windows with 30-word overlap for unstructured files, one chunk per row for structured files |
 | `max_context_tokens` | int or None | 3000 | Cap on the estimated tokens of the sources `answer()` sends to the LLM; `None` disables it |

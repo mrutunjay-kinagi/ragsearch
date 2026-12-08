@@ -5,6 +5,7 @@ managing the FAISS index and associated metadata.
 import faiss
 import numpy as np
 import logging
+import warnings
 
 from .errors import MissingOptionalDependencyError, NoDataFoundError
 
@@ -92,6 +93,18 @@ class VectorDB:
         except Exception as e:
             logger.error(f"Failed to search in vector database: {e}")
             raise
+
+
+CHROMADB_DEPRECATION = (
+    "ChromaDB mode (use_chromadb, chromadb_sqlite_path, chromadb_collection_name, chromadb_search) is "
+    "deprecated and will be removed in ragsearch 0.4.0. It never indexed your data: search() and answer() "
+    "fail in this mode (issue #76). Use the default FAISS backend."
+)
+
+
+def warn_chromadb_deprecated(stacklevel: int = 2) -> None:
+    """Warn that ChromaDB mode is deprecated (#76). ``stacklevel`` counts from the caller of this function."""
+    warnings.warn(CHROMADB_DEPRECATION, DeprecationWarning, stacklevel=stacklevel + 1)
 
 
 def import_chromadb():
