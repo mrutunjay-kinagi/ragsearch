@@ -24,22 +24,24 @@ Small release, no new surface.
 | --- | --- | --- |
 | Hybrid search ranks a paraphrased answer above a record that shares one common word | [#169](https://github.com/mrutunjay-kinagi/ragsearch/issues/169) | Done, unreleased |
 | Cohere queries are embedded as queries | [#92](https://github.com/mrutunjay-kinagi/ragsearch/issues/92) | Done, unreleased |
-| A reranker receives a wider candidate pool than `top_k` | [#116](https://github.com/mrutunjay-kinagi/ragsearch/issues/116) | In review |
-| A scanned PDF says it has no text layer and what to do | [#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83) | In review |
-| ChromaDB mode is deprecated | [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76) | In review |
+| A reranker receives a wider candidate pool than `top_k` | [#116](https://github.com/mrutunjay-kinagi/ragsearch/issues/116) | Done, unreleased |
+| A scanned PDF says it has no text layer and what to do | [#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83) | Done, unreleased |
+| ChromaDB mode is deprecated | [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76) | Done, unreleased |
 
 ## Then: 0.4.0, more than one file
 
 | Item | Issue | State |
 | --- | --- | --- |
-| One engine over several files, with results that say which file they came from. A design record comes first | not filed yet | Planned |
-| Remove ChromaDB mode, which has never worked | [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76) | Planned, if the deprecation is accepted |
+| A folder of documents as one index: `setup()` takes a directory or a list of files, and every result says which file it came from. A design record comes first | not filed yet | Planned |
+| A one-command evaluation report: retrieval scores, weak results and the worst questions on your own data, as a page you can share | not filed yet | Planned |
+| Remove ChromaDB mode, which has never worked | [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76) | Planned |
 | `answer()` sends the whole document when it fits the context limit | [#120](https://github.com/mrutunjay-kinagi/ragsearch/issues/120) | Planned |
 | Support the official LiteParse command-line tool as an optional parser | [#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102) | Planned |
 
 ## Later, in no order
 
 - Web server: non-blocking start and a production (WSGI) entry point ([#98](https://github.com/mrutunjay-kinagi/ragsearch/issues/98)).
+- Several tables, or tables and documents together, behind one set of agent tools.
 - OCR for scanned PDFs behind an optional extra, and DOCX text boxes, headers and footers ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)).
 - The embedding cache's identity for custom providers ([#96](https://github.com/mrutunjay-kinagi/ragsearch/issues/96), [#97](https://github.com/mrutunjay-kinagi/ragsearch/issues/97)).
 - Before 1.0: rename the internal `setup` module so that `ragsearch.setup` is only the function ([#94](https://github.com/mrutunjay-kinagi/ragsearch/issues/94)).

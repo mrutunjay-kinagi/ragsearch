@@ -11,6 +11,8 @@ This folder contains example scripts to help new users get started with the rags
      ```
 
 2. **Create a ChromaDB SQLite file (for ChromaDB samples)**
+
+   ChromaDB mode is deprecated and will be removed in ragsearch 0.4.0, together with these two samples ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
    - Run the provided script to generate a test database:
      ```bash
      poetry run python samples/create_chromadb.py

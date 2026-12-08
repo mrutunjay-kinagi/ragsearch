@@ -212,7 +212,9 @@ def test_the_reranker_runs_after_fusion(tmp_path):
 
     (received,) = seen
     assert _ids(received)[0] == 6 and all("fusion_score" in result for result in received)
-    assert _ids(results) == list(reversed(_ids(received)))
+    # The reranker is given the candidate pool (all eight claims here); the first top_k of its answer come back.
+    assert len(received) == 8
+    assert _ids(results) == list(reversed(_ids(received)))[:3]
 
 
 def test_engine_search_mode_sets_the_default_and_answer_uses_it(tmp_path):

@@ -20,6 +20,7 @@ setup(
   embeddings_dir: str = None,
   chunking_strategy: ChunkingStrategy = None,
   reranker: Reranker = None,
+  candidate_k: int = None,
   observability_max_events: int = 1000,
   embedding_provider: str = "cohere",
   embedding_model_name: str = None,
@@ -39,11 +40,12 @@ setup(
 | `llm_api_key` | str | None | LLM provider API key. Required for `cohere` and `openai`; not needed for `ollama` or when `llm_provider` is `None` |
 | `embedding_provider` | str | "cohere" | Options: "cohere", "sentence_transformers", "openai", "ollama" |
 | `llm_provider` | str or None | "cohere" | Options: "cohere", "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
-| `use_chromadb` | bool | False | Use ChromaDB instead of FAISS; needs `pip install 'ragsearch[chromadb]'` (`search()`/`answer()` currently fail in this mode, [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)) |
+| `use_chromadb` | bool | False | **Deprecated, removed in 0.4.0** ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)). `search()`/`answer()` fail in this mode; using it emits a `DeprecationWarning`. The same goes for `chromadb_sqlite_path` and `chromadb_collection_name` |
 | `embeddings_dir` | str | None | Directory for embedding manifests and cache files |
 | `chunking_strategy` | ChunkingStrategy | None | Chunking strategy. Default: 150-word windows with 30-word overlap for unstructured files, one chunk per row for structured files |
 | `max_context_tokens` | int or None | 3000 | Cap on the estimated tokens of the sources `answer()` sends to the LLM; `None` disables it |
-| `reranker` | Reranker | None | Optional result reranker |
+| `reranker` | Reranker | None | Optional result reranker. It receives `candidate_k` results and the first `top_k` of its answer are returned |
+| `candidate_k` | int | None | How many results the reranker is given per search. Default: `top_k` without a reranker, `max(4 * top_k, 20)` with one. Never fewer than `top_k` |
 | `search_mode` | str | "semantic" | Default mode of `search()` and `answer()`: "semantic", "keyword" or "hybrid". See `engine.search` |
 | `observability_max_events` | int | 1000 | Max retained in-memory observability events |
 | `embedding_model_name` | str | None | Provider-specific embedding model name (Cohere default: `embed-v4.0`) |
