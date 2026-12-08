@@ -529,7 +529,7 @@ Edit `index.html` in `libs/ragsearch/templates` to adjust the UI layout.
 - **`ModelNotFoundError: Cohere embedding model '...' is not available`** (or `chat model`): the provider does not recognise the model name, or has retired it. Set `embedding_model_name` or `llm_model_name` (whichever the message names) to a current model from [Cohere's model list](https://docs.cohere.com/docs/models).
 - **`AssertionError: d == self.d`**: vector dimensions are normally inferred automatically. If this appears with a custom provider, check that your embed response contains consistent numeric vectors in `response.embeddings`.
 - **`ValueError: Embedding response must contain an 'embeddings' attribute`**: your custom embedding model does not follow the embedding contract; return an object with an `embeddings` sequence.
-- **DOCX content missing / scanned PDF gives `NoDataFoundError`**: with the built-in parser, DOCX text boxes, headers and footers are not read (paragraphs and tables are), and PDFs without a text layer yield no text because there is no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). Convert table-heavy DOCX files to PDF or text, and OCR scans before ingesting.
+- **DOCX content missing / scanned PDF gives `NoDataFoundError`**: with the built-in parser, DOCX text boxes, headers and footers are not read (paragraphs and tables are), and PDFs without a text layer yield no text because there is no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). For a scan, run OCR first, for example `ocrmypdf scan.pdf scan-ocr.pdf`, and index the result. The error says so, and a PDF in which only some pages are scans logs a warning that names those pages.
 
 ### Parser pipeline troubleshooting
 

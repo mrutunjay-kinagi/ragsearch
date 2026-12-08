@@ -153,6 +153,16 @@ engine = setup(
 
 ChromaDB is an optional extra since 0.2.0. Install it with `pip install 'ragsearch[chromadb]'`, or better, use the default FAISS backend: ChromaDB mode is deprecated and will be removed in 0.4.0, and `search()` and `answer()` fail in it ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
 
+### `NoDataFoundError: No data found in parsed input file: ....pdf. The PDF has no extractable text`
+
+The PDF is a scan or photos of pages: it has pictures of text and no text layer. ragsearch does no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). Run OCR on the file and index the result:
+
+```bash
+ocrmypdf scan.pdf scan-ocr.pdf   # OCRmyPDF is a separate tool, not installed with ragsearch
+```
+
+A PDF in which only some pages are scans is indexed without them. `setup()` then logs a warning such as `2 of 9 pages of report.pdf have no text and are not indexed (pages 4, 7)`.
+
 ### "No data found in the provided DataFrame"
 
 **Solution:**
@@ -217,7 +227,7 @@ for result in summary['results']:
 3. **Benchmark artifacts** in `.benchmarks/` are produced by the benchmark runner scripts, not by search calls
 4. **ChromaDB mode:** `search()` and `answer()` fail when `use_chromadb=True`. The mode is deprecated and will be removed in 0.4.0; use the default FAISS backend ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76))
 5. **Structured numeric aggregation:** numeric columns in CSV/JSON/Parquet are included as `column: value` pairs in the indexed text ([#78](https://github.com/mrutunjay-kinagi/ragsearch/issues/78)); `search()` and `answer()` still cannot filter, count or aggregate reliably. An agent can: `engine.as_tools(include_sql=True)` gives it a read-only SQL tool over the table ([guide](./agent-tools.md)). An `aggregate` strategy inside `answer()` itself is still planned ([ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md))
-6. **Parsing gaps (built-in parser):** DOCX text boxes, headers and footers are not read (paragraphs and tables are, since 0.3.0), and scanned PDFs (no text layer) yield no text, since there is no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83))
+6. **Parsing gaps (built-in parser):** DOCX text boxes, headers and footers are not read (paragraphs and tables are, since 0.3.0), and scanned PDFs (no text layer) yield no text, since there is no OCR; the error and a warning for partly scanned files say so ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83))
 
 ---
 

@@ -23,6 +23,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **ChromaDB mode** (#76). `setup(..., use_chromadb=True)`, the `chromadb_sqlite_path` and `chromadb_collection_name` options, `engine.chromadb_search()` and the `chromadb` extra will be removed in 0.4.0. Using any of them now emits a `DeprecationWarning`; nothing else changes in this release. The mode never indexed the data, so `search()` and `answer()` have always failed in it, and chromadb's latest release (1.5.9) still has unpatched security advisories. Use the default FAISS backend. See ADR-0015.
 
+### Fixed
+
+- **A scanned PDF says what is wrong** (#83). A PDF with no text layer raised `NoDataFoundError: No data found in parsed input file`. The message now adds that the PDF has no extractable text, that ragsearch does no OCR, and how to run OCR first. A PDF in which only some pages have no text is still indexed, and now logs a warning that names those pages; before, they were dropped without a sign. There is still no OCR in ragsearch.
+
 ## [0.3.0] - 2026-12-07
 
 "Agent tools": an LLM agent can use a ragsearch index as tools. Highlights: `engine.as_tools()` gives
