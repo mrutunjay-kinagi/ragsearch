@@ -145,6 +145,18 @@ def _clean_parsed_text(text: str) -> str:
     return _OTHER_CONTROLS.sub("", _LINE_BREAK_CONTROLS.sub("\n", text))
 
 
+def _no_data_message(data_path: Path) -> str:
+    """Why a parsed file gave no text, with what to do about it where that is known."""
+    message = f"No data found in parsed input file: {data_path}"
+    if Path(data_path).suffix.lower() == ".pdf":
+        message += (
+            ". The PDF has no extractable text. If it is a scan or photos of pages, it has no text layer, and "
+            "ragsearch does no OCR: run OCR on it first (for example `ocrmypdf scan.pdf scan-ocr.pdf`) and "
+            "index the result."
+        )
+    return message
+
+
 def _load_unstructured_data(data_path: Path, diagnostics: Optional[dict] = None) -> pd.DataFrame:
     """
     Load unstructured data (text, PDF, DOCX, etc.) by dispatching to parser via get_parser().
@@ -185,7 +197,7 @@ def _load_unstructured_data(data_path: Path, diagnostics: Optional[dict] = None)
         else:
             raise
     if not documents:
-        raise NoDataFoundError(f"No data found in parsed input file: {data_path}")
+        raise NoDataFoundError(_no_data_message(data_path))
 
     rows = []
     for document in documents:
@@ -215,7 +227,7 @@ def _load_unstructured_data(data_path: Path, diagnostics: Optional[dict] = None)
         })
 
     if not rows:
-        raise NoDataFoundError(f"No data found in parsed input file: {data_path}")
+        raise NoDataFoundError(_no_data_message(data_path))
     return pd.DataFrame(rows)
 
 def setup(data_path: Path,
