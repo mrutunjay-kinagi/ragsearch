@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A reranker can now bring in a result from outside `top_k`** (#116). With a reranker, `search()` retrieves a pool of `max(4 * top_k, 20)` results, gives the reranker all of them and returns the first `top_k` of its answer. Before, the reranker got only `top_k` results and could only reorder them. `setup(..., candidate_k=...)` sets the pool size. Without a reranker nothing changes: exactly `top_k` results are retrieved. The pool costs no extra embedding request. **Changed results:** an engine with a custom reranker now passes it more results, so what it returns can change. Measured with a small cross-encoder on three datasets, the wider pool helped on one and made no clear difference on two; see the amendment to ADR-0007.
 - **A retrieval benchmark script** (#169). `benchmarks/retrieval_benchmark.py` measures the search modes on public BEIR datasets, on identifier lookups built from them and on the cookbook's tickets, with a local embedding model, and prints hit rates and nDCG per mode. It reproduces the table in ADR-0013. It is a development tool: it is not in the installed package and not run by the tests, which cover its ranking and metric code offline.
 
 ### Changed

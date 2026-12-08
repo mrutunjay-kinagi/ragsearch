@@ -226,6 +226,7 @@ def setup(data_path: Path,
           embeddings_dir: Optional[str] = None,
           chunking_strategy: Optional[ChunkingStrategy] = None,
           reranker: Optional[Reranker] = None,
+          candidate_k: Optional[int] = None,
           observability_max_events: Optional[int] = 1000,
           embedding_provider: str = "cohere",
           embedding_model_name: Optional[str] = None,
@@ -255,6 +256,8 @@ def setup(data_path: Path,
             overlapping word windows for unstructured files (PDF, DOCX, HTML, text) and to one chunk
             per row for structured files (CSV, JSON, Parquet).
         reranker: Optional result reranker applied after retrieval.
+        candidate_k (Optional[int]): How many results the reranker is given per search. Default: ``top_k``
+            without a reranker, ``max(4 * top_k, 20)`` with one. Never fewer than ``top_k``.
         observability_max_events (Optional[int]): Maximum in-memory observability events retained by engine.
         embedding_provider (str): Embedding provider identifier (default: "cohere").
         embedding_model_name (str): Optional provider-specific model name.
@@ -423,6 +426,7 @@ def setup(data_path: Path,
             save_dir=embeddings_dir or "embeddings",
             chunking_strategy=chunking_strategy,
             reranker=reranker,
+            candidate_k=candidate_k,
             observability_max_events=observability_max_events,
             max_context_tokens=max_context_tokens,
             text_columns=text_columns,
@@ -457,6 +461,7 @@ def setup(data_path: Path,
             save_dir=embeddings_dir or "embeddings",
             chunking_strategy=chunking_strategy,
             reranker=reranker,
+            candidate_k=candidate_k,
             observability_max_events=observability_max_events,
             max_context_tokens=max_context_tokens,
             text_columns=text_columns,

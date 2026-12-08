@@ -44,6 +44,11 @@ CHARS_PER_TOKEN = 3.5
 # them, and at least HYBRID_MIN_CANDIDATES, so a record ranked low by one side can still surface.
 HYBRID_CANDIDATE_MULTIPLIER = 4
 HYBRID_MIN_CANDIDATES = 20
+# With a reranker, search() hands it RERANK_CANDIDATE_MULTIPLIER * top_k results, and at least
+# RERANK_MIN_CANDIDATES, then returns the first top_k of what it gives back (#116). A reranker that
+# only sees top_k results can reorder them but never bring in a better one.
+RERANK_CANDIDATE_MULTIPLIER = 4
+RERANK_MIN_CANDIDATES = 20
 
 
 def estimate_tokens(text: str) -> int:
@@ -93,7 +98,8 @@ class RagSearchEngine:
                  chromadb_collection_name: str = None,
                  max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS,
                  text_columns: Optional[List[str]] = None,
-                 search_mode: str = "semantic"):
+                 search_mode: str = "semantic",
+                 candidate_k: Optional[int] = None):
         """
         Initializes the RAG Search Engine with data, an LLM client, and a vector database.
 
@@ -127,6 +133,9 @@ class RagSearchEngine:
             raise ValueError("max_context_tokens must be > 0 when provided")
         self.max_context_tokens = max_context_tokens
         self.reranker = reranker or NoOpReranker()
+        if candidate_k is not None and (isinstance(candidate_k, bool) or not isinstance(candidate_k, int) or candidate_k < 1):
+            raise ValueError("candidate_k must be a positive integer when provided")
+        self.candidate_k = candidate_k
         self.search_mode = validate_search_mode(search_mode)
         # BM25 index over index_data["combined_text"]; built below, FAISS backend only.
         self.lexical_index: Optional[BM25Index] = None
@@ -459,6 +468,15 @@ class RagSearchEngine:
             )
         return self.lexical_index.search(query, top_k=top_k)
 
+    def _candidate_pool(self, top_k: int) -> int:
+        """How many results the reranker is given for a ``top_k`` search. Never fewer than ``top_k``."""
+        top_k = max(int(top_k), 0)
+        if self.candidate_k is not None:
+            return max(self.candidate_k, top_k)
+        if top_k == 0 or isinstance(self.reranker, NoOpReranker):
+            return top_k
+        return max(top_k * RERANK_CANDIDATE_MULTIPLIER, RERANK_MIN_CANDIDATES)
+
     def search(self, query: str, top_k: int = 5, mode: Optional[str] = None) -> List[Dict]:
         """
         Searches the index for the top-k most relevant results for a given query.
@@ -491,7 +509,10 @@ class RagSearchEngine:
               the semantic candidates and ``keyword_score`` when it was among the keyword candidates.
 
             ``similarity`` always means cosine similarity; it is absent when none was computed.
-            The reranker, if any, runs on these results after fusion.
+            The reranker, if any, runs on these results after fusion. It is given a wider pool than
+            ``top_k`` (``candidate_k``, or ``max(4 * top_k, 20)`` by default), so that it can bring in
+            a result the first ranking placed lower; the first ``top_k`` of its answer are returned.
+            Without a reranker exactly ``top_k`` results are retrieved, as before.
         """
         search_started = perf_counter()
         try:
@@ -501,16 +522,18 @@ class RagSearchEngine:
             similarities: Dict[int, float] = {}
             keyword_scores: Dict[int, float] = {}
             fusion_scores: Dict[int, float] = {}
+            # The reranker may be given more than top_k results; the first top_k of its answer are returned.
+            pool = self._candidate_pool(top_k)
             if mode == "semantic":
-                dense = self._dense_candidates(query, top_k)
+                dense = self._dense_candidates(query, pool)
                 similarities = dict(dense)
                 ranked_ids = [record_id for record_id, _ in dense]
             elif mode == "keyword":
-                lexical = self._keyword_candidates(query, top_k)
+                lexical = self._keyword_candidates(query, pool)
                 keyword_scores = dict(lexical)
                 ranked_ids = [record_id for record_id, _ in lexical]
             else:
-                depth = max(int(top_k) * HYBRID_CANDIDATE_MULTIPLIER, HYBRID_MIN_CANDIDATES)
+                depth = max(int(top_k) * HYBRID_CANDIDATE_MULTIPLIER, HYBRID_MIN_CANDIDATES, pool)
                 # Checked before embedding, so an engine without a keyword index spends nothing.
                 lexical = self._keyword_candidates(query, depth)
                 dense = self._dense_candidates(query, depth)
@@ -526,7 +549,7 @@ class RagSearchEngine:
                     self.lexical_index.identifier_matches(query, keyword_ids),
                 )
                 fusion_scores = dict(fused)
-                ranked_ids = [record_id for record_id, _ in fused][: max(int(top_k), 0)]
+                ranked_ids = [record_id for record_id, _ in fused][:pool]
             logging.info(f"Search completed. Found {len(ranked_ids)} results.")
 
             # Map indices to metadata and include the scores, excluding 'embedding'
@@ -581,6 +604,7 @@ class RagSearchEngine:
                     "top_k": int(top_k),
                     "mode": mode,
                     "results_count": int(len(reranked[:top_k])),
+                    "candidates_count": int(len(enriched_results)),
                     "latency_ms": latency_ms,
                 },
             )
