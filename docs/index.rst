@@ -44,6 +44,7 @@ Start with the :doc:`quickstart`; the project overview lives in the
    adr/ADR-0013-hybrid-search
    adr/ADR-0014-agent-evaluation
    adr/ADR-0015-remove-chromadb-mode
+   adr/ADR-0016-document-folders
 
 
 Indices and tables
