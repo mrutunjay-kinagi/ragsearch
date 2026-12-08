@@ -257,7 +257,7 @@ Observability events:
 ## Retrieval quality hooks
 
 - `chunking_strategy`: controls how each record is split before embedding and indexing.
-- `reranker`: post-processes retrieval results before they are returned.
+- `reranker`: post-processes retrieval results before they are returned. It is given a wider pool than you asked for, `max(4 * top_k, 20)` results by default, and the first `top_k` of what it returns are returned to you, so it can bring in a result the first ranking placed lower. Set the pool with `candidate_k`. A result found by keyword only has no `similarity` field; read it with `result.get("similarity")`.
 - Defaults: unstructured files (PDF, DOCX, HTML, Markdown, text) are split into overlapping windows of 150 words with 30 words of overlap (`FixedWordChunkingStrategy(words_per_chunk=150, overlap_words=30)`); structured files (CSV, JSON, Parquet) keep one chunk per row (`RowChunkingStrategy`); no reranking (`NoOpReranker`).
 - Changing the chunking strategy or its settings invalidates the embedding cache: the next `setup()` logs a warning and re-embeds every record once.
 
