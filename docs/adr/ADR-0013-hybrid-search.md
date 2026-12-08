@@ -77,6 +77,8 @@ Nine datasets, the `all-MiniLM-L6-v2` embedding model, `top_k=5` for the hit rat
 | TREC-COVID (held out) | 171,332 | 50 | 0.780 | 0.740 | 0.609 | 0.563 |
 | Mean | | | 0.491 | 0.586 | 0.570 | 0.617 |
 
+To reproduce it, run [`benchmarks/retrieval_benchmark.py`](https://github.com/mrutunjay-kinagi/ragsearch/blob/develop/benchmarks/retrieval_benchmark.py) (`--datasets cookbook scifact+ids scifact+idsent scifact nfcorpus scidocs fiqa arguana trec-covid`); its `rrf` column is "before" and its `hybrid` column "after". It downloads the datasets and the model, so it is not part of the test suite. The script picks the 300 identifier questions evenly instead of at random, so its two identifier rows differ slightly from this table (0.777 instead of 0.740 before, 1.000 instead of 0.997 after); the other rows match.
+
 Read it with its limits:
 
 - **It is a trade, not a win everywhere.** The new fusion gains where semantic search is the stronger side (FiQA, SCIDOCS, the tickets) and for identifiers inside a sentence. It loses a little where keyword search is the stronger side: TREC-COVID (two of 50 queries at rank 1) and, slightly, SciFact, NFCorpus at rank 1 and ArguAna. Eight softer weightings were tried; none removed those losses without giving back the gains.
