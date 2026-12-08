@@ -108,9 +108,9 @@ Retrieve the top-k most relevant records for a query.
 |--------|---------|-------------------|--------------------------|
 | `"semantic"` | Nearest embeddings | 1 | `similarity` |
 | `"keyword"` | BM25 over the indexed text; only records containing a query word, so possibly fewer than `top_k` | none | `keyword_score`, `matched_by` (`["keyword"]`) |
-| `"hybrid"` | Reciprocal rank fusion (k=60) of both rankings | 1 | `fusion_score`, `matched_by`, plus `similarity` and/or `keyword_score` for the rankings the record appeared in |
+| `"hybrid"` | Half similarity (rescaled over the candidates), half the share of the query the record contains; a record holding an identifier from the query comes first | 1 | `fusion_score`, `matched_by`, plus `similarity` and/or `keyword_score` for the rankings the record appeared in |
 
-`similarity` is always the cosine similarity; a keyword-only hit has none. `keyword_score` is a BM25 score, unbounded and comparable only within one query. `fusion_score` is the RRF score (at most 2/61). `matched_by` lists `"semantic"`, `"keyword"` or both. A reranker runs on the fused results. Use keyword or hybrid mode for exact identifiers and names (`"CLM-1003"`); the tokenizer and its limits are described in `ragsearch.lexical` and [ADR-0013](./adr/ADR-0013-hybrid-search.md).
+`similarity` is always the cosine similarity; a keyword-only hit has none. `keyword_score` is a BM25 score, unbounded and comparable only within one query. `fusion_score` runs from 0 to 1, and is above 1 only for a record that holds an identifier from the query. `matched_by` lists `"semantic"`, `"keyword"` or both. A reranker runs on the fused results. Use keyword or hybrid mode for exact identifiers and names (`"CLM-1003"`); the tokenizer and its limits are described in `ragsearch.lexical` and [ADR-0013](./adr/ADR-0013-hybrid-search.md).
 
 ```python
 engine.search("CLM-1003", top_k=3, mode="hybrid")

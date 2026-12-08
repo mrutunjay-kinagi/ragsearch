@@ -141,7 +141,7 @@ for result in results:
 # - excerpt: up to 200 chars of the matched chunk (for display; answer() sends the full chunk to the LLM)
 ```
 
-**Search modes.** `search()` ranks by embedding similarity by default. For an exact identifier or name, pass `mode="keyword"` (BM25 over the indexed text, no embedding request) or `mode="hybrid"` (both rankings, fused by rank):
+**Search modes.** `search()` ranks by embedding similarity by default. For an exact identifier or name, pass `mode="keyword"` (BM25 over the indexed text, no embedding request) or `mode="hybrid"` (both, combined in one score):
 
 ```python
 rag_engine.search("CLM-1003", top_k=3, mode="hybrid")

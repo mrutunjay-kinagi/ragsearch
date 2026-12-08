@@ -2,7 +2,7 @@
 
 A walkthrough on one table: 24 support tickets for home network products. It shows which questions search answers, which need SQL, how to tell when the data holds no answer, and how to measure the result.
 
-Every example on this page runs as written, in order, from the root of a clone of the repository. All but the last need no API key: they use a local embedding model. The outputs shown are from ragsearch 0.3.0 with the default `sentence_transformers` model (`all-MiniLM-L6-v2`); another embedding model gives other scores and can give another order.
+Every example on this page runs as written, in order, from the root of a clone of the repository. All but the last need no API key: they use a local embedding model. The outputs shown are from the default `sentence_transformers` model (`all-MiniLM-L6-v2`); another embedding model gives other scores and can give another order. They are from the version after 0.3.0, which changed hybrid search: in 0.3.0 the `hybrid` line of section 6 reads `0.4` and `0.7`, and the first example of section 4 returns other tickets.
 
 ```bash
 pip install 'ragsearch[sql]' sentence-transformers
@@ -99,7 +99,7 @@ print([(row["fields"]["ticket_id"], row["fields"]["priority"], row["fields"]["st
 ```
 
 ```text
-[('TCK-2013', 'low', 'resolved'), ('TCK-2004', 'high', 'escalated'), ('TCK-2011', 'high', 'resolved')]
+[('TCK-2011', 'high', 'resolved'), ('TCK-2013', 'low', 'resolved'), ('TCK-2017', 'high', 'resolved')]
 ```
 
 `engine.as_tools()` gives the engine as tools for an LLM agent, and `include_sql=True` adds `query_table`, which runs one read-only SQL query over the table. The table is always named `data`:
@@ -168,13 +168,13 @@ for mode in ("semantic", "keyword", "hybrid"):
 ```text
 semantic  hit rate at 1: 0.5  at 3: 1.0  missed: 0
 keyword   hit rate at 1: 0.4  at 3: 0.4  missed: 6
-hybrid    hit rate at 1: 0.4  at 3: 0.7  missed: 3
+hybrid    hit rate at 1: 0.8  at 3: 1.0  missed: 0
 ```
 
 Read the numbers with their limits in mind:
 
 - **They describe these ten questions, not search in general.** Seven of the ten are paraphrases, which favours semantic mode. A set made of identifiers would favour keyword mode.
-- **Hybrid is not automatically the best of both.** On the paraphrased questions here, tickets that share an everyday word with the question ("night", "customer") outrank the right one. On the three exact-value questions hybrid and keyword find the right ticket first, and semantic does not.
+- **Hybrid combined both here, and that is not guaranteed.** It kept semantic search's paraphrase hits and keyword search's exact-value hits: on the three exact-value questions hybrid and keyword find the right ticket first, and semantic does not. On public benchmarks where keyword search is the stronger side, hybrid scores a little below the simpler fusion it replaced; [ADR-0013](./adr/ADR-0013-hybrid-search.md#amendment-the-fusion-after-030) has the numbers.
 - **Ten cases is a small set.** One question changes a hit rate by 0.1.
 
 So measure with your own questions before you choose a mode. Pass `RetrievalThresholds(min_hit_rate=...)` to turn the measurement into a pass or fail for CI; see [Retrieval evaluation](https://github.com/mrutunjay-kinagi/ragsearch#evaluation) in the README. An agent does not have to choose once: the `search` tool takes a `mode` per call, and its description tells the model when to use each.

@@ -33,7 +33,7 @@ import pandas as pd
 
 from . import _grep
 from .engine import CHARS_PER_TOKEN, RagSearchEngine, estimate_tokens
-from .lexical import RRF_K, SEARCH_MODES, tokenize, validate_search_mode
+from .lexical import SEARCH_MODES, tokenize, validate_search_mode
 from .errors import MissingOptionalDependencyError
 from .sql import (
     DEFAULT_MAX_ROWS,
@@ -799,13 +799,15 @@ class RagSearchToolkit:
 
     @staticmethod
     def _result_score(result: Dict[str, Any], mode: str) -> float:
-        """The score that ordered ``result``: cosine similarity, BM25 score, or the fused rank score.
+        """The score that ordered ``result``: cosine similarity, BM25 score, or the fused score.
 
-        The fused (RRF) score is scaled so that 1.0 means "ranked first by both the semantic and the
-        keyword ranking" and 0.5 "ranked first by one of them only"; the raw value tops out at 0.033.
+        The fused score is half the similarity (rescaled over the candidates) and half the share of
+        the query that the record contains: 1.0 means "the closest record, and it holds the whole
+        query", 0.5 "one of the two". The bonus of a record that holds an identifier from the query
+        is not shown: the value stops at 1.0.
         """
         if mode == "hybrid" and result.get("fusion_score") is not None:
-            return round(float(result["fusion_score"]) * (RRF_K + 1) / 2.0, 4)
+            return round(min(float(result["fusion_score"]), 1.0), 4)
         if mode == "keyword" and result.get("keyword_score") is not None:
             return round(float(result["keyword_score"]), 4)
         return round(float(result.get("similarity") or 0.0), 4)
