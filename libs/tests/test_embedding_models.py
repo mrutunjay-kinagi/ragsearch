@@ -8,12 +8,14 @@ from libs.ragsearch.errors import ModelNotFoundError
 from libs.ragsearch.embedding_models import (
     DEFAULT_COHERE_EMBEDDING_INPUT_TYPE,
     DEFAULT_COHERE_EMBEDDING_MODEL,
+    DEFAULT_COHERE_QUERY_INPUT_TYPE,
     CohereEmbeddingAdapter,
     OllamaEmbeddingAdapter,
     OpenAIEmbeddingAdapter,
     SentenceTransformersEmbeddingAdapter,
     create_embedding_model,
     describe_embedding_model,
+    embed_queries,
     extract_embeddings,
 )
 
@@ -178,3 +180,105 @@ def test_describe_embedding_model_falls_back_to_class_name_for_custom_models():
             return SimpleNamespace(embeddings=[[1.0]])
 
     assert describe_embedding_model(CustomEmbedder()) == "CustomEmbedder"
+
+
+# --- Query embeddings (#92) ---------------------------------------------------------------------------
+
+
+def test_cohere_adapter_embeds_queries_as_search_query_and_records_as_search_document():
+    client = _RecordingCohereClient()
+    model = create_embedding_model(provider="cohere", cohere_client=client)
+
+    model.embed(["a record"])
+    model.embed_query(["a question"])
+
+    assert DEFAULT_COHERE_QUERY_INPUT_TYPE == "search_query"
+    assert client.calls == [
+        {"texts": ["a record"], "model": "embed-v4.0", "input_type": "search_document"},
+        {"texts": ["a question"], "model": "embed-v4.0", "input_type": "search_query"},
+    ]
+
+
+def test_cohere_query_input_type_can_be_changed_or_made_the_same():
+    client = _RecordingCohereClient()
+
+    CohereEmbeddingAdapter(client=client, query_input_type="search_document").embed_query(["q"])
+
+    assert client.calls[0]["input_type"] == "search_document"
+
+
+def test_cohere_embed_query_reports_a_missing_model_like_embed():
+    model = CohereEmbeddingAdapter(client=_MissingModelCohereClient(), model="retired-model")
+
+    with pytest.raises(ModelNotFoundError, match="retired-model"):
+        model.embed_query(["q"])
+
+
+def test_embed_queries_uses_embed_query_when_the_model_defines_it():
+    class TwoWay:
+        def embed(self, texts):
+            return ("document", list(texts))
+
+        def embed_query(self, texts):
+            return ("query", list(texts))
+
+    class OneWay:
+        def embed(self, texts):
+            return ("document", list(texts))
+
+    assert embed_queries(TwoWay(), ["q"]) == ("query", ["q"])
+    assert embed_queries(OneWay(), ("q",)) == ("document", ["q"])
+
+
+def test_embed_queries_accepts_a_function_set_on_the_instance_and_ignores_a_mock():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    attached = SimpleNamespace(embed=lambda texts: "document", embed_query=lambda texts: "query")
+    assert embed_queries(attached, ["q"]) == "query"
+
+    mock = MagicMock()
+    mock.embed.return_value = "document"
+    assert embed_queries(mock, ["q"]) == "document"
+    mock.embed_query.assert_not_called()
+
+
+def test_the_engine_embeds_records_with_embed_and_the_query_with_embed_query(tmp_path):
+    import pandas as pd
+
+    from libs.ragsearch.engine import RagSearchEngine
+    from libs.ragsearch.vector_db import VectorDB
+    from libs.tests.fakes import CannedLLMClient, KeywordEmbeddingModel
+
+    class TwoWayModel(KeywordEmbeddingModel):
+        def __init__(self):
+            super().__init__(["water", "glass"])
+            self.record_calls, self.query_calls = [], []
+
+        def embed(self, texts):
+            self.record_calls.append(list(texts))
+            return super().embed(texts)
+
+        def embed_query(self, texts):
+            self.query_calls.append(list(texts))
+            return super().embed(texts)
+
+    model = TwoWayModel()
+    engine = RagSearchEngine(
+        data=pd.DataFrame({"note": ["water leak under the sink", "glass cracked by gravel"]}),
+        embedding_model=model,
+        llm_client=CannedLLMClient("Answer [1]."),
+        vector_db=VectorDB(embedding_dim=3),
+        save_dir=str(tmp_path / "embeddings"),
+        file_name="notes.csv",
+    )
+    records_embedded = len(model.record_calls)
+
+    results = engine.search("water", top_k=1)
+    engine.search("glass", top_k=1, mode="hybrid")
+    engine.search("glass", top_k=1, mode="keyword")
+    engine.answer("water", top_k=1)
+
+    assert results[0]["citation"]["record_id"] == 0
+    assert model.query_calls == [["water"], ["glass"], ["water"]]  # keyword mode embeds nothing
+    assert len(model.record_calls) == records_embedded and records_embedded >= 1

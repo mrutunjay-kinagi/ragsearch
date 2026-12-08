@@ -12,7 +12,7 @@ from time import perf_counter
 from typing import Any, Dict, List, Optional
 import pandas as pd
 from .errors import LLMNotConfiguredError, NoDataFoundError
-from .embedding_models import EmbeddingModel, describe_embedding_model, extract_embeddings
+from .embedding_models import EmbeddingModel, describe_embedding_model, embed_queries, extract_embeddings
 from .llm_clients import LLMClient
 from .chunking import ChunkingStrategy, RowChunkingStrategy, describe_chunking_strategy
 from .reranking import NoOpReranker, Reranker
@@ -444,7 +444,8 @@ class RagSearchEngine:
 
     def _dense_candidates(self, query: str, top_k: int) -> List[tuple]:
         """Embed the query and return ``(record_id, cosine similarity)`` pairs, best first."""
-        query_response = self.embedding_model.embed(texts=[preprocess_search_text(query)])
+        # A model that embeds queries differently from records (Cohere) defines embed_query (#92).
+        query_response = embed_queries(self.embedding_model, [preprocess_search_text(query)])
         query_embedding = extract_embeddings(query_response)[0]
         results = search_vector_db(self.vector_db, query_embedding, top_k=top_k)
         return [(int(result["index"]), float(result.get("similarity", 0.0))) for result in results]

@@ -12,6 +12,8 @@ from .errors import ModelNotFoundError, is_model_not_found_error, provider_error
 DEFAULT_COHERE_EMBEDDING_MODEL = "embed-v4.0"
 # v3+ Cohere embed models require input_type: https://docs.cohere.com/v1/reference/embed
 DEFAULT_COHERE_EMBEDDING_INPUT_TYPE = "search_document"
+# What a search query is embedded as (#92). Cohere trains the two types as a pair.
+DEFAULT_COHERE_QUERY_INPUT_TYPE = "search_query"
 DEFAULT_SENTENCE_TRANSFORMERS_MODEL = "all-MiniLM-L6-v2"
 DEFAULT_OPENAI_EMBEDDING_MODEL = "text-embedding-3-small"
 DEFAULT_OLLAMA_EMBEDDING_MODEL = "nomic-embed-text"
@@ -19,10 +21,28 @@ DEFAULT_OLLAMA_EMBEDDING_MODEL = "nomic-embed-text"
 
 @runtime_checkable
 class EmbeddingModel(Protocol):
-    """Minimal contract required by retrieval/indexing paths."""
+    """Minimal contract required by retrieval/indexing paths.
+
+    ``embed(texts)`` is required. A model may also define ``embed_query(texts)``, with the same
+    return value: the engine then uses it for search queries and ``embed`` for the indexed
+    records. Providers whose models embed a query differently from a document (Cohere) need it;
+    for the others one method is enough.
+    """
 
     def embed(self, texts: Sequence[str]) -> Any:
         ...
+
+
+def embed_queries(embedding_model: Any, texts: Sequence[str]) -> Any:
+    """Embed search queries: with ``embed_query`` when the model defines it, else with ``embed``."""
+    # Looked up on the class and the instance's own attributes, not with getattr on the instance:
+    # a mock answers to every name, and would be asked for a method it does not really have.
+    embed_query = getattr(type(embedding_model), "embed_query", None) or getattr(embedding_model, "__dict__", {}).get(
+        "embed_query"
+    )
+    if callable(embed_query):
+        return embedding_model.embed_query(texts=list(texts))
+    return embedding_model.embed(texts=list(texts))
 
 
 @dataclass
@@ -39,10 +59,19 @@ class CohereEmbeddingAdapter:
     client: Any
     model: str = DEFAULT_COHERE_EMBEDDING_MODEL
     input_type: str = DEFAULT_COHERE_EMBEDDING_INPUT_TYPE
+    query_input_type: str = DEFAULT_COHERE_QUERY_INPUT_TYPE
 
     def embed(self, texts: Sequence[str]) -> Any:
+        """Embed records for the index (``input_type``, default ``search_document``)."""
+        return self._embed(texts, self.input_type)
+
+    def embed_query(self, texts: Sequence[str]) -> Any:
+        """Embed search queries (``query_input_type``, default ``search_query``)."""
+        return self._embed(texts, self.query_input_type)
+
+    def _embed(self, texts: Sequence[str], input_type: str) -> Any:
         try:
-            return self.client.embed(texts=list(texts), model=self.model, input_type=self.input_type)
+            return self.client.embed(texts=list(texts), model=self.model, input_type=input_type)
         except Exception as exc:
             if is_model_not_found_error(exc):
                 raise ModelNotFoundError(
