@@ -79,6 +79,10 @@ cohere = ["cohere"]
 
 [tool.poetry.scripts]
 ragsearch-mcp = "ragsearch.mcp_server:main"
+# Alias with the package name: MCP registry clients launch a PyPI package by running an
+# executable named after the package (uvx --from 'ragsearch[mcp]' ragsearch <path>), so
+# without this script a registry install cannot start the server. Same entry point.
+ragsearch = "ragsearch.mcp_server:main"
 
 [tool.poetry.group.dev.dependencies]
 # The real ollama client, so tests catch response-type drift in the Ollama adapters (#129).

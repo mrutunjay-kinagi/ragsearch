@@ -4,18 +4,36 @@
 
 ## Install
 
+No API key (keyword and grep search only, nothing downloaded):
+
+```bash
+pip install 'ragsearch[mcp]'
+ragsearch-mcp /data/claims.csv
+```
+
+Or with [uv](https://docs.astral.sh/uv/) and no install step. The command is
+`ragsearch`, the package name, which is an alias of `ragsearch-mcp`; MCP
+registry clients launch a PyPI package by that name, so this is also the form
+the registry listing in `server.json` uses:
+
+```bash
+uvx --from 'ragsearch[mcp]' ragsearch /data/claims.csv
+```
+
+With a Cohere key (search by meaning, the default embedding provider):
+
 ```bash
 pip install 'ragsearch[mcp,cohere]'
+COHERE_API_KEY=your-key ragsearch-mcp /data/claims.csv
 ```
 
 The `mcp` extra installs version 2 of the `mcp` package. The `cohere` extra is
 there because Cohere is the default embedding provider and its SDK is not part
-of the base install. If you use another embedding provider (local
-sentence-transformers, Ollama or OpenAI), `pip install 'ragsearch[mcp]'` plus
-that provider's package is enough, and so is `pip install 'ragsearch[mcp]'`
-alone for the no-key embedding-free first run below. With `COHERE_API_KEY`
-set but the Cohere extra missing, startup exits with an error naming the
-install command.
+of the base install, so the no-key install stays slim. If you use another
+embedding provider (local sentence-transformers, Ollama or OpenAI),
+`pip install 'ragsearch[mcp]'` plus that provider's package is enough. With
+`COHERE_API_KEY` set but the Cohere extra missing, startup exits with an error
+naming the install command.
 
 ## Run
 
@@ -76,6 +94,21 @@ claude mcp add claims --env COHERE_API_KEY=your-key -- \
       "command": "ragsearch-mcp",
       "args": ["/data/claims.csv", "--name-prefix", "claims_", "--embeddings-dir", "/data/.ragsearch-cache"],
       "env": {"COHERE_API_KEY": "your-key"}
+    }
+  }
+}
+```
+
+**Cursor** reads the same `mcpServers` shape from `.cursor/mcp.json` in the
+project (or `~/.cursor/mcp.json` for every project). The no-key form, with uv
+doing the install:
+
+```json
+{
+  "mcpServers": {
+    "ragsearch": {
+      "command": "uvx",
+      "args": ["--from", "ragsearch[mcp]", "ragsearch", "/data/contracts/"]
     }
   }
 }
@@ -171,3 +204,16 @@ If the server cannot start (missing file, missing key, missing extra), it prints
 - The file is indexed at startup. A large file with a remote embedding provider delays the first tool listing; the embedding cache makes later starts fast.
 - The toolkit's session budgets (`max_calls`, `max_total_result_tokens`) are not exposed as options, because a server process outlives a single conversation. The per-call cap applies.
 - The `ragsearch-mcp` command indexes with the default FAISS backend; it has no ChromaDB option. To serve a ChromaDB-backed index, build the engine with `setup(..., use_chromadb=True)` in your own program and pass `engine.as_tools()` to `build_server()`.
+
+## MCP registry listing
+
+`server.json` in the repository root is the listing for the official MCP
+Registry (`io.github.mrutunjay-kinagi/ragsearch`). It describes the no-key
+install above: PyPI package `ragsearch`, run with
+`uvx --from 'ragsearch[mcp]==<version>' ragsearch <path>`, stdio transport, one
+required positional argument for the file or folder to index. The version in
+`server.json` must match a release already on PyPI whose README carries the
+`mcp-name:` ownership marker, so a registry publish happens after the PyPI
+release, never before; the maintainer steps are in
+`.github/maintainer-mcp-registry.md`. The registry is still in preview, so
+the listing format may change before general availability.

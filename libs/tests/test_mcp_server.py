@@ -51,6 +51,12 @@ def test_client_lists_the_toolkit_tools_with_descriptions_and_schemas():
     listed, info, instructions = _run(scenario)
 
     assert info.name == "ragsearch"
+    assert info.version  # the installed package version, not blank
+    for tool in listed.tools:
+        assert tool.title
+        assert tool.annotations is not None
+        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.destructive_hint is False
     assert "the table 'claims.csv'" in instructions
     assert [tool.name for tool in listed.tools] == ["search", "get_record", "describe_index", "grep"]
     for tool, spec in zip(listed.tools, toolkit.specs):
