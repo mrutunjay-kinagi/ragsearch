@@ -201,7 +201,7 @@ def test_search_raises_value_error_for_invalid_embedding_response(tmp_path):
         def embed(self, texts):
             self._call_count += 1
             if self._call_count == 1:
-                # First call is the index-time probe/embed — return valid vectors.
+                # First call is the index-time probe/embed, return valid vectors.
                 return DummyEmbeddingResponse([[1.0, 0.0, 0.0, 0.0]] * len(texts))
             # Subsequent calls (search) return a bad response.
             return object()
@@ -286,7 +286,7 @@ def test_answer_prompt_contains_full_text_of_long_chunk(tmp_path):
     assert len(payload["citations"][0]["excerpt"]) <= 200
 
 
-def test_answer_prompt_uses_chunk_text_not_whole_document(tmp_path):
+def test_answer_prompt_uses_chunk_text_not_whole_document_when_opted_out(tmp_path):
     document = "beta intro words here. alpha late-section-sentinel details"
     data = pd.DataFrame(
         [{"text": document, "source_path": "/docs/doc.txt", "parser_name": "fallback/plain_text"}]
@@ -300,7 +300,8 @@ def test_answer_prompt_uses_chunk_text_not_whole_document(tmp_path):
         chunking_strategy=FixedWordChunkingStrategy(words_per_chunk=4),
     )
 
-    payload = engine.answer("alpha", top_k=1)
+    # Whole-document context is the default since #120; opting out keeps chunk-only context.
+    payload = engine.answer("alpha", top_k=1, whole_document_context=False)
     prompt = engine.llm_client.prompts[0]
     chunk = payload["results"][0]["metadata"]["combined_text"]
 

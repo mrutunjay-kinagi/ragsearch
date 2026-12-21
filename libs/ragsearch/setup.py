@@ -248,7 +248,8 @@ def setup(data_path: Path,
           llm_model_name: Optional[str] = None,
           llm_base_url: Optional[str] = None,
           max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS,
-          search_mode: str = "semantic"):
+          search_mode: str = "semantic",
+          whole_document_context: bool = True):
     """
     Initializes the RAG search engine from structured or unstructured data.
 
@@ -287,7 +288,11 @@ def setup(data_path: Path,
             the LLM (default 3000); None disables the cap.
         search_mode (str): What search() and answer() do when no mode is passed: "semantic" (default),
             "keyword" (BM25 over the indexed text, no embedding request per query) or "hybrid" (both,
-            fused by reciprocal rank). search(query, mode=...) overrides it per call. FAISS backend only.
+            fused; see search()). search(query, mode=...) overrides it per call. FAISS backend only.
+        whole_document_context (bool): When True (default), answer() sends the whole source document
+            for a chunked result when it fits the remaining context budget, instead of the matched
+            chunk only (#120); a document that does not fit falls back to its chunk. Pass False for
+            chunk-only context. answer(whole_document_context=...) overrides it per call.
     Returns:
         RagSearchEngine: The initialized RAG search engine.
     Raises:
@@ -446,6 +451,7 @@ def setup(data_path: Path,
             max_context_tokens=max_context_tokens,
             text_columns=text_columns,
             search_mode=search_mode,
+            whole_document_context=whole_document_context,
             chromadb_sqlite_path=chromadb_sqlite_path,
             chromadb_collection_name=chromadb_collection_name
         )
@@ -481,6 +487,7 @@ def setup(data_path: Path,
             max_context_tokens=max_context_tokens,
             text_columns=text_columns,
             search_mode=search_mode,
+            whole_document_context=whole_document_context,
             file_name=file_name
         )
 

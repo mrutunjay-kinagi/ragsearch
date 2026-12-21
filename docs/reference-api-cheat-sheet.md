@@ -47,6 +47,7 @@ setup(
 | `reranker` | Reranker | None | Optional result reranker. It receives `candidate_k` results and the first `top_k` of its answer are returned |
 | `candidate_k` | int | None | How many results the reranker is given per search. Default: `top_k` without a reranker, `max(4 * top_k, 20)` with one. Never fewer than `top_k` |
 | `search_mode` | str | "semantic" | Default mode of `search()` and `answer()`: "semantic", "keyword" or "hybrid". See `engine.search` |
+| `whole_document_context` | bool | True | `answer()` sends the whole source document for a chunked result when it fits the remaining context budget, instead of the matched chunk only; a document that does not fit falls back to its chunk. Pass False for chunk-only context |
 | `observability_max_events` | int | 1000 | Max retained in-memory observability events |
 | `embedding_model_name` | str | None | Provider-specific embedding model name (Cohere default: `embed-v4.0`) |
 | `embedding_api_key` | str | None | Embedding-provider API key. Defaults to `llm_api_key` only when the providers match; required when they differ (except keyless `ollama` / `sentence_transformers`) |
@@ -169,13 +170,15 @@ Generate a grounded answer to a question using retrieved sources.
     # ... citation objects only (see citation structure above)
   ],
   "context": "[1] source_path: public:titanic.csv...\\n\\n[2]...",  # Numbered sources sent to the LLM
-  "context_sources": 5,          # How many results were sent to the LLM
+  "context_sources": 5,          # How many source blocks were sent to the LLM
+  "context_whole_documents": 0,  # How many blocks are a whole document, not a chunk
+  "whole_document_context": True,
   "context_truncated": False,    # True when sources were dropped or cut to fit max_context_tokens
   "context_tokens_estimate": 1840
 }
 ```
 
-`context` contains the **full text** of each retrieved chunk, not the 200-char `excerpt`. For unstructured files (chunked by default) that is the matched chunk rather than the whole source document. Sources are added in score order up to `max_context_tokens` (default 3000; override per call with `answer(query, max_context_tokens=...)`), and `citations` lists only the sources that were sent.
+`context` contains the **full text** of each retrieved chunk, not the 200-char `excerpt`. For unstructured files (chunked by default), a result whose whole source document fits the remaining budget is sent as that document, once per document, marked `scope: full document`; a document that does not fit falls back to the matched chunk. Pass `whole_document_context=False` to `setup()` or to `answer()` for chunk-only context. Sources are added in score order up to `max_context_tokens` (default 3000; override per call with `answer(query, max_context_tokens=...)`), and `citations` lists only the sources that were sent.
 
 **Example:**
 ```python
