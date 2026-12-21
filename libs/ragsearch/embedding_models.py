@@ -237,8 +237,11 @@ def describe_embedding_model(embedding_model: Any) -> str:
 
     The identity is the class name plus the model name, taken from a string
     ``model_name`` or ``model`` attribute when the object has one
-    (for example ``"OpenAIEmbeddingAdapter:text-embedding-3-small"``).
+    (for example ``"OpenAIEmbeddingAdapter:text-embedding-3-small"``). An embedding-free engine
+    (#182) has no model and is described as ``"none"``.
     """
+    if embedding_model is None:
+        return "none"
     identity = type(embedding_model).__name__
     for attribute in ("model_name", "model"):
         name = getattr(embedding_model, attribute, None)

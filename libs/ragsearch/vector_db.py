@@ -5,17 +5,30 @@ the optional persistent ChromaDB index (ChromaVectorDB, #76).
 Both implement the VectorBackend protocol (``insert`` / ``search``), so the
 engine indexes and searches the same way whichever backend setup() built.
 chromadb itself is an optional extra (#125) and is only imported inside
-ChromaDB mode, never at module import time.
+ChromaDB mode, never at module import time. FAISS is imported the same way,
+when a VectorDB is built, so importing this module (as setup() does) loads
+neither FAISS nor NumPy: an embedding-free engine (#182) never touches them.
 """
 import math
-
-import faiss
-import numpy as np
 import logging
 
 from .errors import MissingOptionalDependencyError, NoDataFoundError
 
 logger = logging.getLogger(__name__)
+
+
+def _import_faiss():
+    """Import FAISS, only when a vector index is actually built (#182)."""
+    import faiss
+
+    return faiss
+
+
+def _import_numpy():
+    """Import NumPy, only when vectors are normalized or searched (#182)."""
+    import numpy
+
+    return numpy
 
 class VectorDB:
     def __init__(self, embedding_dim: int = 1024):
@@ -31,7 +44,7 @@ class VectorDB:
             raise ValueError("embedding_dim must be a positive integer")
         # Use IndexFlatIP for cosine similarity (requires normalized embeddings)
         self.embedding_dim = embedding_dim
-        self.index = faiss.IndexFlatIP(embedding_dim)
+        self.index = _import_faiss().IndexFlatIP(embedding_dim)
         self.metadata_store = {}  # Dictionary to store metadata
         self.current_id = 0  # Incremental ID to track embeddings
         logger.info(f"FAISS VectorDB initialized with dimension: {embedding_dim}")
@@ -45,12 +58,13 @@ class VectorDB:
             metadata (dict): Metadata associated with the embedding.
         """
         normalized = self._normalize_embedding(embedding)
+        np = _import_numpy()
         self.index.add(np.array([normalized], dtype=np.float32))
         self.metadata_store[self.current_id] = metadata
         self.current_id += 1
 
     @staticmethod
-    def _normalize_embedding(embedding: list) -> np.ndarray:
+    def _normalize_embedding(embedding: list):
         """
         Normalizes the embedding to a unit vector.
 
@@ -59,6 +73,7 @@ class VectorDB:
         Returns:
             np.ndarray: The normalized embedding.
         """
+        np = _import_numpy()
         embedding = np.array(embedding, dtype=np.float32)
         norm = np.linalg.norm(embedding)
         if norm == 0:
@@ -82,6 +97,7 @@ class VectorDB:
 
             # Normalize the query embedding
             normalized_query = self._normalize_embedding(query_embedding)
+            np = _import_numpy()
             normalized_query = np.array([normalized_query], dtype=np.float32)
 
             # Perform the search

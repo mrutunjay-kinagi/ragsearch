@@ -13,16 +13,18 @@ The extra installs version 2 of the `mcp` package.
 ## Run
 
 ```bash
-COHERE_API_KEY=... ragsearch-mcp /data/claims.csv
+ragsearch-mcp /data/claims.csv
 ```
 
 The command indexes the file, then speaks MCP on stdin and stdout until the client disconnects. A client normally starts it for you (see below). Logs and errors go to stderr.
 
-By default the server is retrieval-only: it builds no LLM client and needs only the embedding provider's key. It offers four tools:
+With no API key in the environment, that first session is embedding-free: keyword and grep search only, with no account, no key and no model download, and a warning on stderr saying so. With `COHERE_API_KEY` set, it uses Cohere embeddings instead, as before. `--embedding-provider` picks a provider explicitly (`none`, `cohere`, `openai`, `ollama` or `sentence_transformers`); an explicit provider without its key is a startup error naming the variable to set.
+
+By default the server is retrieval-only: it builds no LLM client. It offers four tools:
 
 | Tool | What it does |
 |------|--------------|
-| `search(query, top_k, mode)` | Hybrid search by default (`mode`: `hybrid`, `keyword` or `semantic`); each result has a `record_id`. `--search-mode` sets the default |
+| `search(query, top_k, mode)` | Hybrid search by default, or keyword when embedding-free (`mode`: `hybrid`, `keyword` or `semantic`; semantic and hybrid on an embedding-free index return a structured error explaining how to enable embeddings); each result has a `record_id`. `--search-mode` sets the default |
 | `get_record(record_id, field, offset)` | Read one record in full, paging through long text |
 | `describe_index()` | What is indexed: source, kind, size, fields |
 | `grep(pattern, field, ignore_case, regex, max_matches)` | Find an exact string (an identifier, a code, a phrase); no embedding request |
@@ -31,7 +33,9 @@ Results, the per-call token cap and the error objects are described in the [agen
 
 ### No API key at all
 
-With a local embedding model nothing leaves the machine:
+Just run it: with no key in the environment the server is embedding-free (keyword and grep only), and `--embedding-provider none` asks for that explicitly even when a key is set. Nothing is downloaded and no embedding cache directory is created.
+
+To search by meaning with no key, use a local embedding model; nothing leaves the machine:
 
 ```bash
 pip install sentence-transformers
@@ -63,7 +67,7 @@ claude mcp add claims --env COHERE_API_KEY=your-key -- \
 }
 ```
 
-Use absolute paths: a client starts the server in a working directory of its own choosing. For the same reason pass `--embeddings-dir`; without it the embedding cache goes to `./embeddings` under that directory, and the file may be embedded again on each start. If `ragsearch-mcp` is installed in a virtual environment, give the full path to the command.
+Use absolute paths: a client starts the server in a working directory of its own choosing. For the same reason pass `--embeddings-dir` when embeddings are on; without it the embedding cache goes to `./embeddings` under that directory, and the file may be embedded again on each start. An embedding-free server writes no cache. If `ragsearch-mcp` is installed in a virtual environment, give the full path to the command.
 
 To serve several files, add one server entry per file, each with its own `--name-prefix`.
 
@@ -73,11 +77,11 @@ To serve several files, add one server entry per file, each with its own `--name
 |--------|---------|---------|
 | `data_path` | | File to index: CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text |
 | `--engine-factory module.function` | | Instead of `data_path`: a function that returns a ready engine |
-| `--embedding-provider` | `cohere` | `cohere`, `openai`, `ollama` or `sentence_transformers` |
+| `--embedding-provider` | `cohere` when `COHERE_API_KEY` is set, otherwise `none` | `none` (keyword and grep only), `cohere`, `openai`, `ollama` or `sentence_transformers` |
 | `--embedding-model` | provider default | Embedding model name |
 | `--embedding-base-url` | | OpenAI-compatible or Ollama server URL |
 | `--embedding-api-key-env` | see below | Environment variable holding the embedding key |
-| `--embeddings-dir` | `./embeddings` | Embedding cache directory |
+| `--embeddings-dir` | `./embeddings` | Embedding cache directory (unused when embedding-free) |
 | `--llm-provider` | `none` | `cohere`, `openai` or `ollama` adds the `answer` tool |
 | `--llm-model`, `--llm-base-url`, `--llm-api-key-env` | | As for embeddings |
 | `--name-prefix` | | Prefix for tool names, for example `claims_` |

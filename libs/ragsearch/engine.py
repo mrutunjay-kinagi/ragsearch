@@ -11,7 +11,12 @@ import math
 from time import perf_counter
 from typing import Any, Dict, List, Optional
 import pandas as pd
-from .errors import LLMNotConfiguredError, NoDataFoundError
+from .errors import (
+    EmbeddingsNotConfiguredError,
+    LLMNotConfiguredError,
+    NoDataFoundError,
+    embeddings_not_configured_message,
+)
 from .embedding_models import EmbeddingModel, describe_embedding_model, embed_queries, extract_embeddings
 from .llm_clients import LLMClient
 from .chunking import ChunkingStrategy, RowChunkingStrategy, describe_chunking_strategy
@@ -25,7 +30,6 @@ from .utils import (extract_textual_columns,
                     search_vector_db,
                     log_data_summary)
 from .vector_backends import VectorBackend
-from flask import Flask, request, jsonify, render_template
 import threading
 from pathlib import Path
 
@@ -85,7 +89,7 @@ class RagSearchEngine:
 
     def __init__(self,
                  data: pd.DataFrame,
-                 embedding_model: EmbeddingModel,
+                 embedding_model: Optional[EmbeddingModel],
                  llm_client: Optional[LLMClient],
                  vector_db: VectorBackend = None,
                  batch_size: int = 100,
@@ -98,7 +102,7 @@ class RagSearchEngine:
                  chromadb_collection_name: str = None,
                  max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS,
                  text_columns: Optional[List[str]] = None,
-                 search_mode: str = "semantic",
+                 search_mode: Optional[str] = None,
                  candidate_k: Optional[int] = None,
                  whole_document_context: bool = True):
         """
@@ -106,7 +110,10 @@ class RagSearchEngine:
 
         Args:
             data (pd.DataFrame): The input data containing structured information.
-            embedding_model (EmbeddingModel): Embedding provider implementing the embedding contract.
+            embedding_model (EmbeddingModel): Embedding provider implementing the embedding contract,
+                or None for an embedding-free engine (#182): the data is indexed for keyword (BM25)
+                search and grep only, with no embedding model, no vector index and no embedding
+                cache. Semantic and hybrid search then raise EmbeddingsNotConfiguredError.
             llm_client (LLMClient): Baseline generation client implementing the LLM contract, or None
                 for a retrieval-only engine: search() works, answer() raises
                 LLMNotConfiguredError.
@@ -117,8 +124,10 @@ class RagSearchEngine:
                 text (object dtype) column. setup() passes ["text"] for parsed documents, so their
                 metadata, source path and parser name stay out of the indexed text (#119).
             search_mode (str): What search() and answer() do when no mode is passed: "semantic"
-                (default, embeddings only), "keyword" (BM25 only, no embedding request) or "hybrid"
-                (both, fused; see search()).
+                (embeddings only), "keyword" (BM25 only, no embedding request) or "hybrid"
+                (both, fused; see search()). None (default) means "semantic", or "keyword" for an
+                embedding-free engine. Asking an embedding-free engine for "semantic" or "hybrid"
+                as its default raises EmbeddingsNotConfiguredError here, at construction.
             candidate_k (int): How many results the reranker is given per search (#116).
                 Default: top_k without a reranker, max(4 * top_k, 20) with one.
             whole_document_context (bool): When True (default), answer() sends the whole source
@@ -143,17 +152,31 @@ class RagSearchEngine:
         if candidate_k is not None and (isinstance(candidate_k, bool) or not isinstance(candidate_k, int) or candidate_k < 1):
             raise ValueError("candidate_k must be a positive integer when provided")
         self.candidate_k = candidate_k
-        self.search_mode = validate_search_mode(search_mode)
+        # Embedding-free (#182): no model and no vector backend, but the keyword index below is
+        # still built, so keyword search, grep and the agent tools work with no key and no model.
+        self.embedding_free = embedding_model is None
+        if self.embedding_free and vector_db is not None:
+            raise ValueError(
+                "An embedding-free engine (embedding_model=None) has no vector index, so vector_db "
+                "must be None too. Pass an embedding model to use a vector backend, or drop the "
+                "backend for keyword and grep search only."
+            )
+        self.search_mode = validate_search_mode(
+            ("keyword" if self.embedding_free else "semantic") if search_mode is None else search_mode
+        )
+        if self.embedding_free and self.search_mode != "keyword":
+            raise EmbeddingsNotConfiguredError(embeddings_not_configured_message(self.search_mode))
         if not isinstance(whole_document_context, bool):
             raise ValueError("whole_document_context must be a bool")
         self.whole_document_context = whole_document_context
         # BM25 index over index_data["combined_text"]; built below when a backend indexes the data.
         self.lexical_index: Optional[BM25Index] = None
-        if vector_db is None and self.search_mode != "semantic":
+        if vector_db is None and not self.embedding_free and self.search_mode != "semantic":
             raise ValueError(
                 f"search_mode={self.search_mode!r} needs an indexed vector backend; "
                 "this engine was built without one (vector_db=None), so no keyword index exists. "
-                "Build the engine with setup() (FAISS by default, or ChromaDB with use_chromadb=True)."
+                "Build the engine with setup() (FAISS by default, or ChromaDB with use_chromadb=True), "
+                "or with embedding_provider=None for keyword and grep search only."
             )
         if observability_max_events is not None and observability_max_events <= 0:
             raise ValueError("observability_max_events must be > 0 when provided")
@@ -162,7 +185,7 @@ class RagSearchEngine:
         self.chromadb_collection_name = chromadb_collection_name
         self.index_data = data
         self.observability_events: List[Dict[str, Any]] = []
-        self.embedding_model_id = describe_embedding_model(embedding_model)
+        self.embedding_model_id = "none" if self.embedding_free else describe_embedding_model(embedding_model)
         self.indexing_diagnostics = {
             "manifest_version": EMBEDDING_MANIFEST_VERSION,
             "manifest_path": "",
@@ -177,8 +200,10 @@ class RagSearchEngine:
         if self.data.empty:
             raise NoDataFoundError("No data found in the provided DataFrame.")
 
-        # Ensure the embeddings directory exists
-        self.save_dir.mkdir(parents=True, exist_ok=True)
+        # Ensure the embeddings directory exists. An embedding-free engine writes no cache, so it
+        # creates no directory: a first run leaves nothing behind.
+        if not self.embedding_free:
+            self.save_dir.mkdir(parents=True, exist_ok=True)
 
         # Log data summary
         log_data_summary(self.data)
@@ -197,16 +222,31 @@ class RagSearchEngine:
         # Numeric columns are indexed as 'column: value' pairs (#78), unless the caller chose the columns.
         numeric_columns = extract_numeric_columns(data) if text_columns is None else []
 
-        # Build index rows before embedding so chunking strategy can expand records.
-        if self.vector_db is not None:
+        # Build index rows before embedding so chunking strategy can expand records. An
+        # embedding-free engine builds the same rows: they are what keyword search, grep,
+        # get_record and describe_index read, so record ids match an embedded engine over the
+        # same file and chunking.
+        if self.vector_db is not None or self.embedding_free:
             self.index_data = self._build_index_data(textual_columns, numeric_columns)
 
         # Index the data into whichever backend was provided (FAISS or ChromaDB).
         if self.vector_db is not None:
             self._process_and_store_embeddings()
+        if self.vector_db is not None or self.embedding_free:
             # Same rows, same order as the vectors: position i here is record_id i in FAISS. It is
             # built from index_data, not from the embedding cache, so cached runs index the same text.
             self.lexical_index = BM25Index(self.index_data["combined_text"].astype(str))
+        if self.embedding_free:
+            self.indexing_diagnostics = {
+                **self.indexing_diagnostics,
+                "total_records": int(len(self.index_data)),
+                "embedding_free": True,
+            }
+            self._emit_observability_event(
+                stage="indexing",
+                event="indexing_completed",
+                payload=self.indexing_diagnostics,
+            )
 
         logging.info("RAG Search Engine initialized successfully.")
     def chromadb_search(self, query: str, top_k: int = 5):
@@ -224,6 +264,8 @@ class RagSearchEngine:
         """
         from .vector_db import query_chromadb
 
+        if self.embedding_free:
+            raise EmbeddingsNotConfiguredError(embeddings_not_configured_message("semantic"))
         if not self.chromadb_sqlite_path or not self.chromadb_collection_name:
             raise ValueError("ChromaDB path and collection name must be set for chromadb_search.")
         query_response = embed_queries(self.embedding_model, [preprocess_search_text(query)])
@@ -484,6 +526,15 @@ class RagSearchEngine:
 
     def _dense_candidates(self, query: str, top_k: int) -> List[tuple]:
         """Embed the query and return ``(record_id, cosine similarity)`` pairs, best first."""
+        if self.embedding_free:
+            raise EmbeddingsNotConfiguredError(embeddings_not_configured_message("semantic"))
+        if self.vector_db is None:
+            raise ValueError(
+                "This engine has no vector index, so semantic and hybrid search are not available. "
+                "It was built without a vector backend (vector_db=None); build it with setup() "
+                "(FAISS by default, or ChromaDB with use_chromadb=True), or with "
+                "embedding_provider=None for keyword and grep search only."
+            )
         # A model that embeds queries differently from records (Cohere) defines embed_query (#92).
         query_response = embed_queries(self.embedding_model, [preprocess_search_text(query)])
         query_embedding = extract_embeddings(query_response)[0]
@@ -496,7 +547,8 @@ class RagSearchEngine:
             raise ValueError(
                 "This engine has no keyword index, so mode='keyword' and mode='hybrid' are not available. "
                 "It was built without a vector backend (vector_db=None), so nothing was indexed; "
-                "build the engine with setup() (FAISS by default, or ChromaDB with use_chromadb=True)."
+                "build the engine with setup() (FAISS by default, ChromaDB with use_chromadb=True, or "
+                "embedding_provider=None for keyword and grep search only)."
             )
         return self.lexical_index.search(query, top_k=top_k)
 
@@ -517,7 +569,10 @@ class RagSearchEngine:
             query (str): The search query.
             top_k (int): The number of top results to return.
             mode (str): "semantic", "keyword" or "hybrid". None (default) uses the engine's
-                ``search_mode``, which is "semantic" unless set at construction.
+                ``search_mode``, which is "semantic" unless set at construction, and "keyword" for
+                an embedding-free engine. On an embedding-free engine, "semantic" and "hybrid"
+                raise EmbeddingsNotConfiguredError, which says how to enable embeddings; they never
+                fall back to keyword silently.
 
         Modes:
             - "semantic": nearest embeddings (one embedding request). Best for questions about meaning.
@@ -549,6 +604,8 @@ class RagSearchEngine:
         search_started = perf_counter()
         try:
             mode = validate_search_mode(self.search_mode if mode is None else mode)
+            if self.embedding_free and mode != "keyword":
+                raise EmbeddingsNotConfiguredError(embeddings_not_configured_message(mode))
             logging.info(f"Processing search query: '{query}' (mode: {mode})")
 
             similarities: Dict[int, float] = {}
@@ -586,7 +643,7 @@ class RagSearchEngine:
 
             # Map indices to metadata and include the scores, excluding 'embedding'
             enriched_results = []
-            index_frame = self.index_data if self.vector_db is not None else self.data
+            index_frame = self.index_data if (self.vector_db is not None or self.embedding_free) else self.data
 
             for index in ranked_ids:
                 metadata = index_frame.iloc[index].to_dict()
@@ -853,7 +910,8 @@ class RagSearchEngine:
         how many sources were expanded, and ``context_sources`` counts the blocks sent, which
         can be fewer than the results when several chunks share one expanded document.
 
-        Retrieval uses the engine's ``search_mode`` (see ``search()``).
+        Retrieval uses the engine's ``search_mode`` (see ``search()``). An embedding-free engine
+        with an LLM answers from keyword results; without an LLM it raises LLMNotConfiguredError.
         """
         if self.llm_client is None:
             # Checked before searching, so a retrieval-only engine spends nothing on a call that cannot finish.
@@ -940,7 +998,10 @@ class RagSearchEngine:
             )
         logging.info("Launching browser-based search interface on http://%s:%s/ ...", host, port)
 
-        # Initialize Flask app
+        # Flask is imported here, not at module import: only the web interface needs it, and an
+        # embedding-free first run (#182) should not pay for it.
+        from flask import Flask, jsonify, render_template, request
+
         app = Flask(__name__, template_folder="templates")
 
         # Route for the index page

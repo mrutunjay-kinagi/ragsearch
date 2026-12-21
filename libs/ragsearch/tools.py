@@ -34,7 +34,7 @@ import pandas as pd
 from . import _grep
 from .engine import CHARS_PER_TOKEN, RagSearchEngine, estimate_tokens
 from .lexical import SEARCH_MODES, tokenize, validate_search_mode
-from .errors import MissingOptionalDependencyError
+from .errors import MissingOptionalDependencyError, embeddings_not_configured_message
 from .sql import (
     DEFAULT_MAX_ROWS,
     DEFAULT_TIMEOUT_SECONDS,
@@ -84,6 +84,21 @@ _WEAK_HINTS = {
     "no_keyword_overlap_flat_similarity": (
         "These results may be irrelevant: none contains a query word and none stands out by similarity. Rephrase, "
         "use mode='keyword' for an exact name or id, or conclude that the data does not contain this."
+    ),
+}
+
+# The same hints for an embedding-free engine (#182): hybrid is not on offer, so do not suggest it.
+_WEAK_HINTS_EMBEDDING_FREE = {
+    **_WEAK_HINTS,
+    "no_keyword_match": (
+        "No record contains these words (keyword mode matches whole words). Try other words, use grep "
+        "for an exact string or part of a word, or conclude that the data does not contain this. "
+        "This index is keyword-only (no embeddings), so searching by meaning is not available."
+    ),
+    "only_common_words": (
+        "Every query word that is in the data appears in more than half of the records, so keyword mode "
+        "cannot rank by it and returned nothing. The words ARE in the data. Add a more specific word, "
+        "or use grep to list the records that contain an exact string."
     ),
 }
 
@@ -223,7 +238,8 @@ class RagSearchToolkit:
     """Tools over one ``RagSearchEngine``, with budgets and usage tracking.
 
     Args:
-        engine: An engine built by ``setup()`` (FAISS backend).
+        engine: An engine built by ``setup()`` (FAISS or ChromaDB backend, or embedding-free with
+            ``embedding_provider=None``: keyword search and grep only, #182).
         name_prefix: Prepended to every tool name, e.g. ``"claims_"`` gives ``claims_search``. Use it
             when one agent gets toolkits for several engines.
         corpus_description: One sentence on what the data is, added to the tool descriptions so the
@@ -240,9 +256,12 @@ class RagSearchToolkit:
         max_calls: Optional cap on tool calls per session. ``None`` means no cap.
         max_total_result_tokens: Optional cap on the estimated tokens returned per session.
         max_call_log: How many per-call records ``call_log`` keeps.
-        search_mode: The ``search`` tool's default ``mode``: ``"hybrid"`` (default), ``"semantic"`` or
-            ``"keyword"``. The model can pass another mode per call. Independent of the engine's own
-            ``search_mode``, which ``engine.search()`` and the ``answer`` tool use.
+        search_mode: The ``search`` tool's default ``mode``: ``"hybrid"`` (default when the engine has
+            embeddings and a keyword index), ``"semantic"`` or ``"keyword"``. On an embedding-free
+            engine the default is ``"keyword"``, and a per-call ``"semantic"`` or ``"hybrid"`` returns
+            a structured error explaining how to enable embeddings. The model can pass another mode
+            per call. Independent of the engine's own ``search_mode``, which ``engine.search()`` and
+            the ``answer`` tool use.
         weak_similarity_threshold: The search tool flags its results as weak (``weak_results``, with
             a ``weak_reason`` and a hint) when no returned result contains a query word and the best
             cosine similarity is below this value (default 0.3). ``None`` switches this rule off.
@@ -284,11 +303,22 @@ class RagSearchToolkit:
         sql_max_rows: int = DEFAULT_MAX_ROWS,
         sql_timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     ):
-        if getattr(engine, "vector_db", None) is None:
+        # An embedding-free engine (#182) has no vector index but does have a keyword index, and
+        # that is enough for the tools. Only an engine with neither cannot be searched.
+        self.embedding_free = bool(
+            getattr(
+                engine,
+                "embedding_free",
+                getattr(engine, "embedding_model", None) is None
+                and getattr(engine, "vector_db", None) is None,
+            )
+        )
+        if getattr(engine, "vector_db", None) is None and getattr(engine, "lexical_index", None) is None:
             raise ValueError(
-                "This engine has no vector index, so it cannot be searched. It was built without a "
-                "vector backend (vector_db=None); build it with setup() so the data is indexed "
-                "(FAISS by default, or ChromaDB with use_chromadb=True)."
+                "This engine has no vector index and no keyword index, so it cannot be searched. It "
+                "was built without a vector backend (vector_db=None); build it with setup() so the "
+                "data is indexed (FAISS by default, ChromaDB with use_chromadb=True, or "
+                "embedding_provider=None for keyword and grep search only)."
             )
         if include_answer and getattr(engine, "llm_client", None) is None:
             raise ValueError("include_answer=True needs an engine with an LLM client.")
@@ -302,10 +332,14 @@ class RagSearchToolkit:
                 raise ValueError(f"{label} must be a positive integer or None")
         if isinstance(max_call_log, bool) or not isinstance(max_call_log, int) or max_call_log < 0:
             raise ValueError("max_call_log must be an integer >= 0")
-        # Keyword and hybrid search need the engine's BM25 index; an engine without one is semantic only.
+        # Keyword and hybrid search need the engine's BM25 index; an engine without one is semantic
+        # only. An embedding-free engine is keyword only (#182): its default is keyword, and asking
+        # for a semantic or hybrid default is a configuration error here, not a per-call surprise.
         has_keyword_index = getattr(engine, "lexical_index", None) is not None
         if search_mode is None:
-            search_mode = "hybrid" if has_keyword_index else "semantic"
+            search_mode = "keyword" if self.embedding_free else ("hybrid" if has_keyword_index else "semantic")
+        elif self.embedding_free and validate_search_mode(search_mode) != "keyword":
+            raise ValueError(embeddings_not_configured_message(validate_search_mode(search_mode)))
         elif validate_search_mode(search_mode) != "semantic" and not has_keyword_index:
             raise ValueError(f"search_mode={search_mode!r} needs an engine with a keyword index (lexical_index).")
         for label, limit in (
@@ -326,6 +360,9 @@ class RagSearchToolkit:
         self.max_total_result_tokens = max_total_result_tokens
         self.max_call_log = max_call_log
         self.search_mode = search_mode
+        # An embedding-free engine keeps all three modes in the schema so that a semantic or hybrid
+        # call returns the structured error that explains how to enable embeddings (#182), instead
+        # of a bare schema rejection. Its description says only keyword works.
         self.search_modes = list(SEARCH_MODES) if has_keyword_index else ["semantic"]
         self.weak_similarity_threshold = weak_similarity_threshold
         self.weak_similarity_spread = weak_similarity_spread
@@ -411,7 +448,12 @@ class RagSearchToolkit:
                             "enum": list(self.search_modes),
                             "default": self.search_mode,
                             "description": (
-                                f"How to match (default {self.search_mode}): 'hybrid' = meaning "
+                                "How to match (default 'keyword'). This index is keyword-only: it has "
+                                "no embeddings, so 'semantic' and 'hybrid' return an error explaining "
+                                "how to enable them. Use 'keyword' with the exact words, name or "
+                                "identifier to find."
+                                if self.embedding_free
+                                else f"How to match (default {self.search_mode}): 'hybrid' = meaning "
                                 "and exact words together; 'keyword' = exact words only, for identifiers, "
                                 "codes, numbers and names; 'semantic' = meaning only."
                                 if len(self.search_modes) > 1
@@ -506,6 +548,14 @@ class RagSearchToolkit:
             f"Results that do not fit the size limit are counted in 'omitted'; use {record_name} "
             "to read a record in full."
         )
+        if self.embedding_free:
+            return (
+                f"Keyword search over {self.corpus_description}. This index is keyword-only (no "
+                "embeddings), so write the query with the exact words, name or identifier to find; "
+                f"it returns only {unit} that contain a query word, best first, each with a record_id "
+                "and a keyword score. It cannot search by meaning: mode='semantic' and mode='hybrid' "
+                "return an error explaining how to enable embeddings. " + ending
+            )
         if len(self.search_modes) == 1:
             return (
                 f"Semantic search over {self.corpus_description}. Returns the most relevant {unit}, "
@@ -746,6 +796,13 @@ class RagSearchToolkit:
     def _search(self, query: str, top_k: int = 5, mode: Optional[str] = None) -> Dict[str, Any]:
         top_k = min(top_k, self.max_top_k)
         mode = mode or self.search_mode
+        if self.embedding_free and mode != "keyword":
+            raise _ToolError(
+                "embeddings_not_configured",
+                embeddings_not_configured_message(mode),
+                "Retry with mode='keyword' and the exact words to find, or use grep for an exact "
+                "string. To search by meaning, the index must be rebuilt with an embedding provider.",
+            )
         if mode != "keyword":  # keyword search reads the in-memory index: no embedding request
             self._call_usage = {"embedding_requests": 1, "embedding_input_tokens": estimate_tokens(query)}
         results = self.engine.search(query, top_k=top_k, mode=mode)
@@ -756,7 +813,7 @@ class RagSearchToolkit:
         if weak_reason:
             response["weak_results"] = True
             response["weak_reason"] = weak_reason
-            weak_hint = _WEAK_HINTS[weak_reason]
+            weak_hint = (_WEAK_HINTS_EMBEDDING_FREE if self.embedding_free else _WEAK_HINTS)[weak_reason]
 
         # What is left for the records once the envelope, the flags and the hints are paid for.
         budget = self._call_budget_chars - _ENVELOPE_CHARS - len(_dumps(response)) - len(weak_hint)
@@ -1103,7 +1160,8 @@ class RagSearchToolkit:
         if not total:
             response["hint"] = (
                 f"Nothing contains this {'regular expression' if regex else 'exact text'}. Try a shorter or "
-                f"differently spelled pattern, or use {self.name_prefix}search to search by meaning."
+                f"differently spelled pattern, or use {self.name_prefix}search"
+                + (" with other exact words." if self.embedding_free else " to search by meaning.")
                 + (
                     " A phrase that runs from one passage into the next is not found; try part of it."
                     if self.kind == "document"
@@ -1135,6 +1193,8 @@ class RagSearchToolkit:
         if len(engine.index_data) != len(engine.data) or self.kind == "document":
             description["chunking"] = engine.chunking_id
         description["embedding_model"] = engine.embedding_model_id
+        description["embedding_free"] = bool(self.embedding_free)
+        description["search_modes"] = ["keyword"] if self.embedding_free else list(self.search_modes)
         description["tools"] = list(self._by_name)
         # A very wide table: list the columns that fit and count the rest.
         budget = self._call_budget_chars - _ENVELOPE_CHARS
@@ -1149,7 +1209,7 @@ class RagSearchToolkit:
         payload = self.engine.answer(query, top_k=top_k)
         answer_text = str(payload.get("answer", ""))
         prompt = RagSearchEngine._build_answer_prompt(query, [], context=payload.get("context", ""))
-        embeds = getattr(self.engine, "search_mode", "semantic") != "keyword"
+        embeds = not self.embedding_free and getattr(self.engine, "search_mode", "semantic") != "keyword"
         self._call_usage = {
             "embedding_requests": 1 if embeds else 0,
             "embedding_input_tokens": estimate_tokens(query) if embeds else 0,

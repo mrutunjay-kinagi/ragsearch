@@ -1,10 +1,10 @@
 # ragsearch
 
-> ragsearch is a Python library for retrieval-augmented generation over one file: a table (CSV, JSON, Parquet) or a document (PDF, DOCX, HTML, Markdown, text). `setup()` embeds and indexes the file (FAISS by default), `search()` returns the most relevant records with citations, and `answer()` has an LLM write a cited answer. `engine.as_tools()` exposes the same index as tools for an LLM agent, and `ragsearch-mcp` serves those tools over the Model Context Protocol.
+> ragsearch is a Python library for retrieval-augmented generation over one file: a table (CSV, JSON, Parquet) or a document (PDF, DOCX, HTML, Markdown, text). `setup()` indexes the file (FAISS by default, or keyword-only with no embeddings), `search()` returns the most relevant records with citations, and `answer()` has an LLM write a cited answer. `engine.as_tools()` exposes the same index as tools for an LLM agent, and `ragsearch-mcp` serves those tools over the Model Context Protocol.
 
-Install with `pip install ragsearch`; the MCP server needs `pip install 'ragsearch[mcp]'`. Python 3.10 or newer. Embedding and LLM providers: Cohere (the default), OpenAI and OpenAI-compatible servers, Ollama, and local sentence-transformers for embeddings. `setup(path, llm_provider=None, ...)` builds a retrieval-only engine that needs no LLM key.
+Install with `pip install ragsearch`; the MCP server needs `pip install 'ragsearch[mcp]'`. Python 3.10 or newer. Embedding and LLM providers: Cohere (the default), OpenAI and OpenAI-compatible servers, Ollama, and local sentence-transformers for embeddings. `setup(path, llm_provider=None, ...)` builds a retrieval-only engine that needs no LLM key, and `setup(path, llm_provider=None, embedding_provider=None)` builds an embedding-free engine (keyword and grep only, no key and no model download); `ragsearch-mcp file.csv` with no key in the environment serves that mode.
 
-The links below are the Markdown sources on the `master` branch, which matches the latest release. Things to know before writing code against ragsearch: one engine covers one file; `search()` is semantic by default, with `keyword` and `hybrid` modes for exact words; filters and aggregates over table columns need the opt-in SQL tool (`as_tools(include_sql=True)`); ChromaDB is an optional extra (`pip install 'ragsearch[chromadb]'`) that stores the index in a persistent collection instead of in-memory FAISS; `setup()` replaces the named collection with a fresh index of the file on every call.
+The links below are the Markdown sources on the `master` branch, which matches the latest release. Things to know before writing code against ragsearch: one engine covers one file; `search()` is semantic by default (keyword on an embedding-free engine, where semantic and hybrid raise `EmbeddingsNotConfiguredError`), with `keyword` and `hybrid` modes for exact words; filters and aggregates over table columns need the opt-in SQL tool (`as_tools(include_sql=True)`); ChromaDB is an optional extra (`pip install 'ragsearch[chromadb]'`) that stores the index in a persistent collection instead of in-memory FAISS; `setup()` replaces the named collection with a fresh index of the file on every call.
 
 ## Docs
 
@@ -14,7 +14,7 @@ The links below are the Markdown sources on the `master` branch, which matches t
 - [Serving an index over MCP](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/mcp-server.md): The `ragsearch-mcp` command, its options, and configuration for Claude Code, Claude Desktop and other MCP clients
 - [Troubleshooting](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/troubleshooting.md): Empty results, setup and API-key errors, embedding-cache warnings, slow indexing, and the list of known limitations
 - [Advanced usage](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/advanced-usage.md): Basic usage in full, diagnostics and incremental indexing, retrieval tuning, evaluation, the web interface, provider configuration and the ChromaDB backend
-- [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, installation, the no-API-key first run with local embeddings, and links to every guide
+- [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, installation, the no-API-key, embedding-free first run, and links to every guide
 
 ## Evaluation
 
