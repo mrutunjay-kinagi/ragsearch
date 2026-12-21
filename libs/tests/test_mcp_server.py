@@ -247,7 +247,7 @@ def test_command_serves_an_engine_from_a_factory(setup_calls):
 @pytest.mark.parametrize(
     "argv, message",
     [
-        ([], "pass the file to index, or --engine-factory"),
+        ([], "pass the file or folder to index, or --engine-factory"),
         (["missing.csv"], "Data path does not exist"),
         (["x.csv", "--engine-factory", "a.b"], "either data_path or --engine-factory"),
         (["--engine-factory", "nodots"], "must be a dotted path"),
