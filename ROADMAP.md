@@ -32,7 +32,7 @@ Small release, no new surface.
 
 | Item | Issue | State |
 | --- | --- | --- |
-| A folder of documents as one index: `setup()` takes a directory or a list of files, and every result says which file it came from. A design record comes first | not filed yet | Planned |
+| A folder of documents as one index: `setup()` takes a directory or a list of files, and every result says which file it came from. Design: [ADR-0016](./docs/adr/ADR-0016-document-folders.md) | not filed yet | Done, unreleased |
 | A one-command evaluation report: retrieval scores, weak results and the worst questions on your own data, as a page you can share | not filed yet | Planned |
 | `answer()` sends the whole document when it fits the context limit | [#120](https://github.com/mrutunjay-kinagi/ragsearch/issues/120) | Planned |
 | Support the official LiteParse command-line tool as an optional parser | [#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102) | Planned |

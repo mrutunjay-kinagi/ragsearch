@@ -106,6 +106,30 @@ Parser behavior:
 - The built-in parser handles `.txt`, `.md`, `.html`, `.htm`, `.pdf` and `.docx`. Other types raise `UnsupportedFileTypeError`.
 - Advanced: setting the `RAGSEARCH_LITEPARSE_CLI` environment variable to a CLI that accepts `<cli> --json <file>` and prints `{"documents": [...]}` or `{"text": ...}` makes ragsearch try it first, and fall back to the built-in parser if it fails. The official LiteParse CLI does not use this interface yet ([#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)).
 
+## A folder of documents
+
+`setup()` takes a folder, or a list of document paths, and builds one engine over all of them ([ADR-0016](./adr/ADR-0016-document-folders.md)):
+
+```python
+engine = setup(Path("contracts/"), llm_api_key)
+# or a list: engine = setup([Path("a.pdf"), Path("b.docx")], llm_api_key)
+
+for result in engine.search("termination clause", top_k=3):
+    print(result["citation"]["source_path"], result["citation"]["excerpt"][:60])
+```
+
+How it behaves:
+
+- **Documents only.** PDF, DOCX, HTML, Markdown and text. A CSV, JSON or Parquet file in the folder is skipped and reported; a list that names one raises an error that says to index a table on its own. Several tables, and tables with documents, are a later design.
+- **Recursive, in path order.** Subfolders are read, hidden files and directories are skipped, symlinked directories are not followed, and files are ordered by their path relative to the folder, so the same folder gives the same record ids. Record ids are positions in the whole index and change when a file is added or removed.
+- **Results name their file.** `citation["source_path"]` is relative to the folder, so two files with the same name in different subfolders can be told apart. For a list of paths it is the path as given. `engine.source_paths()` lists the files in indexing order.
+- **One bad file does not stop the rest.** A file that fails to parse, is empty, is a scan with no text, is a table or has an unsupported type is skipped. `engine.ingestion_diagnostics["files"]` lists every file with its status, parser, record count and the reason when skipped. `setup()` raises only when no file gave any text (an empty folder says so), or with `on_error="raise"`.
+- **Filters.** `include` and `exclude` take glob patterns matched against the path relative to the folder: `include=["**/*.pdf"]` indexes the PDFs at any depth, `exclude=["drafts/*"]` drops a subfolder, and a pattern with no slash matches a file name at any depth.
+- **A limit before spending.** `max_embedding_tokens` estimates the tokens to embed and raises before the first embedding request when the estimate exceeds it. The estimate counts the whole text, so a warm cache can make the real spend lower.
+- **The cache is per folder.** The embedding manifest is named after the folder. Adding a file and calling `setup()` again embeds only that file; removing one drops its records from the index; an unchanged file costs nothing. There is no file watching and no adding a file to a running engine.
+- **Narrowing a search.** `engine.search(query, source="contracts/a.pdf")` searches one file; `source` also takes a glob such as `"*.pdf"`. An unknown source raises `ValueError` listing the files. The agent tools expose the same argument on `search` and `grep`, and `describe_index` lists the files with their passage counts.
+- **Scale.** The index is in memory. A folder of a few thousand files and a few hundred thousand passages is the intended range; ranking is not spread across files, so a long document has more passages and more chances to match.
+
 ## Use it as an agent tool
 
 An agent is already an LLM, so it needs retrieval it can call rather than a second model writing the answer. `as_tools()` turns an engine into tools: `search`, `get_record` and `describe_index`, plus `grep` for exact substrings and patterns, such as part of an identifier or a quoted phrase.
@@ -149,6 +173,7 @@ Ingestion diagnostics: after `setup()`, `rag_engine.ingestion_diagnostics` repor
 - `status`: `success` or `recovered_with_fallback`.
 - `failure_reason`: empty string on success; the primary parser's error message when fallback recovery was used.
 - `observability`: setup metrics (`stage`, `event`, and `metrics.setup_latency_ms`, `metrics.loaded_records`, `metrics.selected_parser`, `metrics.fallback_recovered`).
+- For a folder or a list of paths, also `kind` (`folder` or `list`) and `files`: one entry per file with `source_path` (relative to the folder), `status` (`success`, `recovered_with_fallback` or `skipped`), `selected_parser`, `records` and `failure_reason`. The top-level `status` is `success_with_skips` when any file was skipped. With `max_embedding_tokens` set, `estimated_embedding_tokens` reports the estimate that was checked.
 
 Incremental indexing (FAISS backend):
 - `setup()` persists an embedding manifest in the embeddings directory (`embeddings_dir`, default `embeddings/`) and reuses cached embeddings for unchanged records.
