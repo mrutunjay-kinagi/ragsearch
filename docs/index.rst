@@ -22,6 +22,7 @@ Start with the :doc:`quickstart`; the project overview lives in the
    :caption: Reference:
 
    reference-api-cheat-sheet
+   advanced-usage
    troubleshooting
    benchmark-interpretation
 
