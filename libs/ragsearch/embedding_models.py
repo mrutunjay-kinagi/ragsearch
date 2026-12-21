@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, List, Protocol, Sequence, runtime_checkable
 
+from ._optional import import_cohere_client
 from .errors import ModelNotFoundError, is_model_not_found_error, provider_error_message
 
 
@@ -168,11 +169,7 @@ def create_embedding_model(
         if client is None:
             if not api_key:
                 raise ValueError("Cohere embedding provider requires api_key.")
-            try:
-                from cohere import Client as CohereClient
-            except ImportError as exc:
-                raise RuntimeError("Cohere SDK is not installed. Install package 'cohere'.") from exc
-            client = CohereClient(api_key=api_key)
+            client = import_cohere_client()(api_key=api_key)
         return CohereEmbeddingAdapter(client, model=model or DEFAULT_COHERE_EMBEDDING_MODEL)
 
     if normalized_provider in {"sentence_transformers", "sentence-transformers"}:

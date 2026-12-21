@@ -37,6 +37,7 @@ Optional extras have their own test paths, skipped unless installed:
 ```bash
 poetry install --extras chromadb     # deprecated ChromaDB mode tests (#76, removed in 0.4.0)
 poetry install --extras "mcp sql"    # MCP server and read-only SQL tool tests
+poetry install --extras "web cohere" # web interface and Cohere provider tests
 ```
 
 No test calls a real provider API and no API key is needed to run the suite:

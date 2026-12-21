@@ -10,6 +10,12 @@ Example usage (FAISS, default):
 Example usage (embedding-free, keyword and grep only, no key and no model):
     engine = setup(data_path, llm_provider=None, embedding_provider=None)
 
+The default embedding and LLM provider is Cohere, whose SDK is an optional
+extra: pip install 'ragsearch[cohere]'. Without it, a default setup() call
+raises MissingOptionalDependencyError naming that command; the embedding-free
+mode above and the other providers (openai, ollama, sentence_transformers
+embeddings) do not need it.
+
 Example usage (ChromaDB):
     engine = setup(
         data_path,
@@ -38,10 +44,7 @@ from typing import Optional, Sequence, Union
 import pandas as pd
 from .engine import DEFAULT_MAX_CONTEXT_TOKENS, RagSearchEngine, estimate_tokens, source_glob_matches
 from .lexical import validate_search_mode
-# The Cohere SDK is imported lazily, when a Cohere client is first built, so an embedding-free
-# setup (#182) loads no provider SDK. Tests replace this name with a fake client class.
-_COHERE_CLIENT_UNSET = object()
-CohereClient = _COHERE_CLIENT_UNSET  # type: ignore[assignment]
+from ._optional import import_cohere_client
 from .errors import (
     EmbeddingProbeError,
     EmbeddingsNotConfiguredError,
@@ -58,6 +61,12 @@ from .parsers import FallbackParser, LiteParseAdapter, get_parser
 from .chunking import ChunkingStrategy, default_unstructured_chunking_strategy
 from .reranking import Reranker
 from .vector_db import ChromaVectorDB, VectorDB, import_chromadb
+
+# Injection point for tests and the offline packaging check, which replace this
+# with a fake client class. None (the normal case) means: import the real Cohere
+# SDK lazily, only when a Cohere provider is actually selected, so importing
+# ragsearch never needs the optional 'cohere' extra.
+CohereClient = None
 
 
 # File types loaded directly via pandas (no parser dispatch needed)
@@ -548,7 +557,8 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         candidate_k (Optional[int]): How many results the reranker is given per search. Default: ``top_k``
             without a reranker, ``max(4 * top_k, 20)`` with one. Never fewer than ``top_k``.
         observability_max_events (Optional[int]): Maximum in-memory observability events retained by engine.
-        embedding_provider (str): Embedding provider identifier (default: "cohere"). Pass None (or
+        embedding_provider (str): Embedding provider identifier (default: "cohere", which needs
+            the optional extra: pip install 'ragsearch[cohere]'). Pass None (or
             "none") for an embedding-free engine (#182): no embedding model, no API key, no model
             download and no vector index. The file is indexed for keyword (BM25) search and grep
             only, so search() defaults to mode="keyword", the agent tools and the MCP server work,
@@ -562,7 +572,8 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
             when embedding_provider and llm_provider are the same; required when they differ, unless the
             embedding provider needs no key (ollama, sentence_transformers).
         embedding_base_url (str): Optional base URL for provider endpoints (for OpenAI-compatible or Ollama hosts).
-        llm_provider (str): LLM provider identifier (default: "cohere"). Pass None (or "none") for a
+        llm_provider (str): LLM provider identifier (default: "cohere", which needs the optional
+            extra: pip install 'ragsearch[cohere]'). Pass None (or "none") for a
             retrieval-only engine with no LLM: search() works, and answer() raises
             LLMNotConfiguredError. No LLM key is needed then; the embedding provider's key, if it
             needs one, goes in embedding_api_key.
@@ -607,6 +618,9 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
             embedding_api_key, embedding_base_url).
         EmbeddingsNotConfiguredError: If search_mode is "semantic" or "hybrid" with
             embedding_provider=None.
+        MissingOptionalDependencyError: If a selected provider or backend needs an optional
+            extra that is not installed (Cohere: pip install 'ragsearch[cohere]'; ChromaDB:
+            pip install 'ragsearch[chromadb]'). The message names the exact command.
         EmbeddingProbeError: If the embedding dimension cannot be determined from a probe embedding.
         RagSearchError: If unstructured parser fails (UnsupportedFileTypeError, ParsingError, etc.).
         RuntimeError: For other data loading, Cohere client, or vector database errors.
@@ -794,14 +808,11 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
 
     def cohere_client_for(api_key):
         if api_key not in cohere_clients:
-            client_class = CohereClient
-            if client_class is _COHERE_CLIENT_UNSET:
-                try:
-                    from cohere import Client as client_class
-                except ImportError as e:
-                    raise RuntimeError("Cohere SDK is not installed. Install package 'cohere'.") from e
-            if client_class is None:
-                raise RuntimeError("Cohere SDK is not installed. Install package 'cohere'.")
+            # Raises MissingOptionalDependencyError (naming pip install 'ragsearch[cohere]')
+            # when the extra is absent; that must not be wrapped as a generic RuntimeError.
+            # CohereClient is None normally (see its definition below); tests inject a fake.
+            # An embedding-free setup never reaches here, so it loads no provider SDK.
+            client_class = CohereClient if CohereClient is not None else import_cohere_client()
             try:
                 cohere_clients[api_key] = client_class(api_key=api_key)
             except Exception as e:

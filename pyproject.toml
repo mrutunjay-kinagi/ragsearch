@@ -30,10 +30,19 @@ packages = [
 "Issues" = "https://github.com/mrutunjay-kinagi/ragsearch/issues"
 
 [tool.poetry.dependencies]
-# <4.0 is required by Poetry because cohere declares requires-python "<4.0,>=3.9".
+# <4.0 is required by Poetry because cohere declares requires-python "<4.0,>=3.9"; that still
+# applies now that cohere is an optional extra, because Poetry resolves optional dependencies too.
 python = ">=3.10,<4.0"
-flask = "^3.1.2"
-cohere = "^5.17.0"
+# Optional extra: pip install 'ragsearch[web]', for the browser interface and HTTP API
+# (engine.run()). Kept out of the base install: most library, agent-tool and MCP users never
+# start the web server, and importing ragsearch must not need Flask.
+flask = {version = "^3.1.2", optional = true}
+# Optional extra: pip install 'ragsearch[cohere]', for the Cohere embedding and LLM provider.
+# Cohere stays the default provider in setup(), but the SDK (and its tokenizers / huggingface_hub
+# transitive tree) is only installed when asked for; openai, ollama and sentence_transformers
+# users do not pay for it. Without the extra, selecting Cohere raises
+# MissingOptionalDependencyError naming the install command.
+cohere = {version = "^5.17.0", optional = true}
 faiss-cpu = {version = "^1.12.0", python = ">=3.10,<3.15"}
 pandas = "^2.2.3"
 # Optional extra (#125): pip install 'ragsearch[chromadb]'. Kept out of the base install because
@@ -65,6 +74,8 @@ beautifulsoup4 = ">=4.9.0"
 chromadb = ["chromadb"]
 mcp = ["mcp"]
 sql = ["duckdb"]
+web = ["flask"]
+cohere = ["cohere"]
 
 [tool.poetry.scripts]
 ragsearch-mcp = "ragsearch.mcp_server:main"

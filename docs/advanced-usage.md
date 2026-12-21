@@ -159,11 +159,11 @@ The [agent tools guide](./agent-tools.md) has complete tool loops for the Anthro
 For agents you do not write yourself, the same tools are available over the Model Context Protocol:
 
 ```bash
-pip install 'ragsearch[mcp]'
+pip install 'ragsearch[mcp,cohere]'
 COHERE_API_KEY=... ragsearch-mcp /data/claims.csv
 ```
 
-See [Serving an index over MCP](./mcp-server.md) for client configuration. `ragsearch-mcp /data/claims.csv --sql` also serves the SQL tool (`pip install 'ragsearch[mcp,sql]'`).
+See [Serving an index over MCP](./mcp-server.md) for client configuration. `ragsearch-mcp /data/claims.csv --sql` also serves the SQL tool (`pip install 'ragsearch[mcp,sql,cohere]'` with the default Cohere embeddings).
 
 ## Diagnostics and incremental indexing
 
@@ -304,7 +304,7 @@ print(report["pass"], report["task_success_rate"], report["mean_turns"], report[
 
 ## Web interface and HTTP API
 
-`run()` starts a Flask server on `127.0.0.1:8080` (this machine only) in a background thread and returns immediately. Pass `host` and `port` to change them, e.g. `rag_engine.run(port=9000)`. In a script, keep the main thread alive, or requests fail once the script ends:
+The web interface needs the optional `web` extra: `pip install 'ragsearch[web]'`. Without it, `run()` raises `MissingOptionalDependencyError` naming that command, and nothing else in ragsearch needs Flask. `run()` starts a Flask server on `127.0.0.1:8080` (this machine only) in a background thread and returns immediately. Pass `host` and `port` to change them, e.g. `rag_engine.run(port=9000)`. In a script, keep the main thread alive, or requests fail once the script ends:
 
 ```python
 import threading
@@ -347,7 +347,7 @@ To upgrade an embedding-free index to embeddings, call `setup()` again on the sa
 
 Embedding providers, selected with `setup()` parameters:
 - `embedding_provider=None` (or `"none"`): embedding-free, keyword and grep only, as above
-- `embedding_provider="cohere"` (default)
+- `embedding_provider="cohere"` (default; needs `pip install 'ragsearch[cohere]'`)
 - `embedding_provider="sentence_transformers"` (local; `pip install sentence-transformers`)
 - `embedding_provider="openai"` (`pip install openai`)
 - `embedding_provider="ollama"` (`pip install ollama`)
@@ -375,7 +375,7 @@ Custom embedding models must provide `embed(texts=[...])` and return an object w
 ### Changing the LLM provider
 
 LLM providers:
-- `llm_provider="cohere"` (default)
+- `llm_provider="cohere"` (default; needs `pip install 'ragsearch[cohere]'`)
 - `llm_provider="openai"` (`pip install openai`), also used for [OpenAI-compatible servers](#openai-compatible-endpoints)
 - `llm_provider="ollama"` (`pip install ollama`)
 
