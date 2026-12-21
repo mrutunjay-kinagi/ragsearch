@@ -43,12 +43,17 @@ No test calls a real provider API and no API key is needed to run the suite:
 tests use deterministic offline fakes. Keep it that way. A test that needs a
 key or the network will not run in CI.
 
-To build the documentation site the way CI does:
+To build the documentation site:
 
 ```bash
-poetry run sphinx-apidoc -o docs/source libs/ragsearch
-poetry run sphinx-build -b html docs/ docs/build
+poetry run sphinx-build -b html -W --keep-going docs/ docs/build
 ```
+
+Warnings fail that command, the same gate the deploy workflow uses. The API
+page (`docs/api.rst`) is generated from docstrings, and `docs/conf.py` mocks
+runtime imports that are not installed, so the site also builds with only
+the docs dependency group. Deployment to GitHub Pages is described in
+`.github/maintainer-docs-site.md`.
 
 ## Making a change
 
