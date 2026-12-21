@@ -149,7 +149,7 @@ def test_engine_without_a_vector_index_is_rejected(tmp_path):
         save_dir=str(tmp_path / "embeddings"),
     )
 
-    with pytest.raises(ValueError, match="#76"):
+    with pytest.raises(ValueError, match="no vector index"):
         engine.as_tools()
 
 

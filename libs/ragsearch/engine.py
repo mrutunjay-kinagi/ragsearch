@@ -137,12 +137,13 @@ class RagSearchEngine:
             raise ValueError("candidate_k must be a positive integer when provided")
         self.candidate_k = candidate_k
         self.search_mode = validate_search_mode(search_mode)
-        # BM25 index over index_data["combined_text"]; built below, FAISS backend only.
+        # BM25 index over index_data["combined_text"]; built below when a backend indexes the data.
         self.lexical_index: Optional[BM25Index] = None
         if vector_db is None and self.search_mode != "semantic":
             raise ValueError(
-                f"search_mode={self.search_mode!r} needs the default FAISS backend; "
-                "ChromaDB mode does not index data yet (issue #76)."
+                f"search_mode={self.search_mode!r} needs an indexed vector backend; "
+                "this engine was built without one (vector_db=None), so no keyword index exists. "
+                "Build the engine with setup() (FAISS by default, or ChromaDB with use_chromadb=True)."
             )
         if observability_max_events is not None and observability_max_events <= 0:
             raise ValueError("observability_max_events must be > 0 when provided")
@@ -190,7 +191,7 @@ class RagSearchEngine:
         if self.vector_db is not None:
             self.index_data = self._build_index_data(textual_columns, numeric_columns)
 
-        # Only process embeddings if using FAISS
+        # Index the data into whichever backend was provided (FAISS or ChromaDB).
         if self.vector_db is not None:
             self._process_and_store_embeddings()
             # Same rows, same order as the vectors: position i here is record_id i in FAISS. It is
@@ -200,15 +201,32 @@ class RagSearchEngine:
         logging.info("RAG Search Engine initialized successfully.")
     def chromadb_search(self, query: str, top_k: int = 5):
         """
-        Query the ChromaDB collection for similar documents to the query text.
+        Query the ChromaDB collection directly and return ChromaDB's raw result dict.
 
-        Deprecated: ChromaDB mode is removed in ragsearch 0.4.0 (#76).
+        The query is embedded with this engine's configured embedding model,
+        the same provider that indexed the collection, so the vectors are
+        comparable and no ChromaDB embedding function (or model download) is
+        involved. Prefer search() for ragsearch results with citations; this
+        is the raw-collection escape hatch. It only works for collections
+        indexed by ragsearch: a collection created outside ragsearch with
+        its own embedding function should be queried with chromadb directly
+        (or ragsearch.vector_db.query_chromadb with query_text).
         """
-        from .vector_db import query_chromadb, warn_chromadb_deprecated
-        warn_chromadb_deprecated()
+        from .vector_db import query_chromadb
+
         if not self.chromadb_sqlite_path or not self.chromadb_collection_name:
             raise ValueError("ChromaDB path and collection name must be set for chromadb_search.")
-        return query_chromadb(self.chromadb_sqlite_path, self.chromadb_collection_name, query, n_results=top_k)
+        query_response = embed_queries(self.embedding_model, [preprocess_search_text(query)])
+        query_embedding = extract_embeddings(query_response)[0]
+        query_raw = getattr(self.vector_db, "query_raw", None)
+        if callable(query_raw):
+            return query_raw(query_embedding, top_k=top_k)
+        return query_chromadb(
+            self.chromadb_sqlite_path,
+            self.chromadb_collection_name,
+            n_results=top_k,
+            query_embedding=query_embedding,
+        )
 
     def _process_and_store_embeddings(self):
         """
@@ -467,7 +485,8 @@ class RagSearchEngine:
         if self.lexical_index is None:
             raise ValueError(
                 "This engine has no keyword index, so mode='keyword' and mode='hybrid' are not available. "
-                "ChromaDB mode does not index data yet (issue #76); use the default FAISS backend."
+                "It was built without a vector backend (vector_db=None), so nothing was indexed; "
+                "build the engine with setup() (FAISS by default, or ChromaDB with use_chromadb=True)."
             )
         return self.lexical_index.search(query, top_k=top_k)
 

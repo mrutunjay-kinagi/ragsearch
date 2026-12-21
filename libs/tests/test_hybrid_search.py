@@ -324,8 +324,8 @@ def test_metadata_columns_of_documents_are_not_keyword_searchable(tmp_path):
     assert _ids(engine.search("repair", mode="keyword")) == [1]
 
 
-def test_non_semantic_search_mode_needs_the_faiss_backend(tmp_path):
-    with pytest.raises(ValueError, match="FAISS"):
+def test_non_semantic_search_mode_needs_an_indexed_backend(tmp_path):
+    with pytest.raises(ValueError, match="indexed vector backend"):
         RagSearchEngine(
             data=pd.read_csv(SAMPLE_CSV),
             embedding_model=KeywordEmbeddingModel(KEYWORDS),

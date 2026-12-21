@@ -1,8 +1,32 @@
 # ADR-0015: Remove ChromaDB mode
 
-- Status: proposed (2026-12-08). The deprecation is implemented; the removal is planned for 0.4.0.
+- Status: superseded (2026-12-21) by the ChromaDB fix for #76. The deprecation was implemented on
+  `develop` after 0.3.0 and never released; the planned removal in 0.4.0 is cancelled. The original
+  decision is kept below for history.
 - Date: 2026-12-08
 - Related issues: #76, #125
+
+## Amendment: superseded by the fix (2026-12-21)
+
+ChromaDB mode is fixed instead of removed, so this ADR no longer describes the plan:
+
+- `ChromaVectorDB` implements the `VectorBackend` protocol (cosine space, no ChromaDB embedding
+  function, so queries use the configured provider and no model is downloaded), and `setup()`
+  routes both backends through one indexing path. `search()`, `answer()`, keyword and hybrid
+  modes and `engine.as_tools()` work in ChromaDB mode as they do with FAISS, which answers the
+  second-class-mode concern below: the 0.3.0 features sit on the indexed table and the protocol,
+  not on FAISS itself.
+- The `DeprecationWarning` added with this ADR is removed before any release carried it, and the
+  deprecation tests become behaviour tests that pin the absence of the warning.
+- What stands from the original decision: chromadb stays an optional extra because of the
+  unpatched upstream advisories, and ragsearch uses only the embedded client.
+- Two semantics come with the fix. The named collection is replaced with a fresh index of
+  `data_path` on every `setup()` call, mirroring the in-memory FAISS backend, so it must not
+  point at a collection whose contents should be kept. And `engine.chromadb_search()` now embeds
+  the query with the configured model and only serves collections indexed by ragsearch; a
+  collection built elsewhere is queried with chromadb directly.
+- Removal would be reconsidered if the advisories worsen, if the backend cannot keep up with a
+  future multi-source design, or if nobody uses it once it works. That would be a new ADR.
 
 ## Context
 
@@ -40,4 +64,4 @@ Trade-offs:
 
 ## Verification
 
-`libs/tests/test_chromadb_deprecation.py`: `setup()` warns for each of the three options, before the missing-extra error and at the caller's line; `chromadb_search()` warns; the default `setup()` and a directly built engine do not warn.
+Originally `libs/tests/test_chromadb_deprecation.py`. Since the amendment, `libs/tests/test_chromadb_not_deprecated.py` pins the opposite: no `DeprecationWarning` from `setup()` in ChromaDB mode, from a ChromaDB option without the mode, from `chromadb_search()`, or from the default `setup()`; the backend itself is covered by `libs/tests/test_chromadb_backend.py`.

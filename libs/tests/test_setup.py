@@ -652,8 +652,9 @@ def test_setup_uses_backend_factory_for_vector_backend(tmp_path, monkeypatch):
     sentinel_backend = object()
     captured = {}
 
-    def fake_build_vector_backend(*, embedding_dim):
+    def fake_build_vector_backend(*, embedding_dim, **kwargs):
         captured["embedding_dim"] = embedding_dim
+        captured["use_chromadb"] = kwargs.get("use_chromadb")
         return sentinel_backend
 
     class DummyEngine:
@@ -667,6 +668,7 @@ def test_setup_uses_backend_factory_for_vector_backend(tmp_path, monkeypatch):
     setup(Path(data_path), llm_api_key="test-key")
 
     assert captured["embedding_dim"] == 3
+    assert captured["use_chromadb"] is False
     assert captured["vector_db"] is sentinel_backend
 
 

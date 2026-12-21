@@ -20,13 +20,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Hybrid search ranks a paraphrased answer above a record that only shares a common word** (#169). Hybrid mode used reciprocal rank fusion, which gave a record a full share for each ranking it was in: a ticket that shared the word "night" with a question outranked the ticket that answered it in other words. The fused score is now half the similarity (rescaled over the candidates) and half the share of the query that the record contains, and a record that holds an identifier from the query (a rare word with a digit, such as `CLM-1003`) comes first, also when the identifier is inside a sentence. On nine datasets the right record is first in 0.586 of cases (0.491 before) and nDCG@10 is 0.617 (0.570); it is a trade, slightly worse where keyword search is the stronger side (TREC-COVID nDCG@10 0.563, was 0.609). See the amendment to ADR-0013. **Changed results:** the order of `mode="hybrid"` results, which is the default of the agent tools and the MCP server; `fusion_score` now runs from 0 to 1 (above 1 for an identifier match) instead of at most 2/61. `semantic` and `keyword` modes, and so `search()` and `answer()` by default, are unchanged. New in `ragsearch.lexical`: `BM25Index.query_evidence()`, `BM25Index.identifier_matches()` and `evidence_weighted_fusion()`; `reciprocal_rank_fusion()` stays.
 - **The dataset analytics cookbook is rewritten and tested** (#112). `docs/cookbook-dataset-analytics.md` now walks through one table of support tickets (`samples/cookbook/`): questions by meaning, by exact value and by counting (the `query_table` SQL tool), the weak-result signal, and a retrieval evaluation that compares the three search modes. Its examples run without an API key, except `answer()`, and run in the test suite. The notebook is generated from the page by `.github/ci/build_cookbook_notebook.py`, and a test fails when the two differ. The old page used examples that plain retrieval could not answer.
 
-### Deprecated
-
-- **ChromaDB mode** (#76). `setup(..., use_chromadb=True)`, the `chromadb_sqlite_path` and `chromadb_collection_name` options, `engine.chromadb_search()` and the `chromadb` extra will be removed in 0.4.0. Using any of them now emits a `DeprecationWarning`; nothing else changes in this release. The mode never indexed the data, so `search()` and `answer()` have always failed in it, and chromadb's latest release (1.5.9) still has unpatched security advisories. Use the default FAISS backend. See ADR-0015.
-
 ### Fixed
 
 - **A scanned PDF says what is wrong** (#83). A PDF with no text layer raised `NoDataFoundError: No data found in parsed input file`. The message now adds that the PDF has no extractable text, that ragsearch does no OCR, and how to run OCR first. A PDF in which only some pages have no text is still indexed, and now logs a warning that names those pages; before, they were dropped without a sign. There is still no OCR in ragsearch.
+- **ChromaDB mode works (#76).** `setup(..., use_chromadb=True)` used to pass no vector backend to
+  the engine, so `data_path` was never indexed and `search()` and `answer()` failed with
+  `'NoneType' object has no attribute 'search'`. ChromaDB is now a real backend
+  (`ragsearch.vector_db.ChromaVectorDB`) behind the same protocol as FAISS: `setup()` indexes the
+  file into the named collection with the configured embedding provider (no ChromaDB embedding
+  function, so no model download), and `search()`, `answer()`, keyword and hybrid modes and
+  `engine.as_tools()` work as they do with FAISS, with `similarity` meaning cosine similarity in
+  both backends. The named collection is replaced with a fresh index of `data_path` on every
+  `setup()` call, mirroring the in-memory FAISS backend; do not point ragsearch at a collection
+  whose contents you want to keep. `engine.chromadb_search()` now embeds the query with the
+  engine's configured model and returns ChromaDB's raw result dict for collections indexed by
+  ragsearch. The obsolete pre-built-collection integration test was removed; the #76 reproduction
+  tests now pass as regular tests. This reverses the ChromaDB deprecation that was added on `develop` after 0.3.0 and never released: the `DeprecationWarning` is removed, ADR-0015 is marked superseded by this fix, and the mode is not removed in 0.4.0. The `chromadb` extra stays optional because of the upstream advisories named in ADR-0015.
 
 ## [0.3.0] - 2026-12-07
 
