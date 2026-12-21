@@ -9,7 +9,7 @@ this file or keep it as the record.
 ## GitHub repository description
 
 Replace the current description (which still describes the 0.1 era and
-advertises ChromaDB, deprecated in #76 and removed in 0.4.0) with exactly:
+advertises ChromaDB as the headline feature) with exactly:
 
 ```text
 Search tools for LLM agents over your own CSVs and documents: agent toolkit, MCP server, cited RAG answers, built-in evaluation.
