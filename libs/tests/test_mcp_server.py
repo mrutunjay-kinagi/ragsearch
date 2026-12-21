@@ -269,7 +269,9 @@ def test_startup_failures_exit_2_with_one_line_on_stderr(setup_calls, tmp_path, 
 
 
 def test_missing_cohere_key_is_reported_before_serving(setup_calls, csv_path, capsys):
-    code = mcp_server.main([str(csv_path)])
+    # An explicit provider without its key still fails. With no provider and no key the server is
+    # embedding-free instead (#182); that path is covered in test_embedding_free_setup.py.
+    code = mcp_server.main([str(csv_path), "--embedding-provider", "cohere"])
 
     assert code == 2
     error = capsys.readouterr().err

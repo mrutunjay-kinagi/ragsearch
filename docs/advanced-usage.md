@@ -308,13 +308,20 @@ search_engine = setup(data_path, llm_provider=None, embedding_api_key=os.environ
 print(search_engine.search("Which claims involve water damage?", top_k=1)[0]["citation"])
 ```
 
-With a local embedding model, no key is needed at all: `setup(data_path, llm_provider=None, embedding_provider="sentence_transformers")` (requires `pip install sentence-transformers`).
+With a local embedding model, no key is needed: `setup(data_path, llm_provider=None, embedding_provider="sentence_transformers")` (requires `pip install sentence-transformers`). With no embedding model at all, see below.
 
 On a retrieval-only engine, `answer()` raises `LLMNotConfiguredError`, and the HTTP `/answer` route returns status 501.
+
+### Embedding-free: keyword and grep only
+
+`setup(data_path, llm_provider=None, embedding_provider=None)` builds an engine with no embedding model, no API key, no model download and no vector index. The file is indexed for keyword (BM25) search and grep only, so `search()` defaults to `mode="keyword"`, and `engine.as_tools()` and `ragsearch-mcp` work as usual. Nothing is cached and no embeddings directory is created. `mode="semantic"` and `mode="hybrid"` raise `EmbeddingsNotConfiguredError`, which says how to enable embeddings; they never fall back to keyword results silently. Options that need embeddings (`use_chromadb`, `embedding_model_name`, `embedding_api_key`, `embedding_base_url`) are rejected with a `ValueError`. With an LLM provider configured, `answer()` answers from the keyword results.
+
+To upgrade an embedding-free index to embeddings, call `setup()` again on the same file with an embedding provider. There is no stale index to clear, because nothing was written, and record ids are unchanged while the file and chunking are.
 
 ### Changing the embedding model
 
 Embedding providers, selected with `setup()` parameters:
+- `embedding_provider=None` (or `"none"`): embedding-free, keyword and grep only, as above
 - `embedding_provider="cohere"` (default)
 - `embedding_provider="sentence_transformers"` (local; `pip install sentence-transformers`)
 - `embedding_provider="openai"` (`pip install openai`)

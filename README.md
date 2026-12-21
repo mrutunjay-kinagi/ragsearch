@@ -9,7 +9,8 @@ Search tools for LLM agents over your own CSVs and documents: agent toolkit,
 MCP server, cited RAG answers, built-in evaluation.
 
 Point ragsearch at one file, a table (CSV, JSON, Parquet) or a document (PDF,
-DOCX, HTML, Markdown, text). It embeds and indexes the content, and an agent
+DOCX, HTML, Markdown, text). It indexes the content, with embeddings or
+keyword-only with no key at all, and an agent
 can then search it, read records in full and cite what it found. It also works
 as a classic Retrieval-Augmented Generation (RAG) library: `answer()`
 retrieves the relevant sources and has an LLM write a grounded, cited answer.
@@ -51,14 +52,13 @@ automatically. Proper support, including OCR for scanned PDFs, is planned in
 
 ## No API key first run
 
-You can try ragsearch with no account and no key, using local embeddings.
-`sentence-transformers` is not part of the base install (it pulls in PyTorch,
-so it is a large download), and the first run downloads the default embedding
-model (`all-MiniLM-L6-v2`, about 90 MB) from Hugging Face. After that first
-download it runs fully offline and nothing leaves your machine.
+You can try ragsearch with no account, no key and no model download. An
+embedding-free engine indexes the file for keyword (BM25) search and grep
+only: nothing is embedded, nothing leaves your machine, and no cache
+directory is created.
 
 ```bash
-pip install ragsearch sentence-transformers
+pip install ragsearch
 ```
 
 Save this as `no_key.py` and run `python no_key.py`:
@@ -76,15 +76,11 @@ Path("claims.csv").write_text(
     encoding="utf-8",
 )
 
-# No API key: local embeddings, and no LLM client at all.
-engine = setup(
-    Path("claims.csv"),
-    llm_provider=None,
-    embedding_provider="sentence_transformers",
-)
+# No API key, no embedding model, no LLM: keyword and grep search only.
+engine = setup(Path("claims.csv"), llm_provider=None, embedding_provider=None)
 
-for result in engine.search("water damage in the kitchen", top_k=2):
-    print(result["metadata"]["claim_id"], round(result["similarity"], 3), result["citation"]["excerpt"][:60])
+for result in engine.search("burst pipe kitchen", top_k=2):
+    print(result["metadata"]["claim_id"], round(result["keyword_score"], 3), result["citation"]["excerpt"][:60])
 
 toolkit = engine.as_tools()
 print(toolkit.call("grep", {"pattern": "CLM-1003"})["matches"][0]["snippet"])
@@ -94,22 +90,30 @@ print(engine.search("CLM-1003", top_k=1, mode="keyword")[0]["metadata"]["claim_i
 Output:
 
 ```text
-CLM-1002 0.316 CLM-1002 | home | under review | Burst pipe flooded the kitc
-CLM-1003 0.123 CLM-1003 | auto | denied | Windshield cracked by road debris
+CLM-1002 3.014 CLM-1002 | home | under review | Burst pipe flooded the kitc
 CLM-1003
 CLM-1003
 ```
 
-The first line is semantic search finding the burst pipe for "water damage"
-without the words appearing in the row. The last two lines are the exact-match
-escape hatches: the agent `grep` tool and keyword (BM25) search. Both make no
-embedding request when they run, but building an engine still embeds the file
-once, which is why this example needs a local embedding model. There is no
-embedding-free setup mode yet.
+Keyword search matches whole words, so write queries with the words, names or
+identifiers in the data. `search()` defaults to keyword mode on this engine,
+and the agent tools (`search`, `get_record`, `describe_index`, `grep`) work
+as usual. What it cannot do is search by meaning: `mode="semantic"` and
+`mode="hybrid"` raise `EmbeddingsNotConfiguredError`, which explains how to
+enable embeddings, instead of silently falling back to keyword results. With
+an LLM provider configured, `answer()` still works and answers from the
+keyword results.
 
-With a running [Ollama](https://ollama.com) server you can skip the PyTorch
-download instead: `pip install ragsearch ollama`, pull an embedding model
-(`ollama pull nomic-embed-text`), and pass
+To add embeddings later, call `setup()` again on the same file with an
+embedding provider. Nothing was cached, so there is no stale index to clear,
+and record ids are unchanged while the file and chunking are. For local
+embeddings with no key, `pip install sentence-transformers` (it pulls in
+PyTorch, so it is a large download) and pass
+`embedding_provider="sentence_transformers"`; the first run downloads the
+default model (`all-MiniLM-L6-v2`, about 90 MB) from Hugging Face, and after
+that it runs fully offline. With a running [Ollama](https://ollama.com)
+server you can skip the PyTorch download instead: `pip install ragsearch
+ollama`, pull an embedding model (`ollama pull nomic-embed-text`), and pass
 `embedding_provider="ollama", embedding_model_name="nomic-embed-text"`.
 
 ## With a provider key
@@ -134,12 +138,13 @@ also supported, and embedding and LLM providers can be mixed; ragsearch
 refuses to send one provider's key to another. See
 [providers and backends](./docs/advanced-usage.md#providers-backends-and-retrieval-only-engines).
 
-For MCP clients, the same tools are one command (add
-`--embedding-provider sentence_transformers` for the no-key path):
+For MCP clients, the same tools are one command. With no API key in the
+environment it serves keyword and grep search only, so the first session
+needs no account or key; with `COHERE_API_KEY` set it uses Cohere embeddings:
 
 ```bash
 pip install 'ragsearch[mcp]'
-COHERE_API_KEY=... ragsearch-mcp /data/claims.csv
+ragsearch-mcp /data/claims.csv
 ```
 
 ## What makes ragsearch different

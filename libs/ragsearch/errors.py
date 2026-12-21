@@ -53,6 +53,28 @@ class LLMNotConfiguredError(RagSearchError):
     """Raised when answer() is called on a retrieval-only engine (built with llm_provider=None)."""
 
 
+class EmbeddingsNotConfiguredError(RagSearchError):
+    """Raised when semantic or hybrid search is asked of an embedding-free engine.
+
+    The engine was built with ``embedding_provider=None`` (keyword and grep only, #182), so it has
+    no embedding model and no vector index. Keyword search, grep, get_record and describe_index
+    still work; the message says how to enable embeddings.
+    """
+
+
+def embeddings_not_configured_message(mode: str | None = None) -> str:
+    """The shared wording for an embedding-free engine asked to search by meaning (#182)."""
+    asked = f"mode={mode!r} search" if mode else "Semantic and hybrid search"
+    return (
+        f"{asked} is not available: this engine is embedding-free (it was built with "
+        "embedding_provider=None), so it has no embedding model and no vector index. "
+        "Keyword search (mode='keyword') and grep still work. To search by meaning, rebuild the "
+        "engine with an embedding provider, for example setup(path, llm_provider=None, "
+        "embedding_provider='sentence_transformers') for local embeddings with no API key, or "
+        "embedding_provider='cohere' with embedding_api_key for a hosted provider."
+    )
+
+
 class ModelNotFoundError(RagSearchError):
     """Raised when a provider rejects the configured model name as unknown or retired."""
 

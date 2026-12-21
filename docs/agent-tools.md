@@ -64,6 +64,8 @@ Keyword matching works on whole words, lower-cased. English function words in th
 
 Set the tool's default with `as_tools(search_mode="semantic")`. It is separate from the engine's own `search_mode`, which `engine.search()` and the `answer` tool use and which defaults to `semantic` (see the [API cheat sheet](./reference-api-cheat-sheet.md)).
 
+On an embedding-free engine (`setup(..., embedding_provider=None)`, keyword and grep only) the tool defaults to `keyword`, its description says the index is keyword-only, and a `semantic` or `hybrid` call returns an `embeddings_not_configured` error object explaining how to enable embeddings. `describe_index` reports `"embedding_free": true` and `"search_modes": ["keyword"]`.
+
 ## Weak results
 
 Embedding search always returns `top_k` results, even when nothing in the data fits. When the results look weak, the search result says so, and the model can change course instead of answering from irrelevant records:
@@ -245,6 +247,7 @@ print(round(cost["total"], 6))
 | `unknown_tool` | No tool with that name; the hint lists the tools |
 | `not_found` | No record with that id; the hint gives the valid range |
 | `budget_exhausted` | A session budget is used up |
+| `embeddings_not_configured` | `semantic` or `hybrid` search on an embedding-free index; the hint says to retry with `mode="keyword"` or rebuild with an embedding provider |
 | `tool_failed` | The embedding provider, the LLM or the index raised an error |
 
 Bad options to `as_tools()` itself raise `ValueError`.

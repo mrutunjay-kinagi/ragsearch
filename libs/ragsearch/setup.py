@@ -7,6 +7,9 @@ Example usage (FAISS, default):
     from ragsearch import setup
     engine = setup(data_path, llm_api_key)
 
+Example usage (embedding-free, keyword and grep only, no key and no model):
+    engine = setup(data_path, llm_provider=None, embedding_provider=None)
+
 Example usage (ChromaDB):
     engine = setup(
         data_path,
@@ -29,16 +32,18 @@ from time import perf_counter
 from typing import Optional
 import pandas as pd
 from .lexical import validate_search_mode
-try:
-    from cohere import Client as CohereClient
-except ImportError:
-    CohereClient = None  # type: ignore[assignment,misc]
+# The Cohere SDK is imported lazily, when a Cohere client is first built, so an embedding-free
+# setup (#182) loads no provider SDK. Tests replace this name with a fake client class.
+_COHERE_CLIENT_UNSET = object()
+CohereClient = _COHERE_CLIENT_UNSET  # type: ignore[assignment]
 from .errors import (
     EmbeddingProbeError,
+    EmbeddingsNotConfiguredError,
     ModelNotFoundError,
     NoDataFoundError,
     ParsingError,
     RagSearchError,
+    embeddings_not_configured_message,
     provider_error_message,
 )
 from .embedding_models import create_embedding_model, infer_embedding_dimension
@@ -250,7 +255,7 @@ def setup(data_path: Path,
           reranker: Optional[Reranker] = None,
           candidate_k: Optional[int] = None,
           observability_max_events: Optional[int] = 1000,
-          embedding_provider: str = "cohere",
+          embedding_provider: Optional[str] = "cohere",
           embedding_model_name: Optional[str] = None,
           embedding_api_key: Optional[str] = None,
           embedding_base_url: Optional[str] = None,
@@ -258,7 +263,7 @@ def setup(data_path: Path,
           llm_model_name: Optional[str] = None,
           llm_base_url: Optional[str] = None,
           max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS,
-          search_mode: str = "semantic",
+          search_mode: Optional[str] = None,
           whole_document_context: bool = True):
     """
     Initializes the RAG search engine from structured or unstructured data.
@@ -288,7 +293,15 @@ def setup(data_path: Path,
         candidate_k (Optional[int]): How many results the reranker is given per search. Default: ``top_k``
             without a reranker, ``max(4 * top_k, 20)`` with one. Never fewer than ``top_k``.
         observability_max_events (Optional[int]): Maximum in-memory observability events retained by engine.
-        embedding_provider (str): Embedding provider identifier (default: "cohere").
+        embedding_provider (str): Embedding provider identifier (default: "cohere"). Pass None (or
+            "none") for an embedding-free engine (#182): no embedding model, no API key, no model
+            download and no vector index. The file is indexed for keyword (BM25) search and grep
+            only, so search() defaults to mode="keyword", the agent tools and the MCP server work,
+            and semantic or hybrid search raises EmbeddingsNotConfiguredError. With an LLM provider
+            configured, answer() answers from keyword results; with llm_provider=None as well, the
+            setup needs no key at all. To add embeddings later, call setup() again on the same file
+            with an embedding provider: nothing was cached, so there is no stale index to clear, and
+            record ids are unchanged while the file and chunking are.
         embedding_model_name (str): Optional provider-specific model name.
         embedding_api_key (str): Optional API key for the embedding provider. Defaults to llm_api_key only
             when embedding_provider and llm_provider are the same; required when they differ, unless the
@@ -302,9 +315,10 @@ def setup(data_path: Path,
         llm_base_url (str): Optional base URL for provider endpoints (for OpenAI-compatible or Ollama hosts).
         max_context_tokens (Optional[int]): Cap on the estimated tokens of the sources answer() sends to
             the LLM (default 3000); None disables the cap.
-        search_mode (str): What search() and answer() do when no mode is passed: "semantic" (default),
+        search_mode (str): What search() and answer() do when no mode is passed: "semantic",
             "keyword" (BM25 over the indexed text, no embedding request per query) or "hybrid" (both,
-            fused into one score). search(query, mode=...) overrides it per call.
+            fused into one score). None (default) means "semantic", or "keyword" for an
+            embedding-free engine. search(query, mode=...) overrides it per call.
         whole_document_context (bool): When True (default), answer() sends the whole source document
             for a chunked result when it fits the remaining context budget, instead of the matched
             chunk only (#120); a document that does not fit falls back to its chunk. Pass False for
@@ -318,8 +332,12 @@ def setup(data_path: Path,
             - Structured: Empty file
             - Unstructured: Parser returns no documents or all content is empty
         ValueError: If CSV/JSON/Parquet file format is invalid (structured path only), if llm_api_key
-            is missing for a provider that needs it, or if the embedding provider needs a key and
-            embedding_api_key is missing (providers differ, or there is no LLM).
+            is missing for a provider that needs it, if the embedding provider needs a key and
+            embedding_api_key is missing (providers differ, or there is no LLM), or if embedding-free
+            setup is combined with options that need embeddings (use_chromadb, embedding_model_name,
+            embedding_api_key, embedding_base_url).
+        EmbeddingsNotConfiguredError: If search_mode is "semantic" or "hybrid" with
+            embedding_provider=None.
         EmbeddingProbeError: If the embedding dimension cannot be determined from a probe embedding.
         RagSearchError: If unstructured parser fails (UnsupportedFileTypeError, ParsingError, etc.).
         RuntimeError: For other data loading, Cohere client, or vector database errors.
@@ -338,7 +356,38 @@ def setup(data_path: Path,
         raise FileNotFoundError(f"Data path does not exist: {data_path}")
 
     # Fail on a wrong mode before any parsing or provider calls.
-    validate_search_mode(search_mode)
+    if search_mode is not None:
+        validate_search_mode(search_mode)
+
+    # embedding_provider=None (or "none") builds an embedding-free engine (#182), mirroring
+    # llm_provider=None. Conflicts fail here, before parsing or any provider call, and are never
+    # silently ignored.
+    if embedding_provider is not None and not isinstance(embedding_provider, str):
+        raise ValueError(
+            "embedding_provider must be a provider name ('cohere', 'openai', 'ollama', "
+            f"'sentence_transformers') or None for embedding-free setup, got {type(embedding_provider).__name__}."
+        )
+    embedding_free = embedding_provider is None or _normalize_provider_name(embedding_provider) == "none"
+    if embedding_free:
+        if search_mode is not None and validate_search_mode(search_mode) != "keyword":
+            raise EmbeddingsNotConfiguredError(embeddings_not_configured_message(validate_search_mode(search_mode)))
+        conflicting = [
+            name
+            for name, value in (
+                ("embedding_model_name", embedding_model_name),
+                ("embedding_api_key", embedding_api_key),
+                ("embedding_base_url", embedding_base_url),
+            )
+            if value
+        ]
+        if use_chromadb:
+            conflicting.append("use_chromadb")
+        if conflicting:
+            raise ValueError(
+                "embedding_provider=None builds an embedding-free engine (keyword and grep only), "
+                f"so {', '.join(conflicting)} cannot be used with it. Drop the option, or pass an "
+                "embedding provider such as 'cohere' or 'sentence_transformers'."
+            )
 
     if use_chromadb:
         # chromadb is an optional extra (#125); fail before any parsing or provider calls.
@@ -397,24 +446,36 @@ def setup(data_path: Path,
                 "llm_provider=None for a retrieval-only engine (search() works without an LLM)."
             )
 
-    try:
-        embedding_provider_name = _validate_provider(embedding_provider, SUPPORTED_EMBEDDING_PROVIDERS, "embedding")
-    except ValueError as e:
-        raise RuntimeError(f"Failed to initialize embedding model: {e}") from e
+    if embedding_free:
+        embedding_provider_name = None
+        resolved_embedding_api_key = None
+    else:
+        try:
+            embedding_provider_name = _validate_provider(
+                embedding_provider, SUPPORTED_EMBEDDING_PROVIDERS, "embedding"
+            )
+        except ValueError as e:
+            raise RuntimeError(f"Failed to initialize embedding model: {e}") from e
 
-    resolved_embedding_api_key = _resolve_embedding_api_key(
-        embedding_provider_name, llm_provider_name, embedding_api_key, llm_api_key
-    )
+        resolved_embedding_api_key = _resolve_embedding_api_key(
+            embedding_provider_name, llm_provider_name, embedding_api_key, llm_api_key
+        )
 
     # One Cohere client per distinct key, so the LLM and embeddings each use their own key.
     cohere_clients = {}
 
     def cohere_client_for(api_key):
         if api_key not in cohere_clients:
-            if CohereClient is None:
+            client_class = CohereClient
+            if client_class is _COHERE_CLIENT_UNSET:
+                try:
+                    from cohere import Client as client_class
+                except ImportError as e:
+                    raise RuntimeError("Cohere SDK is not installed. Install package 'cohere'.") from e
+            if client_class is None:
                 raise RuntimeError("Cohere SDK is not installed. Install package 'cohere'.")
             try:
-                cohere_clients[api_key] = CohereClient(api_key=api_key)
+                cohere_clients[api_key] = client_class(api_key=api_key)
             except Exception as e:
                 raise RuntimeError(f"Failed to initialize Cohere client: {e}") from e
         return cohere_clients[api_key]
@@ -437,41 +498,47 @@ def setup(data_path: Path,
         except Exception as e:
             raise RuntimeError(f"Failed to initialize LLM client: {e}") from e
 
-    try:
-        embedding_model = create_embedding_model(
-            provider=embedding_provider_name,
-            api_key=resolved_embedding_api_key,
-            model=embedding_model_name,
-            base_url=embedding_base_url,
-            cohere_client=embedding_cohere_client,
-        )
-    except Exception as e:
-        raise RuntimeError(f"Failed to initialize embedding model: {e}") from e
+    if embedding_free:
+        # No model, no probe, no vector backend and no cache directory (#182). The engine still
+        # builds the keyword index, so search, grep and the agent tools work.
+        embedding_model = None
+        vector_db = None
+    else:
+        try:
+            embedding_model = create_embedding_model(
+                provider=embedding_provider_name,
+                api_key=resolved_embedding_api_key,
+                model=embedding_model_name,
+                base_url=embedding_base_url,
+                cohere_client=embedding_cohere_client,
+            )
+        except Exception as e:
+            raise RuntimeError(f"Failed to initialize embedding model: {e}") from e
 
-    # Both backends index the data the same way; only the storage differs (#76).
-    try:
-        embedding_dim = infer_embedding_dimension(embedding_model)
-    except ModelNotFoundError:
-        # A wrong model name is a configuration error, not a transient probe failure.
-        raise
-    except Exception as exc:
-        raise EmbeddingProbeError(
-            f"Could not determine the embedding dimension: the probe embedding from the "
-            f"'{embedding_provider_name}' embedding provider failed "
-            f"({type(exc).__name__}: {provider_error_message(exc)}). "
-            "Check embedding_provider, embedding_model_name, the embedding API key and network access; "
-            "if the error was transient, call setup() again.",
-            cause=exc,
-        ) from exc
-    try:
-        vector_db = build_vector_backend(
-            embedding_dim=embedding_dim,
-            use_chromadb=use_chromadb,
-            chromadb_sqlite_path=chromadb_sqlite_path,
-            chromadb_collection_name=chromadb_collection_name,
-        )
-    except Exception as e:
-        raise RuntimeError(f"Failed to connect to vector database: {e}")
+        # Both backends index the data the same way; only the storage differs (#76).
+        try:
+            embedding_dim = infer_embedding_dimension(embedding_model)
+        except ModelNotFoundError:
+            # A wrong model name is a configuration error, not a transient probe failure.
+            raise
+        except Exception as exc:
+            raise EmbeddingProbeError(
+                f"Could not determine the embedding dimension: the probe embedding from the "
+                f"'{embedding_provider_name}' embedding provider failed "
+                f"({type(exc).__name__}: {provider_error_message(exc)}). "
+                "Check embedding_provider, embedding_model_name, the embedding API key and network access; "
+                "if the error was transient, call setup() again.",
+                cause=exc,
+            ) from exc
+        try:
+            vector_db = build_vector_backend(
+                embedding_dim=embedding_dim,
+                use_chromadb=use_chromadb,
+                chromadb_sqlite_path=chromadb_sqlite_path,
+                chromadb_collection_name=chromadb_collection_name,
+            )
+        except Exception as e:
+            raise RuntimeError(f"Failed to connect to vector database: {e}")
     engine = RagSearchEngine(
         data=data,
         embedding_model=embedding_model,
