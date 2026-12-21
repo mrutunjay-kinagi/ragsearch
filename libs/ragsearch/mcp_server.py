@@ -1,16 +1,19 @@
 """
 MCP server: serve a ragsearch index to MCP clients over stdio (#145).
 
-    pip install 'ragsearch[mcp]'
+    pip install 'ragsearch[mcp,cohere]'
     ragsearch-mcp ./claims.csv
 
 With no API key in the environment that first session is embedding-free (#182): keyword and grep
-search only, no account, no key and no model download. With COHERE_API_KEY set it uses Cohere
-embeddings as before; --embedding-provider picks a provider explicitly (none, cohere, openai,
-ollama or sentence_transformers).
+search only, no account, no key and no model download, and the cohere extra is not needed for it.
+With COHERE_API_KEY set it uses Cohere embeddings as before; --embedding-provider picks a provider
+explicitly (none, cohere, openai, ollama or sentence_transformers).
 
 The path can also be a folder of documents, or several document paths, which
 are indexed as one engine (ADR-0016): ``ragsearch-mcp ./contracts/``.
+
+The cohere extra is for the default Cohere embedding provider, whose SDK is not
+in the base install; with another embedding provider, or embedding-free, 'ragsearch[mcp]' is enough.
 
 The server exposes the tools of ``ragsearch.tools.RagSearchToolkit`` (search, get_record,
 describe_index, grep, and answer when an LLM is configured). Tool schemas, the per-call token cap and the

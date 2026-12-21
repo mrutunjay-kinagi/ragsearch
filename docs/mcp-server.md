@@ -5,10 +5,17 @@
 ## Install
 
 ```bash
-pip install 'ragsearch[mcp]'
+pip install 'ragsearch[mcp,cohere]'
 ```
 
-The extra installs version 2 of the `mcp` package.
+The `mcp` extra installs version 2 of the `mcp` package. The `cohere` extra is
+there because Cohere is the default embedding provider and its SDK is not part
+of the base install. If you use another embedding provider (local
+sentence-transformers, Ollama or OpenAI), `pip install 'ragsearch[mcp]'` plus
+that provider's package is enough, and so is `pip install 'ragsearch[mcp]'`
+alone for the no-key embedding-free first run below. With `COHERE_API_KEY`
+set but the Cohere extra missing, startup exits with an error naming the
+install command.
 
 ## Run
 
@@ -45,7 +52,7 @@ Just run it: with no key in the environment the server is embedding-free (keywor
 To search by meaning with no key, use a local embedding model; nothing leaves the machine:
 
 ```bash
-pip install sentence-transformers
+pip install 'ragsearch[mcp]' sentence-transformers
 ragsearch-mcp /data/handbook.pdf --embedding-provider sentence_transformers
 ```
 
@@ -86,7 +93,7 @@ To serve several unrelated files or tables as separate indexes, add one server e
 | `--include GLOB`, `--exclude GLOB` | | Folder only: index only, or skip, files matching the glob (repeatable) |
 | `--max-embedding-tokens N` | | Refuse to index when the estimated embedding tokens exceed N |
 | `--engine-factory module.function` | | Instead of `data_path`: a function that returns a ready engine |
-| `--embedding-provider` | `cohere` when `COHERE_API_KEY` is set, otherwise `none` | `none` (keyword and grep only), `cohere`, `openai`, `ollama` or `sentence_transformers` |
+| `--embedding-provider` | `cohere` when `COHERE_API_KEY` is set, otherwise `none` | `none` (keyword and grep only), `cohere` (needs `pip install 'ragsearch[cohere]'`), `openai`, `ollama` or `sentence_transformers` |
 | `--embedding-model` | provider default | Embedding model name |
 | `--embedding-base-url` | | OpenAI-compatible or Ollama server URL |
 | `--embedding-api-key-env` | see below | Environment variable holding the embedding key |
@@ -116,7 +123,7 @@ Keys are read from environment variables only, so they do not appear in process 
 For a CSV, JSON or Parquet file, `--sql` adds `query_table(sql)`, which runs one read-only SQL query over the table so the agent can filter, count, sort and aggregate exactly:
 
 ```bash
-pip install 'ragsearch[mcp,sql]'
+pip install 'ragsearch[mcp,sql,cohere]'
 COHERE_API_KEY=... ragsearch-mcp /data/claims.csv --sql
 ```
 

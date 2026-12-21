@@ -41,8 +41,8 @@ setup(
 | `on_error` | str | "skip" | Folder or list: "skip" indexes the rest when a file fails and reports it in `ingestion_diagnostics["files"]`; "raise" stops at the first bad file |
 | `max_embedding_tokens` | int | None | Refuse to index, before any embedding request, when the estimated tokens to embed exceed this |
 | `llm_api_key` | str | None | LLM provider API key. Required for `cohere` and `openai`; not needed for `ollama` or when `llm_provider` is `None` |
-| `embedding_provider` | str or None | "cohere" | Options: "cohere", "sentence_transformers", "openai", "ollama". `None` (or "none") builds an embedding-free engine: keyword and grep only, no key, no model download, no vector index or cache; `search()` defaults to keyword and semantic or hybrid raises `EmbeddingsNotConfiguredError` |
-| `llm_provider` | str or None | "cohere" | Options: "cohere", "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
+| `embedding_provider` | str or None | "cohere" | Options: "cohere" (needs `pip install 'ragsearch[cohere]'`), "sentence_transformers", "openai", "ollama". `None` (or "none") builds an embedding-free engine: keyword and grep only, no key, no model download, no vector index or cache; `search()` defaults to keyword and semantic or hybrid raises `EmbeddingsNotConfiguredError` |
+| `llm_provider` | str or None | "cohere" | Options: "cohere" (needs `pip install 'ragsearch[cohere]'`), "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
 | `use_chromadb` | bool | False | Use ChromaDB instead of FAISS; needs `pip install 'ragsearch[chromadb]'`. The file is indexed into the named collection and `search()`/`answer()` work as with FAISS |
 | `chromadb_sqlite_path` | str | None | ChromaDB persistence directory (required when `use_chromadb=True`) |
 | `chromadb_collection_name` | str | None | ChromaDB collection name (required when `use_chromadb=True`). The collection is replaced with a fresh index of `data_path` on every `setup()` call |
