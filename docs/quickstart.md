@@ -14,7 +14,7 @@ Sources:  [1] record 2: CLM-1003 | auto | denied | Windshield cracked by road de
 
 ## No API key?
 
-This quickstart uses Cohere. To try ragsearch with no account and no key, use the local-embeddings example in the [README](https://github.com/mrutunjay-kinagi/ragsearch#no-api-key-first-run): `pip install ragsearch sentence-transformers`, then `setup(path, llm_provider=None, embedding_provider="sentence_transformers")`. It is search-only (no generated answers) and the first run downloads the embedding model.
+This quickstart uses Cohere. To try ragsearch with no account, no key and no model download, use the embedding-free example in the [README](https://github.com/mrutunjay-kinagi/ragsearch#no-api-key-first-run): `pip install ragsearch`, then `setup(path, llm_provider=None, embedding_provider=None)` for keyword and grep search only. Add local embeddings later with `pip install sentence-transformers` and `embedding_provider="sentence_transformers"`; that first run downloads the embedding model.
 
 ## Prerequisites
 

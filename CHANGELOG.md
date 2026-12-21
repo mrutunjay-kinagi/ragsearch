@@ -10,6 +10,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Embedding-free setup mode** (#182). `setup(path, llm_provider=None, embedding_provider=None)`
+  builds an engine with no embedding model, no API key, no model download and no vector index:
+  the file is indexed for keyword (BM25) search and grep only, `search()` defaults to keyword
+  mode, and the agent tools work as usual. Semantic and hybrid search raise the new
+  `EmbeddingsNotConfiguredError` (a structured `embeddings_not_configured` error object from the
+  tools), which says how to enable embeddings; they never fall back to keyword results silently.
+  With an LLM configured, `answer()` answers from the keyword results. Nothing is cached and no
+  embeddings directory is created, so upgrading later is just `setup()` again with an embedding
+  provider. FAISS, the Cohere SDK and Flask are now imported only when used, so the
+  embedding-free path loads none of them (and never PyTorch). **Changed behaviour:**
+  `ragsearch-mcp file.csv` with no `COHERE_API_KEY` in the environment now serves keyword and
+  grep search instead of exiting with a missing-key error, and logs a warning on stderr saying
+  so; with the key set it uses Cohere as before, `--embedding-provider` picks a provider
+  explicitly, and an explicit provider without its key still fails. The README no-key first run
+  now uses this mode instead of local sentence-transformers embeddings.
+
 - **A roadmap and issue templates** (#113, #115). `ROADMAP.md` lists what is planned for the next releases and what is not planned. `.github/ISSUE_TEMPLATE/` has a bug report form (version, Python, providers, a script that reproduces it, the full error) and a feature request form.
 - **The rest of the trust pack** (#115, #113). `CONTRIBUTING.md`,
   `SECURITY.md`, `CODE_OF_CONDUCT.md` and a pull request template, so a

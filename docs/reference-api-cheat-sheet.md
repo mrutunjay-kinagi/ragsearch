@@ -22,7 +22,7 @@ setup(
   reranker: Reranker = None,
   candidate_k: int = None,
   observability_max_events: int = 1000,
-  embedding_provider: str = "cohere",
+  embedding_provider: str | None = "cohere",
   embedding_model_name: str = None,
   embedding_api_key: str = None,
   embedding_base_url: str = None,
@@ -38,7 +38,7 @@ setup(
 |-----------|------|---------|-------|
 | `data_path` | Path | required | Structured (CSV/JSON/Parquet) or supported unstructured file path |
 | `llm_api_key` | str | None | LLM provider API key. Required for `cohere` and `openai`; not needed for `ollama` or when `llm_provider` is `None` |
-| `embedding_provider` | str | "cohere" | Options: "cohere", "sentence_transformers", "openai", "ollama" |
+| `embedding_provider` | str or None | "cohere" | Options: "cohere", "sentence_transformers", "openai", "ollama". `None` (or "none") builds an embedding-free engine: keyword and grep only, no key, no model download, no vector index or cache; `search()` defaults to keyword and semantic or hybrid raises `EmbeddingsNotConfiguredError` |
 | `llm_provider` | str or None | "cohere" | Options: "cohere", "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
 | `use_chromadb` | bool | False | Use ChromaDB instead of FAISS; needs `pip install 'ragsearch[chromadb]'`. The file is indexed into the named collection and `search()`/`answer()` work as with FAISS |
 | `chromadb_sqlite_path` | str | None | ChromaDB persistence directory (required when `use_chromadb=True`) |
@@ -48,7 +48,7 @@ setup(
 | `max_context_tokens` | int or None | 3000 | Cap on the estimated tokens of the sources `answer()` sends to the LLM; `None` disables it |
 | `reranker` | Reranker | None | Optional result reranker. It receives `candidate_k` results and the first `top_k` of its answer are returned |
 | `candidate_k` | int | None | How many results the reranker is given per search. Default: `top_k` without a reranker, `max(4 * top_k, 20)` with one. Never fewer than `top_k` |
-| `search_mode` | str | "semantic" | Default mode of `search()` and `answer()`: "semantic", "keyword" or "hybrid". See `engine.search` |
+| `search_mode` | str or None | None | Default mode of `search()` and `answer()`: "semantic", "keyword" or "hybrid". `None` means "semantic", or "keyword" for an embedding-free engine. See `engine.search` |
 | `whole_document_context` | bool | True | `answer()` sends the whole source document for a chunked result when it fits the remaining context budget, instead of the matched chunk only; a document that does not fit falls back to its chunk. Pass False for chunk-only context |
 | `observability_max_events` | int | 1000 | Max retained in-memory observability events |
 | `embedding_model_name` | str | None | Provider-specific embedding model name (Cohere default: `embed-v4.0`) |
@@ -107,7 +107,7 @@ Retrieve the top-k most relevant records for a query.
 **Parameters:**
 - `query` (str): Search query
 - `top_k` (int): Number of results to return [default: 5]
-- `mode` (str): `"semantic"`, `"keyword"` or `"hybrid"` [default: the engine's `search_mode`, which is `"semantic"` unless set in `setup()`]
+- `mode` (str): `"semantic"`, `"keyword"` or `"hybrid"` [default: the engine's `search_mode`, which is `"semantic"` unless set in `setup()`, and `"keyword"` on an embedding-free engine, where `"semantic"` and `"hybrid"` raise `EmbeddingsNotConfiguredError`]
 
 | `mode` | Ranking | Embedding request | Score fields of a result |
 |--------|---------|-------------------|--------------------------|
