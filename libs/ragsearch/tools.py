@@ -286,8 +286,9 @@ class RagSearchToolkit:
     ):
         if getattr(engine, "vector_db", None) is None:
             raise ValueError(
-                "This engine has no vector index, so it cannot be searched. ChromaDB mode does not "
-                "index data yet (issue #76); build the engine with the default FAISS backend."
+                "This engine has no vector index, so it cannot be searched. It was built without a "
+                "vector backend (vector_db=None); build it with setup() so the data is indexed "
+                "(FAISS by default, or ChromaDB with use_chromadb=True)."
             )
         if include_answer and getattr(engine, "llm_client", None) is None:
             raise ValueError("include_answer=True needs an engine with an LLM client.")

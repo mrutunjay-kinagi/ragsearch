@@ -150,4 +150,4 @@ If the server cannot start (missing file, missing key, missing extra), it prints
 - Stdio transport only; there is no HTTP transport or authentication.
 - The file is indexed at startup. A large file with a remote embedding provider delays the first tool listing; the embedding cache makes later starts fast.
 - The toolkit's session budgets (`max_calls`, `max_total_result_tokens`) are not exposed as options, because a server process outlives a single conversation. The per-call cap applies.
-- ChromaDB mode is not supported; it is deprecated and will be removed in 0.4.0 ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
+- The `ragsearch-mcp` command indexes with the default FAISS backend; it has no ChromaDB option. To serve a ChromaDB-backed index, build the engine with `setup(..., use_chromadb=True)` in your own program and pass `engine.as_tools()` to `build_server()`.

@@ -75,12 +75,23 @@ def batch_generate_embeddings(embedding_model, texts: list) -> list:
 def insert_embeddings_to_vector_db(vector_db, data, metadata_columns):
     """
     Inserts embeddings and associated metadata into the vector database.
+
+    Backends with an ``insert_many`` method (ChromaDB) get the whole batch
+    at once, since one persistent-store write per record is slow; the
+    FAISS backend keeps the per-record ``insert`` path.
     """
     try:
-        for _, row in data.iterrows():
-            embedding = row["embedding"]
-            metadata = {col: row[col] for col in metadata_columns}
-            vector_db.insert(embedding=embedding, metadata=metadata)
+        if hasattr(vector_db, "insert_many"):
+            embeddings = [row["embedding"] for _, row in data.iterrows()]
+            metadatas = [
+                {col: row[col] for col in metadata_columns} for _, row in data.iterrows()
+            ]
+            vector_db.insert_many(embeddings, metadatas)
+        else:
+            for _, row in data.iterrows():
+                embedding = row["embedding"]
+                metadata = {col: row[col] for col in metadata_columns}
+                vector_db.insert(embedding=embedding, metadata=metadata)
 
         logging.info("Embeddings and metadata successfully stored in the vector database.")
     except Exception as e:

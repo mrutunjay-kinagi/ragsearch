@@ -1,8 +1,12 @@
 """
-ChromaDB mode is deprecated and removed in 0.4.0 (#76).
+ChromaDB mode is not deprecated (#76).
 
-It never indexed the data, so search() and answer() fail in it. Until it is removed, using it warns and
-names the replacement. These tests run without the chromadb extra installed.
+ADR-0015 proposed removing the mode, and a DeprecationWarning was added on develop after 0.3.0.
+The mode was then fixed instead, before any release carried the warning, so ADR-0015 is superseded
+and the warning is gone. These tests pin that: using ChromaDB mode, passing a ChromaDB option
+without the mode, and calling chromadb_search() emit no DeprecationWarning. They replace
+test_chromadb_deprecation.py and run without the chromadb extra installed; the backend itself is
+covered by test_chromadb_backend.py.
 """
 
 import importlib
@@ -15,7 +19,7 @@ import pytest
 from libs.ragsearch.engine import RagSearchEngine
 from libs.ragsearch.errors import MissingOptionalDependencyError
 from libs.ragsearch.setup import setup
-from libs.ragsearch.vector_db import CHROMADB_DEPRECATION, VectorDB
+from libs.ragsearch.vector_db import VectorDB
 from libs.tests.fakes import CannedLLMClient, KeywordEmbeddingModel
 
 ragsearch_setup = importlib.import_module("libs.ragsearch.setup")
@@ -41,13 +45,10 @@ def csv_path(tmp_path):
     return path
 
 
-def test_the_message_names_the_removal_and_the_replacement():
-    assert "removed in ragsearch 0.4.0" in CHROMADB_DEPRECATION
-    assert "FAISS" in CHROMADB_DEPRECATION and "#76" in CHROMADB_DEPRECATION
-
-
-def test_setup_in_chromadb_mode_warns_before_anything_else(csv_path, tmp_path, without_chromadb, offline_providers):
-    with pytest.warns(DeprecationWarning, match="removed in ragsearch 0.4.0") as caught:
+def test_setup_in_chromadb_mode_does_not_warn(csv_path, tmp_path, without_chromadb, offline_providers):
+    # Without the extra the error is the missing-extra error, with no deprecation warning before it.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
         with pytest.raises(MissingOptionalDependencyError):
             setup(
                 csv_path,
@@ -57,13 +58,11 @@ def test_setup_in_chromadb_mode_warns_before_anything_else(csv_path, tmp_path, w
                 chromadb_collection_name="claims",
             )
 
-    # Reported at the line that called setup(), so the user sees where to change their code.
-    assert caught[0].filename == __file__
-
 
 @pytest.mark.parametrize("option", ["chromadb_sqlite_path", "chromadb_collection_name"])
-def test_a_chromadb_option_without_the_mode_also_warns(csv_path, tmp_path, offline_providers, option):
-    with pytest.warns(DeprecationWarning, match="ChromaDB mode"):
+def test_a_chromadb_option_without_the_mode_does_not_warn(csv_path, tmp_path, offline_providers, option):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
         engine = setup(
             csv_path,
             llm_provider=None,
@@ -102,18 +101,18 @@ def _engine(tmp_path, **options):
     )
 
 
-def test_chromadb_search_warns(tmp_path, without_chromadb):
+def test_chromadb_search_does_not_warn(tmp_path, without_chromadb):
     engine = _engine(tmp_path, chromadb_sqlite_path=str(tmp_path / "chroma"), chromadb_collection_name="claims")
 
-    with pytest.warns(DeprecationWarning, match="removed in ragsearch 0.4.0") as caught:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
         with pytest.raises(MissingOptionalDependencyError):
             engine.chromadb_search("roof", top_k=1)
 
-    assert caught[0].filename == __file__
 
-
-def test_chromadb_search_without_a_collection_warns_and_raises(tmp_path):
-    with pytest.warns(DeprecationWarning, match="ChromaDB mode"):
+def test_chromadb_search_without_a_collection_raises_without_warning(tmp_path):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
         with pytest.raises(ValueError, match="ChromaDB path and collection name must be set"):
             _engine(tmp_path).chromadb_search("roof")
 

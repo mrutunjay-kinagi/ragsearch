@@ -34,7 +34,7 @@ Node.js is not needed. Optional extras:
 |---|---|---|
 | MCP server | `pip install 'ragsearch[mcp]'` | The `ragsearch-mcp` command |
 | SQL tool | `pip install 'ragsearch[sql]'` | Read-only SQL over tables (DuckDB) |
-| ChromaDB | `pip install 'ragsearch[chromadb]'` | **Deprecated, removed in 0.4.0:** ChromaDB mode never indexed your data, so `search()` and `answer()` fail in it ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)), and using it emits a `DeprecationWarning`. Use the default FAISS backend; do not install this extra for new work. It is kept out of the base install partly because current chromadb releases carry unpatched upstream server advisories. |
+| ChromaDB | `pip install 'ragsearch[chromadb]'` | Persistent on-disk index instead of in-memory FAISS. `setup()` replaces the named collection with a fresh index of your file on every call. Kept out of the base install partly because current chromadb releases carry unpatched upstream server advisories; ragsearch uses only the embedded client. |
 
 LiteParse is not supported yet: its official CLI has a different interface
 from the one ragsearch was written for, so ragsearch does not use it
@@ -173,7 +173,7 @@ COHERE_API_KEY=... ragsearch-mcp /data/claims.csv
   command and client configuration.
 - [Advanced usage](./docs/advanced-usage.md): basic usage in full,
   diagnostics and incremental indexing, retrieval tuning, evaluation, the web
-  interface, provider configuration and the deprecated ChromaDB backend.
+  interface, provider configuration and the ChromaDB backend.
 - [API reference and cheat sheet](./docs/reference-api-cheat-sheet.md): every
   `setup()` parameter and result shape.
 - [Evaluating an agent](./docs/agent-evaluation.md) and
