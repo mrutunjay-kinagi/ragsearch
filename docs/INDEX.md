@@ -20,6 +20,7 @@ Complete guide to retrieval-augmented generation with ragsearch.
 | [Serving an index over MCP](./mcp-server.md) | The `ragsearch-mcp` command and client configuration | Users of MCP clients |
 | [Evaluating an agent that uses ragsearch](./agent-evaluation.md) | Agent tasks, spending limits, the report, and generating cases with an LLM | Agent builders, QA |
 | [API Reference & Cheat Sheet](./reference-api-cheat-sheet.md) | Complete API contract and schemas | Developers |
+| [Advanced Usage](./advanced-usage.md) | Diagnostics, retrieval tuning, evaluation, web interface, providers and backends | Developers |
 
 ### Troubleshooting & Quality
 
@@ -65,6 +66,7 @@ docs/
 ├── mcp-server.md                         # The ragsearch-mcp command
 ├── agent-evaluation.md                   # Agent evaluation and generated cases
 ├── reference-api-cheat-sheet.md          # API contracts + examples
+├── advanced-usage.md                     # Diagnostics, tuning, evaluation, web UI, providers
 ├── troubleshooting.md                    # Common issues & solutions
 ├── benchmark-interpretation.md           # Metrics & test results
 ├── adr/                                  # Architecture decisions
@@ -88,4 +90,4 @@ docs/
 
 ---
 
-*Last updated: Slice C (2026-Q1) — Comprehensive API docs, troubleshooting, and benchmarking guides.*
+*Comprehensive API docs, troubleshooting, and benchmarking guides.*

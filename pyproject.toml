@@ -8,7 +8,7 @@ readme = "README.md"
 homepage = "https://github.com/mrutunjay-kinagi/ragsearch"
 repository = "https://github.com/mrutunjay-kinagi/ragsearch"
 documentation = "https://github.com/mrutunjay-kinagi/ragsearch/tree/master/docs"
-keywords = ["rag", "retrieval-augmented-generation", "llm", "agents", "tool-use", "mcp", "embeddings", "faiss", "citations", "pdf", "csv"]
+keywords = ["rag", "retrieval-augmented-generation", "llm", "agents", "agent-tools", "tool-use", "mcp", "embeddings", "hybrid-search", "bm25", "faiss", "citations", "pdf", "csv"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",

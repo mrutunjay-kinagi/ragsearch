@@ -11,6 +11,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - **A roadmap and issue templates** (#113, #115). `ROADMAP.md` lists what is planned for the next releases and what is not planned. `.github/ISSUE_TEMPLATE/` has a bug report form (version, Python, providers, a script that reproduces it, the full error) and a feature request form.
+- **The rest of the trust pack** (#115, #113). `CONTRIBUTING.md`,
+  `SECURITY.md`, `CODE_OF_CONDUCT.md` and a pull request template, so a
+  stranger can contribute, report a vulnerability privately, and find the
+  project rules. The code of conduct still needs a real enforcement contact
+  from the maintainer before publishing; the placeholder is marked in the
+  file. The roadmap and issue templates landed separately, above.
 - **A reranker can now bring in a result from outside `top_k`** (#116). With a reranker, `search()` retrieves a pool of `max(4 * top_k, 20)` results, gives the reranker all of them and returns the first `top_k` of its answer. Before, the reranker got only `top_k` results and could only reorder them. `setup(..., candidate_k=...)` sets the pool size. Without a reranker nothing changes: exactly `top_k` results are retrieved. The pool costs no extra embedding request. **Changed results:** an engine with a custom reranker now passes it more results, so what it returns can change. Measured with a small cross-encoder on three datasets, the wider pool helped on one and made no clear difference on two; see the amendment to ADR-0007.
 - **A retrieval benchmark script** (#169). `benchmarks/retrieval_benchmark.py` measures the search modes on public BEIR datasets, on identifier lookups built from them and on the cookbook's tickets, with a local embedding model, and prints hit rates and nDCG per mode. It reproduces the table in ADR-0013. It is a development tool: it is not in the installed package and not run by the tests, which cover its ranking and metric code offline.
 
@@ -20,9 +26,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Hybrid search ranks a paraphrased answer above a record that only shares a common word** (#169). Hybrid mode used reciprocal rank fusion, which gave a record a full share for each ranking it was in: a ticket that shared the word "night" with a question outranked the ticket that answered it in other words. The fused score is now half the similarity (rescaled over the candidates) and half the share of the query that the record contains, and a record that holds an identifier from the query (a rare word with a digit, such as `CLM-1003`) comes first, also when the identifier is inside a sentence. On nine datasets the right record is first in 0.586 of cases (0.491 before) and nDCG@10 is 0.617 (0.570); it is a trade, slightly worse where keyword search is the stronger side (TREC-COVID nDCG@10 0.563, was 0.609). See the amendment to ADR-0013. **Changed results:** the order of `mode="hybrid"` results, which is the default of the agent tools and the MCP server; `fusion_score` now runs from 0 to 1 (above 1 for an identifier match) instead of at most 2/61. `semantic` and `keyword` modes, and so `search()` and `answer()` by default, are unchanged. New in `ragsearch.lexical`: `BM25Index.query_evidence()`, `BM25Index.identifier_matches()` and `evidence_weighted_fusion()`; `reciprocal_rank_fusion()` stays.
 - **The dataset analytics cookbook is rewritten and tested** (#112). `docs/cookbook-dataset-analytics.md` now walks through one table of support tickets (`samples/cookbook/`): questions by meaning, by exact value and by counting (the `query_table` SQL tool), the weak-result signal, and a retrieval evaluation that compares the three search modes. Its examples run without an API key, except `answer()`, and run in the test suite. The notebook is generated from the page by `.github/ci/build_cookbook_notebook.py`, and a test fails when the two differ. The old page used examples that plain retrieval could not answer.
 
+- **README slimmed for a 60-second decision** (36 KB to about 9 KB): one-line
+  description, installation, the three ways to use ragsearch, and a no-API-key first run using
+  local sentence-transformers embeddings, verified end to end. Advanced
+  usage, the web interface and parser troubleshooting moved to
+  `docs/advanced-usage.md` and `docs/troubleshooting.md`; `llms.txt` and the
+  docs index updated, with the hybrid fusion, reranker candidate pool,
+  Cohere query embedding and scanned PDF wording from this release carried
+  into the moved pages.
+- **Package keywords.** Added `agent-tools`, `hybrid-search` and `bm25`,
+  which describe shipped features. No version change; takes effect on the
+  next release.
+
+
 ### Fixed
 
 - **A scanned PDF says what is wrong** (#83). A PDF with no text layer raised `NoDataFoundError: No data found in parsed input file`. The message now adds that the PDF has no extractable text, that ragsearch does no OCR, and how to run OCR first. A PDF in which only some pages have no text is still indexed, and now logs a warning that names those pages; before, they were dropped without a sign. There is still no OCR in ragsearch.
+
 - **ChromaDB mode works (#76).** `setup(..., use_chromadb=True)` used to pass no vector backend to
   the engine, so `data_path` was never indexed and `search()` and `answer()` failed with
   `'NoneType' object has no attribute 'search'`. ChromaDB is now a real backend

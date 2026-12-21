@@ -21,7 +21,9 @@ from libs.tests.fakes import KeywordEmbeddingModel
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GUIDE = REPO_ROOT / "docs" / "agent-evaluation.md"
-README = REPO_ROOT / "README.md"
+# The ScriptedModel example moved from the README to the advanced usage guide
+# when the README was slimmed; it is still executed as written.
+ADVANCED = REPO_ROOT / "docs" / "advanced-usage.md"
 SAMPLE_CSV = REPO_ROOT / "samples" / "quickstart" / "insurance_claims.csv"
 KEYWORDS = ["windshield", "glass", "denied", "water", "pipe"]
 
@@ -61,7 +63,7 @@ def _run(block, namespace):
     exec(compile(block, str(GUIDE), "exec"), namespace)
 
 
-@pytest.mark.parametrize("path", [GUIDE, README])
+@pytest.mark.parametrize("path", [GUIDE, ADVANCED])
 def test_offline_example_runs_as_written(path, namespace, capsys):
     _run(_block_containing(path, "ScriptedModel(["), namespace)
 

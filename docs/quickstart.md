@@ -12,6 +12,10 @@ Answer:   The windshield claim was denied because the policy has no glass covera
 Sources:  [1] record 2: CLM-1003 | auto | denied | Windshield cracked by road debris on the highway; ...
 ```
 
+## No API key?
+
+This quickstart uses Cohere. To try ragsearch with no account and no key, use the local-embeddings example in the [README](https://github.com/mrutunjay-kinagi/ragsearch#no-api-key-first-run): `pip install ragsearch sentence-transformers`, then `setup(path, llm_provider=None, embedding_provider="sentence_transformers")`. It is search-only (no generated answers) and the first run downloads the embedding model.
+
 ## Prerequisites
 
 - Python 3.10+
@@ -112,7 +116,7 @@ The first run also creates an `embeddings/` folder: a cache that lets later runs
 - The configured model name is unknown to your provider or has been retired. The message says which parameter to change; see [troubleshooting](./troubleshooting.md).
 
 **Using another provider (OpenAI, Ollama, or an OpenAI-compatible server)**
-- See the README sections [Changing the LLM provider](https://github.com/mrutunjay-kinagi/ragsearch#changing-the-llm-provider) and [OpenAI-compatible endpoints](https://github.com/mrutunjay-kinagi/ragsearch#openai-compatible-endpoints).
+- See [Changing the LLM provider](./advanced-usage.md#changing-the-llm-provider) and [OpenAI-compatible endpoints](./advanced-usage.md#openai-compatible-endpoints) in the advanced usage guide.
 
 ## Next Steps
 

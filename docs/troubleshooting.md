@@ -220,6 +220,33 @@ for result in summary['results']:
 
 ---
 
+## Parser errors
+
+Moved here from the README. For `ModelNotFoundError` see
+[Setup Failures](#setup-failures) above.
+
+- **`AssertionError: d == self.d`**: vector dimensions are normally inferred automatically. If this appears with a custom provider, check that your embed response contains consistent numeric vectors in `response.embeddings`.
+- **`ValueError: Embedding response must contain an 'embeddings' attribute`**: your custom embedding model does not follow the embedding contract; return an object with an `embeddings` sequence.
+- **DOCX content missing / scanned PDF gives `NoDataFoundError`**: with the built-in parser, DOCX text boxes, headers and footers are not read (paragraphs and tables are), and PDFs without a text layer yield no text because there is no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). For a scan, run OCR first, for example `ocrmypdf scan.pdf scan-ocr.pdf`, and index the result. The error says so, and a PDF in which only some pages are scans logs a warning that names those pages.
+
+| Error | Typical cause | Resolution |
+| --- | --- | --- |
+| `ParserUnavailableError: Cannot parse PDF files: the 'pypdf' package is not installed` (or `python-docx`, `beautifulsoup4`) | Incomplete installation: these are ragsearch dependencies | Run the `pip install ...` command from the message, or reinstall ragsearch |
+| `ParserUnavailableError: LiteParse CLI not found` | `RAGSEARCH_LITEPARSE_CLI` is not set, or points to a path that does not exist | Unset it to use the built-in parser, or fix the path (see [#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)) |
+| `ParseTimeoutError` | Large or complex document exceeded the parse timeout | In the default `setup()` flow, a timeout may be recovered automatically by the fallback parser for supported types; otherwise retry with a smaller file and inspect parser logs |
+| `ParseCorruptError` | Corrupt file or invalid parser output payload | In the default `setup()` flow, corruption may be recovered automatically by the fallback parser for supported types; if both parsers fail, the primary LiteParse error is raised |
+| `UnsupportedFileTypeError` | Extension not supported by the active parser backend | Convert to a supported format: `.txt/.md/.html/.htm/.pdf/.docx` |
+| `NoDataFoundError` | File parsed but content was empty or whitespace only | Verify the source file contains readable text |
+
+### Performance notes
+
+- Structured files (CSV, JSON, Parquet) are typically fastest because they bypass parser dispatch.
+- Unstructured parsing performance depends on document size and parser backend.
+- Very large PDF and DOCX files can hit parser timeouts; split them where possible.
+- Empty or whitespace-only parsed documents are dropped before indexing.
+
+---
+
 ## Known Limitations
 
 1. **Keyword embeddings** (demo model) are brittle; use real embeddings in production
