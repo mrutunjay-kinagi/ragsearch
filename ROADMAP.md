@@ -1,62 +1,184 @@
 # Roadmap
 
-This is what the maintainers intend to work on, in order. It is a plan and can change; nothing here is a promise or has a date. The [changelog](./CHANGELOG.md) is the record of what has shipped, and each item links to the issue where it is discussed.
+Where ragsearch is going, in order. This is a plan, not a promise: it
+can change, and nothing here has a date. The
+[changelog](./CHANGELOG.md) is the record of what has actually shipped,
+and items link to the issue where they are discussed when there is one.
 
 ## Direction
 
-ragsearch is a retrieval library that an AI agent can use as a tool. One call indexes a file; the agent then searches it, reads records, runs exact-match and SQL queries, and gets results with citations and a signal when the results are weak. It also works as a plain Python library and as an MCP server.
+ragsearch is the search tool an agent uses over your own data. Point it
+at a file, a table (CSV, JSON, Parquet) or a folder of documents, and an
+agent can search by meaning or by exact word, grep for identifiers, run
+read-only SQL over a table, read records in full, and cite what it
+found, within token budgets it cannot blow. It works as a Python
+library, as tools for an agent you write (`engine.as_tools()`), and as
+an MCP server (`ragsearch-mcp`) for agents you do not write.
 
-Two things follow from that:
+Three commitments shape everything below:
 
-- **Results an agent can trust come first.** A wrong result returned with confidence costs an agent more than a missing feature, so search quality is measured on public datasets before a default changes, and the measurements are published, including the ones that got worse.
-- **ragsearch is the tool, and the agent is yours.** It does not include an agent loop, prompt chains or a workflow engine, and there is no plan to add them.
+- **Results an agent can trust come first.** Citations on every result,
+  a signal when results look weak, structured errors with hints, and
+  search quality measured on public datasets before a default changes,
+  with the measurements published, including the ones that got worse.
+- **First contact needs no key.** Install to a cited result over your
+  own folder, with no account, no API key and no model download, is the
+  test every release has to pass.
+- **The library stays MIT and complete.** ragsearch is local-first: your
+  files stay on your machine unless you choose a hosted embedding or LLM
+  provider. Core search, the local MCP server and evaluation will not be
+  moved behind a paywall. If a hosted service ever exists, it will be a
+  separate, optional service for operation (a hosted MCP endpoint,
+  shared team indexes, connectors that stay in sync), never permission
+  to use the code. It is not promised and has no date; see
+  [not planned](#not-planned) for what is ruled out either way.
 
-## Shipped
+ragsearch is the tool, and the agent is yours. It does not include an
+agent loop, prompt chains or a workflow engine, and there is no plan to
+add them. How it compares with frameworks and vector databases, and when
+to use those instead, is in the
+[comparison page](./docs/comparison.md).
 
-- **0.3.0** (December 2026): the agent toolkit (`engine.as_tools()` for Anthropic and OpenAI tool calling), the MCP server, keyword and hybrid search, the weak-result signal, exact-match `grep` and read-only SQL tools, the agent evaluation harness, numeric columns in tables, DOCX tables.
-- **0.2.0** (September 2026): the library installs and its examples run as written: working default models, PDF, DOCX and HTML parsing out of the box, documents split into chunks by default with a context limit in `answer()`, Python 3.10 to 3.14, ChromaDB moved to an optional extra.
+## Shipped: 0.3.0
 
-## Next: 0.3.1, search quality
+**0.3.0** (December 2026, current release on PyPI): the agent toolkit
+(`engine.as_tools()` for Anthropic and OpenAI tool calling, with result
+caps, session budgets and usage tracking), the `ragsearch-mcp` server,
+semantic, keyword (BM25) and hybrid search, the weak-result signal,
+exact-match `grep`, opt-in read-only SQL over tables, cited
+`answer()`, retrieval and agent evaluation, numeric table columns and
+DOCX tables. Earlier releases (0.2.0 and before) are in the changelog.
 
-Small release, no new surface.
+## Next: 0.4.0, more than one file, no key needed
 
-| Item | Issue | State |
-| --- | --- | --- |
-| Hybrid search ranks a paraphrased answer above a record that shares one common word | [#169](https://github.com/mrutunjay-kinagi/ragsearch/issues/169) | Done, unreleased |
-| Cohere queries are embedded as queries | [#92](https://github.com/mrutunjay-kinagi/ragsearch/issues/92) | Done, unreleased |
-| A reranker receives a wider candidate pool than `top_k` | [#116](https://github.com/mrutunjay-kinagi/ragsearch/issues/116) | Done, unreleased |
-| A scanned PDF says it has no text layer and what to do | [#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83) | Done, unreleased |
-| ChromaDB mode works: it indexes the file through a real backend, reversing the deprecation in ADR-0015 | [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76) | Done, unreleased |
+Theme: a folder of documents, an embedding-free first session, a
+slimmer install, and an honest surface. Everything in this section is
+merged and unreleased unless marked planned; the changelog's Unreleased
+section is the detailed record, including migration notes for the
+breaking changes.
 
-## Then: 0.4.0, more than one file
+- **A folder of documents as one index.** `setup("contracts/")` or a
+  list of document paths builds one engine over all of them, read
+  recursively, every result naming its file relative to the folder.
+  One bad file does not stop the rest; skipped files are reported with
+  reasons. `include` and `exclude` globs, `on_error="raise"`, and a
+  `max_embedding_tokens` guard that refuses before spending.
+- **Embedding-free setup.** `setup(path, llm_provider=None,
+  embedding_provider=None)` indexes for keyword search and grep only:
+  no key, no model download, no cache directory. Semantic and hybrid
+  search raise a clear error instead of silently falling back.
+  `ragsearch-mcp file.csv` with no key in the environment now serves
+  this mode instead of exiting.
+- **Slimmer base install (breaking).** Flask and the Cohere SDK moved
+  behind the `web` and `cohere` extras, so `pip install ragsearch`
+  installs only the core. The default Cohere path now needs
+  `pip install 'ragsearch[cohere]'`, the web interface
+  `ragsearch[web]`, and MCP with Cohere embeddings
+  `ragsearch[mcp,cohere]`. Importing ragsearch no longer imports Flask
+  or Cohere at all.
+- **Whole-document context in `answer()`** ([#120](https://github.com/mrutunjay-kinagi/ragsearch/issues/120)):
+  when the whole source document fits the context budget it is sent
+  once, marked as such, instead of only the matched chunk, so facts
+  elsewhere in the document reach the model. Opt out with
+  `whole_document_context=False`.
+- **ChromaDB mode works** ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)):
+  `setup(..., use_chromadb=True)` indexes through a real persistent
+  backend behind the same tools, reversing an unreleased deprecation.
+  The named collection is replaced with a fresh index on every
+  `setup()` call. It stays an optional extra.
+- **Search quality, measured.** Hybrid ranking rewritten so a
+  paraphrased answer outranks a record sharing one common word, with
+  identifier matches first ([#169](https://github.com/mrutunjay-kinagi/ragsearch/issues/169));
+  Cohere queries embedded as queries
+  ([#92](https://github.com/mrutunjay-kinagi/ragsearch/issues/92));
+  a reranker receives a wider candidate pool than `top_k`
+  ([#116](https://github.com/mrutunjay-kinagi/ragsearch/issues/116)).
+  Numbers, including where results got worse, are in the changelog and
+  ADR-0013.
+- **Trust and docs.** A deploy-ready documentation site
+  ([#111](https://github.com/mrutunjay-kinagi/ragsearch/issues/111)),
+  contributing, security and conduct files, issue templates, runnable
+  [examples](./examples/README.md) that run offline with no key, a
+  [comparison page](./docs/comparison.md), and a scanned PDF that says
+  it has no text layer and what to do
+  ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)).
+- Planned before or with the release: release readiness checks (clean
+  wheel and sdist, fresh-venv install, quickstarts run exactly as
+  written) and Trusted Publishing for PyPI
+  ([#110](https://github.com/mrutunjay-kinagi/ragsearch/issues/110)).
 
-| Item | Issue | State |
-| --- | --- | --- |
-| A folder of documents as one index: `setup()` takes a directory or a list of files, and every result says which file it came from. Design: [ADR-0016](./docs/adr/ADR-0016-document-folders.md) | not filed yet | Done, unreleased |
-| A one-command evaluation report: retrieval scores, weak results and the worst questions on your own data, as a page you can share | not filed yet | Planned |
-| `answer()` sends the whole document when it fits the context limit | [#120](https://github.com/mrutunjay-kinagi/ragsearch/issues/120) | Planned |
-| Support the official LiteParse command-line tool as an optional parser | [#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102) | Planned |
+## Then: 0.5.0, the MCP front door
 
-## Later, in no order
+Theme: one command from any MCP client to cited search over a folder.
 
-- Web server: non-blocking start and a production (WSGI) entry point ([#98](https://github.com/mrutunjay-kinagi/ragsearch/issues/98)).
-- Several tables, or tables and documents together, behind one set of agent tools.
-- OCR for scanned PDFs behind an optional extra, and DOCX text boxes, headers and footers ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)).
-- The embedding cache's identity for custom providers ([#96](https://github.com/mrutunjay-kinagi/ragsearch/issues/96), [#97](https://github.com/mrutunjay-kinagi/ragsearch/issues/97)).
-- Before 1.0: rename the internal `setup` module so that `ragsearch.setup` is only the function ([#94](https://github.com/mrutunjay-kinagi/ragsearch/issues/94)).
+- MCP registry listings, with install commands verified from a clean
+  environment, and server metadata kept current in the repository.
+- Zero-config folder serving that starts fast, with cold-start time
+  measured and published.
+- Client configuration examples for the main MCP clients (Claude Code,
+  Claude Desktop, Cursor), verified rather than copied.
+- An evaluation report as a shareable page: retrieval scores, weak
+  results and the worst questions on your own data.
+- A public benchmark page, updated each release, including numbers that
+  got worse.
+- Several tables, or tables and documents together, behind one tool set,
+  if user demand shows it. LiteParse parser support for scanned PDFs
+  ([#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)) if
+  it unblocks them honestly.
 
-## Project housekeeping
+## Later: 0.6.0, teams and connectors
 
-- Publish to PyPI with Trusted Publishing instead of an API token ([#110](https://github.com/mrutunjay-kinagi/ragsearch/issues/110)).
-- Deploy the documentation site automatically ([#111](https://github.com/mrutunjay-kinagi/ragsearch/issues/111)).
-- Open issue creation to everyone, with templates ([#115](https://github.com/mrutunjay-kinagi/ragsearch/issues/115)).
+Theme: from one developer's folder to a team's shared index, without
+breaking local-first.
+
+- A persistent index option with stable record ids, and folder watch or
+  re-index on change.
+- A first remote connector (for example Drive or S3), chosen by what
+  users ask for, done well rather than many connectors done thinly.
+- Access-control design for shared indexes, before any shared hosting.
+- Measuring whether a hosted MCP endpoint is wanted at all (a waitlist
+  or design partners), before building one. If the demand is not there,
+  ragsearch stays a library plus consulting, and that is a success
+  outcome, not a failure.
+
+## Later still, in no order
+
+- Web server: non-blocking start and a production (WSGI) entry point
+  ([#98](https://github.com/mrutunjay-kinagi/ragsearch/issues/98)).
+- OCR for scanned PDFs behind an optional extra, and DOCX text boxes,
+  headers and footers
+  ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)).
+- The embedding cache's identity for custom providers
+  ([#96](https://github.com/mrutunjay-kinagi/ragsearch/issues/96),
+  [#97](https://github.com/mrutunjay-kinagi/ragsearch/issues/97)).
+- Integrations as distribution, without adopting framework breadth: for
+  example a LangChain tool wrapper or a LlamaIndex reader.
+- Before 1.0: rename the internal `setup` module so that
+  `ragsearch.setup` is only the function
+  ([#94](https://github.com/mrutunjay-kinagi/ragsearch/issues/94)), and
+  freeze the public API.
 
 ## Not planned
 
-- An agent framework, prompt chains or a workflow engine.
-- A hosted service.
-- A vector database of its own. The index is in memory with an embedding cache on disk; a persistent or external index would be an optional backend.
+- An agent framework, prompt chains or a workflow engine. Use LangChain,
+  LlamaIndex or your own loop for that; ragsearch is the search tool
+  inside it.
+- A vector database of its own. The index is in memory with an embedding
+  cache on disk, or a persistent ChromaDB collection; a shared,
+  multi-tenant corpus belongs in a real vector database.
+- A generic hosted RAG chat product, reselling model tokens (bring your
+  own keys), or gating the library, local MCP server or evaluation
+  behind a paywall. A hosted MCP endpoint as a separate service is
+  possible one day if users ask for it; it is not promised, and the
+  local library stays complete either way.
+- Chasing connector count. One connector done well beats ten done
+  thinly.
 
 ## How to influence this
 
-Open an issue that describes what you are trying to do and where ragsearch gets in the way. A concrete case, with a small file and the question that fails, moves an item up faster than a feature name.
+Open an issue that describes what you are trying to do and where
+ragsearch gets in the way. A concrete case, with a small file and the
+question that fails, moves an item up faster than a feature name. If you
+are running ragsearch on real files, saying so in an issue or discussion
+is the strongest signal there is: adoption, not features, decides what
+gets built next.

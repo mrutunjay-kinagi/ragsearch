@@ -24,6 +24,8 @@ kept out of the site navigation because the site has its own.
 | [Cookbook: Dataset Analytics](./cookbook-dataset-analytics.md) | One table of support tickets: semantic and keyword search, SQL, weak results, evaluation | All users |
 | [Using ragsearch as an agent tool](./agent-tools.md) | Tool definitions, agent loops, budgets, usage and errors | Agent builders |
 | [Serving an index over MCP](./mcp-server.md) | The `ragsearch-mcp` command and client configuration | Users of MCP clients |
+| [Comparison with LangChain, LlamaIndex and vector databases](./comparison.md) | What ragsearch is and is not, and when to use the others instead | Evaluators |
+| [Examples](https://github.com/mrutunjay-kinagi/ragsearch/blob/master/examples/README.md) | Three runnable offline examples: folder search, CSV agent tools, MCP client configuration | New users |
 | [Evaluating an agent that uses ragsearch](./agent-evaluation.md) | Agent tasks, spending limits, the report, and generating cases with an LLM | Agent builders, QA |
 | [API Reference & Cheat Sheet](./reference-api-cheat-sheet.md) | Complete API contract and schemas | Developers |
 | [API reference (generated)](./api.rst) | `setup()` and `RagSearchEngine` signatures from the docstrings, built into the site | Developers |
@@ -72,6 +74,7 @@ docs/
 ├── cookbook-dataset-analytics.md         # Walkthrough on one table: search, SQL, evaluation
 ├── agent-tools.md                        # Search tools for LLM agents
 ├── mcp-server.md                         # The ragsearch-mcp command
+├── comparison.md                         # Versus LangChain, LlamaIndex, vector databases
 ├── agent-evaluation.md                   # Agent evaluation and generated cases
 ├── reference-api-cheat-sheet.md          # API contracts + examples
 ├── api.rst                               # Generated API reference (site only)
