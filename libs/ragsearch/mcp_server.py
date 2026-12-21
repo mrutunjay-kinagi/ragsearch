@@ -38,6 +38,20 @@ from .errors import MissingOptionalDependencyError, RagSearchError
 
 logger = logging.getLogger(__name__)
 
+
+def _package_version() -> str:
+    """The installed ragsearch version, for the MCP handshake's serverInfo.
+
+    Read from package metadata so it cannot drift from pyproject.toml; an
+    uninstalled source tree reports an empty version rather than guessing.
+    """
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("ragsearch")
+    except PackageNotFoundError:
+        return ""
+
 # Environment variables read for provider API keys when no --*-api-key-env option names another.
 DEFAULT_KEY_ENV = {"cohere": "COHERE_API_KEY", "openai": "OPENAI_API_KEY"}
 
@@ -112,7 +126,10 @@ def build_server(toolkit, name: str = "ragsearch", instructions: Optional[str] =
         grep_tool = f"{toolkit.name_prefix}grep"
         if toolkit.has_tool(grep_tool):
             instructions += f" Use {grep_tool} to find an exact string such as an identifier or a phrase."
-    return Server(name, instructions=instructions, on_list_tools=on_list_tools, on_call_tool=on_call_tool)
+    return Server(
+        name, version=_package_version(), instructions=instructions,
+        on_list_tools=on_list_tools, on_call_tool=on_call_tool,
+    )
 
 
 def serve_stdio(toolkit, name: str = "ragsearch") -> None:

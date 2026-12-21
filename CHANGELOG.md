@@ -75,8 +75,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The dataset analytics cookbook is rewritten and tested** (#112). `docs/cookbook-dataset-analytics.md` now walks through one table of support tickets (`samples/cookbook/`): questions by meaning, by exact value and by counting (the `query_table` SQL tool), the weak-result signal, and a retrieval evaluation that compares the three search modes. Its examples run without an API key, except `answer()`, and run in the test suite. The notebook is generated from the page by `.github/ci/build_cookbook_notebook.py`, and a test fails when the two differ. The old page used examples that plain retrieval could not answer.
 
 - **README slimmed for a 60-second decision** (36 KB to about 9 KB): one-line
-  description, installation, the three ways to use ragsearch, and a no-API-key first run using
-  local sentence-transformers embeddings, verified end to end. Advanced
+  description, installation, the three ways to use ragsearch, and a no-API-key first run,
+  verified end to end. (That first run originally used local sentence-transformers
+  embeddings; it now uses the embedding-free mode above.) Advanced
   usage, the web interface and parser troubleshooting moved to
   `docs/advanced-usage.md` and `docs/troubleshooting.md`; `llms.txt` and the
   docs index updated, with the hybrid fusion, reranker candidate pool,
@@ -89,6 +90,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **The MCP server reports its version.** The `initialize` handshake's `serverInfo.version`
+  was an empty string; it now carries the installed ragsearch version from package metadata,
+  so MCP clients and registries can tell which release they are talking to.
+- **Stale ChromaDB wording removed.** `SECURITY.md`, `CONTRIBUTING.md` and the maintainer
+  metadata checklist still described ChromaDB mode as deprecated and removed in 0.4.0, after
+  the #76 fix reversed that. They now say the mode works, the named collection is replaced on
+  every `setup()`, and the extra stays optional because of the upstream server advisories.
 - **A scanned PDF says what is wrong** (#83). A PDF with no text layer raised `NoDataFoundError: No data found in parsed input file`. The message now adds that the PDF has no extractable text, that ragsearch does no OCR, and how to run OCR first. A PDF in which only some pages have no text is still indexed, and now logs a warning that names those pages; before, they were dropped without a sign. There is still no OCR in ragsearch.
 
 - **ChromaDB mode works (#76).** `setup(..., use_chromadb=True)` used to pass no vector backend to

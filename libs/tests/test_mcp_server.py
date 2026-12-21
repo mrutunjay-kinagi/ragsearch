@@ -51,6 +51,10 @@ def test_client_lists_the_toolkit_tools_with_descriptions_and_schemas():
     listed, info, instructions = _run(scenario)
 
     assert info.name == "ragsearch"
+    # serverInfo carries the installed package version, not an empty string.
+    from importlib.metadata import version as package_version
+
+    assert info.version == package_version("ragsearch")
     assert "the table 'claims.csv'" in instructions
     assert [tool.name for tool in listed.tools] == ["search", "get_record", "describe_index", "grep"]
     for tool, spec in zip(listed.tools, toolkit.specs):

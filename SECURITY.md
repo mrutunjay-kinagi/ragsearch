@@ -48,13 +48,13 @@ without a new angle will be closed as duplicates.
   one read-only `SELECT` in a sandbox with no file or network access, a row
   limit and a timeout, but the model can read every column. Leave it off for
   data the agent's user must not see.
-- **ChromaDB mode is deprecated and its extra carries upstream advisories.**
-  `use_chromadb=True` never indexed data and fails in `search()` and
-  `answer()`; the mode is deprecated, emits a `DeprecationWarning`, and will
-  be removed in 0.4.0 (#76, ADR-0015). Current chromadb releases have
-  unpatched server-side advisories, which is why the extra is not in the base
-  install. ragsearch only uses the embedded client. Do not install the extra
-  for new work; use the default FAISS backend.
+- **The ChromaDB extra carries upstream advisories.** ChromaDB mode works
+  (`use_chromadb=True` indexes into the named collection, replacing it on
+  every `setup()` call; #76), but current chromadb releases have unpatched
+  server-side advisories, which is why the extra is not in the base install.
+  ragsearch only uses the embedded client, never the Chroma server. Install
+  `ragsearch[chromadb]` only if you want the persistent backend and accept
+  that scanners will flag it; the default FAISS backend needs no extra.
 - **Provider keys.** ragsearch refuses to send one provider's key to another
   and reads MCP keys from environment variables only. Keys you pass to
   `setup()` are your responsibility; never commit them.
