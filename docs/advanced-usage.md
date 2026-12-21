@@ -2,7 +2,7 @@
 
 The detailed guide that used to live in the README: basic usage in full, the
 agent toolkit, diagnostics, retrieval tuning, evaluation, the web interface,
-provider configuration and the deprecated ChromaDB backend. For a first run, start with
+provider configuration and the ChromaDB backend. For a first run, start with
 the [quickstart](./quickstart.md) or the no-key example in the
 [README](https://github.com/mrutunjay-kinagi/ragsearch#no-api-key-first-run). For the agent toolkit and MCP
 server, the dedicated guides ([agent tools](./agent-tools.md),
@@ -415,19 +415,17 @@ local_engine = setup(
 
 ### Using the ChromaDB backend
 
-> **Deprecated, removed in 0.4.0 ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).** ChromaDB mode never indexed your data: `search()` and `answer()` fail in it with `'NoneType' object has no attribute 'search'`. Using it now emits a `DeprecationWarning`. Use the default FAISS backend. The rest of this section describes the mode as it is until it is removed.
-
 ChromaDB is an **optional extra**, not part of the base install:
 
 ```bash
 pip install 'ragsearch[chromadb]'
 ```
 
-`pip install 'ragsearch[chromadb]'` works on Python 3.10 to 3.14. For development, `poetry install --extras chromadb` needs Python 3.11+, because the lock file's `onnxruntime` has no 3.10 build.
+`pip install 'ragsearch[chromadb]'` works on Python 3.10–3.14. For development, `poetry install --extras chromadb` needs Python 3.11+, because the lock file's `onnxruntime` has no 3.10 build.
 
 Without it, `setup(..., use_chromadb=True)` raises `MissingOptionalDependencyError` with that command. The extra is kept out of the base install because the current chromadb releases (up to 1.5.9) have unpatched upstream advisories, including [GHSA-f4j7-r4q5-qw2c](https://github.com/advisories/GHSA-f4j7-r4q5-qw2c) (CVE-2026-45829, pre-authentication code injection), [GHSA-36p7-vc44-83pf](https://github.com/advisories/GHSA-36p7-vc44-83pf) and [GHSA-2wm9-hf6c-p5cr](https://github.com/advisories/GHSA-2wm9-hf6c-p5cr). They affect **Chroma's server** (its FastAPI endpoints and multi-tenant auth), not the embedded `PersistentClient` that ragsearch uses. Security scanners still flag any environment that installs it.
 
-`use_chromadb=True` takes a ChromaDB persistence directory (`chromadb_sqlite_path`, passed to `chromadb.PersistentClient(path=...)`) and a collection name:
+`use_chromadb=True` takes a ChromaDB persistence directory (`chromadb_sqlite_path`, passed to `chromadb.PersistentClient(path=...)`) and a collection name. `setup()` indexes `data_path` into that collection with your configured embedding provider, and `search()`, `answer()`, keyword and hybrid modes and `engine.as_tools()` work as they do with FAISS. No ChromaDB embedding function is attached to the collection, so no model is downloaded and queries are embedded by the same provider as the documents:
 
 ```python
 chroma_engine = setup(
@@ -439,7 +437,11 @@ chroma_engine = setup(
 )
 ```
 
-`chroma_engine.chromadb_search(query, top_k)` (deprecated with the mode) queries an existing collection directly. It uses the collection's own embedding function (Chroma's default is all-MiniLM-L6-v2, downloaded on first use) and returns Chroma's raw result dict, not ragsearch results with citations.
+The named collection is **replaced with a fresh index of `data_path` on every `setup()` call**, mirroring the in-memory FAISS backend, which also starts empty. Do not point ragsearch at a collection whose existing contents you want to keep, and note that a `setup()` that fails while indexing leaves the new collection empty or partly indexed. The embedding cache still applies, so re-running `setup()` on an unchanged file does not re-embed unchanged records.
+
+`chroma_engine.chromadb_search(query, top_k)` queries the collection directly and returns Chroma's raw result dict, not ragsearch results with citations. The query is embedded with the engine's configured embedding model. It only works for collections indexed by ragsearch; query a collection created outside ragsearch with chromadb itself.
+
+ChromaDB's anonymized telemetry is on by default in the chromadb client; set the `ANONYMIZED_TELEMETRY=False` environment variable to turn it off.
 
 ### Customizing the web interface
 Edit `index.html` in `libs/ragsearch/templates` to adjust the UI layout.

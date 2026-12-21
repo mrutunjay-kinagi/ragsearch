@@ -5,14 +5,13 @@ This folder contains example scripts to help new users get started with the rags
 ## How to Use
 
 1. **Install dependencies**
-   - Make sure you have installed all dependencies using Poetry:
+   - Make sure you have installed all dependencies using Poetry, including the chromadb extra for the ChromaDB samples:
      ```bash
-     poetry install
+     poetry install --extras chromadb
      ```
 
 2. **Create a ChromaDB SQLite file (for ChromaDB samples)**
 
-   ChromaDB mode is deprecated and will be removed in ragsearch 0.4.0, together with these two samples ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
    - Run the provided script to generate a test database:
      ```bash
      poetry run python samples/create_chromadb.py
@@ -40,6 +39,7 @@ This folder contains example scripts to help new users get started with the rags
 
 ## Notes
 - Make sure the ChromaDB file (`chroma.sqlite3`) exists before running ChromaDB samples.
+- These samples use chromadb directly, with its default embedding function. They are separate from ragsearch's ChromaDB mode (`setup(..., use_chromadb=True)`), which indexes a file with your configured embedding provider and replaces the named collection on every call, so do not point `setup()` at the sample collection if you want to keep its contents.
 - You can modify the sample scripts to test your own queries or data.
 
 For more information, see the main project README or documentation.

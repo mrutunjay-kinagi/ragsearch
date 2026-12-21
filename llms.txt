@@ -4,7 +4,7 @@
 
 Install with `pip install ragsearch`; the MCP server needs `pip install 'ragsearch[mcp]'`. Python 3.10 or newer. Embedding and LLM providers: Cohere (the default), OpenAI and OpenAI-compatible servers, Ollama, and local sentence-transformers for embeddings. `setup(path, llm_provider=None, ...)` builds a retrieval-only engine that needs no LLM key.
 
-The links below are the Markdown sources on the `master` branch, which matches the latest release. Things to know before writing code against ragsearch: one engine covers one file; `search()` is semantic by default, with `keyword` and `hybrid` modes for exact words; filters and aggregates over table columns need the opt-in SQL tool (`as_tools(include_sql=True)`); ChromaDB mode is deprecated and will be removed in 0.4.0, so use the default FAISS backend.
+The links below are the Markdown sources on the `master` branch, which matches the latest release. Things to know before writing code against ragsearch: one engine covers one file; `search()` is semantic by default, with `keyword` and `hybrid` modes for exact words; filters and aggregates over table columns need the opt-in SQL tool (`as_tools(include_sql=True)`); ChromaDB is an optional extra (`pip install 'ragsearch[chromadb]'`) that stores the index in a persistent collection instead of in-memory FAISS; `setup()` replaces the named collection with a fresh index of the file on every call.
 
 ## Docs
 
@@ -13,7 +13,7 @@ The links below are the Markdown sources on the `master` branch, which matches t
 - [Using ragsearch as an agent tool](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/agent-tools.md): `engine.as_tools()`: tool definitions for the Anthropic and OpenAI APIs, complete tool loops, token budgets, usage tracking and the error format
 - [Serving an index over MCP](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/mcp-server.md): The `ragsearch-mcp` command, its options, and configuration for Claude Code, Claude Desktop and other MCP clients
 - [Troubleshooting](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/troubleshooting.md): Empty results, setup and API-key errors, embedding-cache warnings, slow indexing, and the list of known limitations
-- [Advanced usage](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/advanced-usage.md): Basic usage in full, diagnostics and incremental indexing, retrieval tuning, evaluation, the web interface, provider configuration and the deprecated ChromaDB backend
+- [Advanced usage](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/advanced-usage.md): Basic usage in full, diagnostics and incremental indexing, retrieval tuning, evaluation, the web interface, provider configuration and the ChromaDB backend
 - [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, installation, the no-API-key first run with local embeddings, and links to every guide
 
 ## Evaluation
@@ -49,4 +49,4 @@ The links below are the Markdown sources on the `master` branch, which matches t
 - [ADR-0012](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0012-mcp-server.md): The MCP server over the agent toolkit
 - [ADR-0013](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0013-hybrid-search.md): Hybrid search: a keyword index beside the embeddings, and the weak-result signal
 - [ADR-0014](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0014-agent-evaluation.md): The agent evaluation harness and synthetic evaluation cases
-- [ADR-0015](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0015-remove-chromadb-mode.md): ChromaDB mode is deprecated and removed in 0.4.0
+- [ADR-0015](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0015-remove-chromadb-mode.md): Removing ChromaDB mode was proposed, then superseded by fixing it (#76); the mode works and stays, as an optional extra

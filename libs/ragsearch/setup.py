@@ -12,11 +12,13 @@ Example usage (ChromaDB):
         data_path,
         llm_api_key,
         use_chromadb=True,
-        chromadb_sqlite_path="/path/to/chroma.sqlite3",
+        chromadb_sqlite_path="chroma_data",
         chromadb_collection_name="your_collection_name"
     )
 
 The returned RagSearchEngine instance will use the selected backend for queries.
+In ChromaDB mode the named collection is replaced with a fresh index of
+data_path on every setup() call; see ChromaVectorDB in vector_db.py.
 """
 import os
 import logging
@@ -44,7 +46,7 @@ from .llm_clients import create_llm_client
 from .parsers import FallbackParser, LiteParseAdapter, get_parser
 from .chunking import ChunkingStrategy, default_unstructured_chunking_strategy
 from .reranking import Reranker
-from .vector_db import VectorDB, import_chromadb, warn_chromadb_deprecated
+from .vector_db import ChromaVectorDB, VectorDB, import_chromadb
 from .engine import DEFAULT_MAX_CONTEXT_TOKENS, RagSearchEngine
 
 
@@ -109,8 +111,16 @@ def _resolve_embedding_api_key(
     )
 
 
-def build_vector_backend(*, embedding_dim: int):
-    """Build the default vector backend while preserving legacy setup behavior."""
+def build_vector_backend(*, embedding_dim: int, use_chromadb: bool = False,
+                         chromadb_sqlite_path: str = None,
+                         chromadb_collection_name: str = None):
+    """Build the vector backend setup() selected: FAISS by default, ChromaDB on request."""
+    if use_chromadb:
+        return ChromaVectorDB(
+            sqlite_path=chromadb_sqlite_path,
+            collection_name=chromadb_collection_name,
+            embedding_dim=embedding_dim,
+        )
     return VectorDB(embedding_dim=embedding_dim)
 
 
@@ -260,9 +270,15 @@ def setup(data_path: Path,
         data_path (Path): The path to the data file (structured or unstructured).
         llm_api_key (str): API key for the LLM provider (Cohere by default). Required for cohere and
             openai; not needed for ollama or when llm_provider is None.
-        use_chromadb (bool): Whether to use ChromaDB instead of FAISS (default: False).
-        chromadb_sqlite_path (str): Path to ChromaDB SQLite database (required if use_chromadb=True).
+        use_chromadb (bool): Whether to use ChromaDB instead of FAISS (default: False). Needs the
+            optional extra: pip install 'ragsearch[chromadb]'. The data is indexed into the named
+            collection with the configured embedding provider, and search(), answer(), the agent
+            tools and keyword/hybrid modes work as they do with FAISS.
+        chromadb_sqlite_path (str): ChromaDB persistence directory, passed to
+            chromadb.PersistentClient(path=...) (required if use_chromadb=True).
         chromadb_collection_name (str): ChromaDB collection name (required if use_chromadb=True).
+            The collection is replaced with a fresh index of data_path on every setup() call, so
+            do not point it at a collection whose contents you want to keep.
         embeddings_dir (str): Optional directory for local embedding manifest/cache files.
         chunking_strategy: Optional text chunking strategy for retrieval indexing. Defaults to
             overlapping word windows for unstructured files (PDF, DOCX, HTML, text) and to one chunk
@@ -287,7 +303,7 @@ def setup(data_path: Path,
             the LLM (default 3000); None disables the cap.
         search_mode (str): What search() and answer() do when no mode is passed: "semantic" (default),
             "keyword" (BM25 over the indexed text, no embedding request per query) or "hybrid" (both,
-            fused by reciprocal rank). search(query, mode=...) overrides it per call. FAISS backend only.
+            fused into one score). search(query, mode=...) overrides it per call.
     Returns:
         RagSearchEngine: The initialized RAG search engine.
     Raises:
@@ -319,12 +335,11 @@ def setup(data_path: Path,
     # Fail on a wrong mode before any parsing or provider calls.
     validate_search_mode(search_mode)
 
-    if use_chromadb or chromadb_sqlite_path is not None or chromadb_collection_name is not None:
-        # Deprecated, removed in 0.4.0 (#76). Reported at the caller of setup().
-        warn_chromadb_deprecated()
     if use_chromadb:
         # chromadb is an optional extra (#125); fail before any parsing or provider calls.
         import_chromadb()
+        if not chromadb_sqlite_path or not chromadb_collection_name:
+            raise ValueError("ChromaDB path and collection name must be provided when use_chromadb is True.")
 
     ingestion_diagnostics = {
         "source_path": str(data_path),
@@ -428,61 +443,47 @@ def setup(data_path: Path,
     except Exception as e:
         raise RuntimeError(f"Failed to initialize embedding model: {e}") from e
 
-    # Connect to vector database or ChromaDB
-    if use_chromadb:
-        if not chromadb_sqlite_path or not chromadb_collection_name:
-            raise ValueError("ChromaDB path and collection name must be provided when use_chromadb is True.")
-        engine = RagSearchEngine(
-            data=data,
-            embedding_model=embedding_model,
-            llm_client=llm_client,
-            vector_db=None,
-            file_name=file_name,
-            save_dir=embeddings_dir or "embeddings",
-            chunking_strategy=chunking_strategy,
-            reranker=reranker,
-            candidate_k=candidate_k,
-            observability_max_events=observability_max_events,
-            max_context_tokens=max_context_tokens,
-            text_columns=text_columns,
-            search_mode=search_mode,
+    # Both backends index the data the same way; only the storage differs (#76).
+    try:
+        embedding_dim = infer_embedding_dimension(embedding_model)
+    except ModelNotFoundError:
+        # A wrong model name is a configuration error, not a transient probe failure.
+        raise
+    except Exception as exc:
+        raise EmbeddingProbeError(
+            f"Could not determine the embedding dimension: the probe embedding from the "
+            f"'{embedding_provider_name}' embedding provider failed "
+            f"({type(exc).__name__}: {provider_error_message(exc)}). "
+            "Check embedding_provider, embedding_model_name, the embedding API key and network access; "
+            "if the error was transient, call setup() again.",
+            cause=exc,
+        ) from exc
+    try:
+        vector_db = build_vector_backend(
+            embedding_dim=embedding_dim,
+            use_chromadb=use_chromadb,
             chromadb_sqlite_path=chromadb_sqlite_path,
-            chromadb_collection_name=chromadb_collection_name
+            chromadb_collection_name=chromadb_collection_name,
         )
-    else:
-        try:
-            embedding_dim = infer_embedding_dimension(embedding_model)
-        except ModelNotFoundError:
-            # A wrong model name is a configuration error, not a transient probe failure.
-            raise
-        except Exception as exc:
-            raise EmbeddingProbeError(
-                f"Could not determine the embedding dimension: the probe embedding from the "
-                f"'{embedding_provider_name}' embedding provider failed "
-                f"({type(exc).__name__}: {provider_error_message(exc)}). "
-                "Check embedding_provider, embedding_model_name, the embedding API key and network access; "
-                "if the error was transient, call setup() again.",
-                cause=exc,
-            ) from exc
-        try:
-            vector_db = build_vector_backend(embedding_dim=embedding_dim)
-        except Exception as e:
-            raise RuntimeError(f"Failed to connect to vector database: {e}")
-        engine = RagSearchEngine(
-            data=data,
-            embedding_model=embedding_model,
-            llm_client=llm_client,
-            vector_db=vector_db,
-            save_dir=embeddings_dir or "embeddings",
-            chunking_strategy=chunking_strategy,
-            reranker=reranker,
-            candidate_k=candidate_k,
-            observability_max_events=observability_max_events,
-            max_context_tokens=max_context_tokens,
-            text_columns=text_columns,
-            search_mode=search_mode,
-            file_name=file_name
-        )
+    except Exception as e:
+        raise RuntimeError(f"Failed to connect to vector database: {e}")
+    engine = RagSearchEngine(
+        data=data,
+        embedding_model=embedding_model,
+        llm_client=llm_client,
+        vector_db=vector_db,
+        save_dir=embeddings_dir or "embeddings",
+        chunking_strategy=chunking_strategy,
+        reranker=reranker,
+        candidate_k=candidate_k,
+        observability_max_events=observability_max_events,
+        max_context_tokens=max_context_tokens,
+        text_columns=text_columns,
+        search_mode=search_mode,
+        file_name=file_name,
+        chromadb_sqlite_path=chromadb_sqlite_path if use_chromadb else None,
+        chromadb_collection_name=chromadb_collection_name if use_chromadb else None,
+    )
 
     logger.info("Setup complete.")
     setup_latency_ms = round((perf_counter() - setup_started) * 1000.0, 3)

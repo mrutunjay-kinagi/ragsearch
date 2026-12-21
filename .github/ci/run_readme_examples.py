@@ -11,7 +11,7 @@ Examples that need something beyond a Cohere key are skipped unless it is availa
 - OpenAI examples: need OPENAI_API_KEY (and `pip install openai`)
 - LM Studio example: set RUN_LMSTUDIO=1 with an LM Studio server on localhost:1234 (and `pip install openai`)
 - Ollama example: set RUN_OLLAMA=1 with an Ollama server running (and `pip install ollama`)
-- ChromaDB example: currently broken (#76); it only runs with RUN_CHROMADB=1 and the chromadb extra
+- ChromaDB example: only runs with RUN_CHROMADB=1 and the chromadb extra installed
 - `rag_engine.run()`: starts a server and blocks, so it is skipped (check it by hand)
 """
 
@@ -40,7 +40,7 @@ def main():
         ("OPENAI_API_KEY", lambda: bool(os.environ.get("OPENAI_API_KEY")), "needs OPENAI_API_KEY"),
         ("localhost:1234", lambda: os.environ.get("RUN_LMSTUDIO") == "1", "needs RUN_LMSTUDIO=1 and LM Studio"),
         ('llm_provider="ollama"', lambda: os.environ.get("RUN_OLLAMA") == "1", "needs RUN_OLLAMA=1 and Ollama"),
-        ("use_chromadb=True", lambda: os.environ.get("RUN_CHROMADB") == "1", "ChromaDB mode is broken (#76)"),
+        ("use_chromadb=True", lambda: os.environ.get("RUN_CHROMADB") == "1", "needs RUN_CHROMADB=1 and the chromadb extra"),
     ]
     namespace = {"__name__": "__main__"}
     failures = 0
