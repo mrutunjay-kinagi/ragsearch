@@ -32,7 +32,7 @@ from typing import Any, Callable, Dict, List, Optional
 import pandas as pd
 
 from . import _grep
-from .engine import CHARS_PER_TOKEN, RagSearchEngine, estimate_tokens
+from .engine import CHARS_PER_TOKEN, RagSearchEngine, estimate_tokens, source_glob_matches
 from .lexical import SEARCH_MODES, tokenize, validate_search_mode
 from .errors import MissingOptionalDependencyError, embeddings_not_configured_message
 from .sql import (
@@ -249,8 +249,9 @@ class RagSearchToolkit:
         include_grep: Offer the ``grep`` tool, which finds records containing an exact string or
             regular expression. On by default: it makes no embedding or LLM request.
         full_source_paths: Report each passage's source as the full path given to ``setup()``. Off by
-            default: results then carry only the file name, which keeps local directory names out of
-            the model's context and saves tokens.
+            default: a folder index then reports paths relative to the folder (so two files with
+            the same name in different subfolders stay distinct), and an absolute path collapses
+            to the file name, which keeps local directory names out of the model's context.
         max_result_tokens: Cap on the estimated tokens one call returns (default 2000).
         max_top_k: Largest ``top_k`` a search may use; higher requests are reduced to it.
         max_calls: Optional cap on tool calls per session. ``None`` means no cap.
@@ -415,6 +416,12 @@ class RagSearchToolkit:
     def _default_corpus_description(self) -> str:
         name = self.engine.file_name
         if self.kind == "document":
+            files = self._files()
+            if len(files) > 1:
+                return (
+                    f"the {len(files)} documents in '{name}' "
+                    f"({len(self.engine.index_data)} passages)"
+                )
             return f"the document '{name}' ({len(self.engine.index_data)} passages)"
         columns = [str(column) for column in self.engine.data.columns]
         shown = ", ".join(columns[:12]) + (", ..." if len(columns) > 12 else "")
@@ -443,6 +450,18 @@ class RagSearchToolkit:
                             "default": 5,
                             "description": f"How many results to return (1-{self.max_top_k}, default 5).",
                         },
+                        **(
+                            {
+                                "source": {
+                                    "type": "string",
+                                    "description": "Optional. Search only this file: a source name from "
+                                    f"{prefix}describe_index or a result, or a glob such as '*.pdf' or "
+                                    "'contracts/*.pdf'. Default: every file.",
+                                }
+                            }
+                            if self.kind == "document"
+                            else {}
+                        ),
                         "mode": {
                             "type": "string",
                             "enum": list(self.search_modes),
@@ -778,7 +797,68 @@ class RagSearchToolkit:
 
     def _source(self, source_path: Any) -> str:
         source = RagSearchEngine._normalize_optional_text(source_path)
-        return source if self.full_source_paths or not source else _file_name(source)
+        if self.full_source_paths or not source:
+            return source
+        # A relative source is already the display path (relative to the folder
+        # for a folder index, ADR-0016), and keeping the folders is what tells
+        # two files with the same name apart. An absolute path collapses to the
+        # file name, so local directory names stay out of the model's context.
+        if source.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:[\\/]", source):
+            return _file_name(source)
+        return source
+
+    def _files(self) -> List[Dict[str, Any]]:
+        """The source files in the index with their passage counts, in indexing order."""
+        frame = self.engine.index_data
+        if "source_path" not in frame.columns:
+            return []
+        counts: Dict[str, int] = {}
+        for value in frame["source_path"].tolist():
+            source = self._source(value)
+            if source:
+                counts[source] = counts.get(source, 0) + 1
+        return [{"source": source, "records": count} for source, count in counts.items()]
+
+    def _allowed_record_ids(self, source: Optional[str]) -> Optional[set]:
+        """Record ids for a tool ``source`` argument, as a structured error when unknown.
+
+        The argument is matched against the sources the tools report, so the
+        name from describe_index or a result works as sent; a full path also
+        works when the engine knows it.
+        """
+        if source is None:
+            return None
+        frame = self.engine.index_data
+        if "source_path" not in frame.columns:
+            raise _ToolError(
+                "invalid_arguments",
+                "'source' narrows a document index to one file; this index is a table.",
+                "Leave 'source' out to search every record.",
+            )
+        try:
+            return self.engine._source_record_ids(source)
+        except ValueError:
+            pass
+        # The tools may report a shorter source than the engine stores (the
+        # file name of an absolute path); match against what was reported.
+        def matches(candidate: str) -> bool:
+            return candidate == source or source_glob_matches(candidate, source)
+
+        allowed = {
+            index
+            for index, value in enumerate(frame["source_path"].tolist())
+            if matches(self._source(value))
+        }
+        if allowed:
+            return allowed
+        files = [item["source"] for item in self._files()]
+        shown = ", ".join(files[:10]) + (f", and {len(files) - 10} more" if len(files) > 10 else "")
+        raise _ToolError(
+            "invalid_arguments",
+            f"No source file matches {source!r}.",
+            f"Files in this index: {shown}. Use one of these as 'source', or a glob such as '*.pdf', "
+            f"or leave 'source' out to search every file. {self.name_prefix}describe_index lists them.",
+        )
 
     def _neighbours(self, record_id: int) -> Dict[str, int]:
         """Ids of the previous and next passage of the same source record, when it was chunked."""
@@ -793,7 +873,9 @@ class RagSearchToolkit:
             neighbours["next_record_id"] = record_id + 1
         return neighbours
 
-    def _search(self, query: str, top_k: int = 5, mode: Optional[str] = None) -> Dict[str, Any]:
+    def _search(
+        self, query: str, top_k: int = 5, mode: Optional[str] = None, source: Optional[str] = None
+    ) -> Dict[str, Any]:
         top_k = min(top_k, self.max_top_k)
         mode = mode or self.search_mode
         if self.embedding_free and mode != "keyword":
@@ -803,9 +885,21 @@ class RagSearchToolkit:
                 "Retry with mode='keyword' and the exact words to find, or use grep for an exact "
                 "string. To search by meaning, the index must be rebuilt with an embedding provider.",
             )
+        # Resolved before any embedding request, so an unknown source spends nothing.
+        self._allowed_record_ids(source)
         if mode != "keyword":  # keyword search reads the in-memory index: no embedding request
             self._call_usage = {"embedding_requests": 1, "embedding_input_tokens": estimate_tokens(query)}
-        results = self.engine.search(query, top_k=top_k, mode=mode)
+        try:
+            results = self.engine.search(query, top_k=top_k, mode=mode, source=source)
+        except ValueError:
+            # The reported source can be shorter than the stored path (the file
+            # name of an absolute path); narrow by record id instead.
+            allowed = self._allowed_record_ids(source)
+            results = [
+                result
+                for result in self.engine.search(query, top_k=len(self.engine.index_data), mode=mode)
+                if int(result["citation"]["record_id"]) in (allowed or set())
+            ][:top_k]
 
         response: Dict[str, Any] = {"mode": mode, "results": []}
         weak_hint = ""
@@ -1014,6 +1108,18 @@ class RagSearchToolkit:
                         ),
                     },
                     "field": {"type": "string", "description": field_help},
+                    **(
+                        {
+                            "source": {
+                                "type": "string",
+                                "description": "Optional. Search only this file: a source name from "
+                                f"{prefix}describe_index or a result, or a glob such as '*.pdf'. "
+                                "Default: every file.",
+                            }
+                        }
+                        if self.kind == "document"
+                        else {}
+                    ),
                     "ignore_case": {
                         "type": "boolean",
                         "default": True,
@@ -1087,6 +1193,7 @@ class RagSearchToolkit:
         ignore_case: bool = True,
         regex: bool = False,
         max_matches: int = DEFAULT_GREP_MATCHES,
+        source: Optional[str] = None,
     ) -> Dict[str, Any]:
         ignore_case = self._flag("ignore_case", ignore_case)
         regex = self._flag("regex", regex)
@@ -1112,6 +1219,9 @@ class RagSearchToolkit:
 
         frame = self.engine.index_data
         record_ids: Any = range(len(frame))
+        allowed = self._allowed_record_ids(source)
+        if allowed is not None:
+            record_ids = [index for index in record_ids if index in allowed]
         if self.kind == "table" and "chunk_index" in frame.columns:
             # A chunked row repeats its columns in every chunk; report it once, at its first chunk.
             record_ids = [index for index, chunk in enumerate(frame["chunk_index"].tolist()) if chunk == 0]
@@ -1140,6 +1250,10 @@ class RagSearchToolkit:
                         "field": name,
                         "snippet": _grep.snippet(text, start, end),
                     }
+                    if self.kind == "document" and "source_path" in frame.columns:
+                        entry_source = self._source(frame["source_path"].iloc[record_id])
+                        if entry_source:
+                            entry["source"] = entry_source
                     if isinstance(value, str):  # a position get_record(record_id, field, offset) can read from
                         entry["offset"] = start
                     if occurrences > 1:
@@ -1190,6 +1304,9 @@ class RagSearchToolkit:
             ]
         else:
             description["documents"] = int(len(engine.data))
+            files = self._files()
+            if files:
+                description["files"] = files
         if len(engine.index_data) != len(engine.data) or self.kind == "document":
             description["chunking"] = engine.chunking_id
         description["embedding_model"] = engine.embedding_model_id
@@ -1197,11 +1314,17 @@ class RagSearchToolkit:
         description["search_modes"] = ["keyword"] if self.embedding_free else list(self.search_modes)
         description["tools"] = list(self._by_name)
         # A very wide table: list the columns that fit and count the rest.
+        # A folder of many files: the same, for the file list (ADR-0016).
         budget = self._call_budget_chars - _ENVELOPE_CHARS
         columns = description.get("columns", [])
         while columns and len(_dumps(description)) > budget:
             columns.pop()
             description["columns_omitted"] = len(engine.data.columns) - len(columns)
+        files = description.get("files", [])
+        total_files = len(files)
+        while files and len(_dumps(description)) > budget:
+            files.pop()
+            description["files_omitted"] = total_files - len(files)
         return description
 
     def _answer(self, query: str, top_k: int = 5) -> Dict[str, Any]:

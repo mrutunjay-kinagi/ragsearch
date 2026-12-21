@@ -9,6 +9,9 @@ search only, no account, no key and no model download. With COHERE_API_KEY set i
 embeddings as before; --embedding-provider picks a provider explicitly (none, cohere, openai,
 ollama or sentence_transformers).
 
+The path can also be a folder of documents, or several document paths, which
+are indexed as one engine (ADR-0016): ``ragsearch-mcp ./contracts/``.
+
 The server exposes the tools of ``ragsearch.tools.RagSearchToolkit`` (search, get_record,
 describe_index, grep, and answer when an LLM is configured). Tool schemas, the per-call token cap and the
 structured errors are the toolkit's; this module only translates between MCP and ``toolkit.call()``.
@@ -159,12 +162,35 @@ def _api_key(provider: Optional[str], env_name: Optional[str], role: str) -> Opt
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ragsearch-mcp",
-        description="Index a file with ragsearch and serve search tools to an MCP client over stdio. "
+        description="Index a file, a folder of documents, or several documents with ragsearch and "
+        "serve search tools to an MCP client over stdio. "
         "With no API key it serves keyword and grep search only (embedding-free); with COHERE_API_KEY "
         "set it uses Cohere embeddings. API keys are read from environment variables "
         "(COHERE_API_KEY, OPENAI_API_KEY by default).",
     )
-    parser.add_argument("data_path", nargs="?", help="File to index: CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text")
+    parser.add_argument(
+        "data_path",
+        nargs="*",
+        help="File to index (CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text), "
+        "a folder of documents, or several document paths indexed as one",
+    )
+    parser.add_argument(
+        "--include",
+        action="append",
+        metavar="GLOB",
+        help="Folder only: index only files matching this glob (repeatable), e.g. --include '**/*.pdf'",
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        metavar="GLOB",
+        help="Folder only: skip files matching this glob (repeatable)",
+    )
+    parser.add_argument(
+        "--max-embedding-tokens",
+        type=int,
+        help="Refuse to index when the estimated embedding tokens exceed this, before spending",
+    )
     parser.add_argument(
         "--engine-factory",
         help="Instead of data_path: dotted path to a function that returns a ready engine, e.g. mymodule.build_engine",
@@ -244,23 +270,26 @@ def _resolve_embedding_provider(args: argparse.Namespace) -> str:
 def build_toolkit(args: argparse.Namespace):
     """Build the engine and toolkit described by parsed command-line arguments."""
     retrieval_only = args.llm_provider.strip().lower() == "none"
+    # Older callers pass one string; the command line now collects a list.
+    data_paths = [args.data_path] if isinstance(args.data_path, str) else list(args.data_path or [])
     if args.engine_factory:
-        if args.data_path:
+        if data_paths:
             raise ValueError("pass either data_path or --engine-factory, not both")
         engine = _load_factory(args.engine_factory)()
         include_answer = getattr(engine, "llm_client", None) is not None
     else:
-        if not args.data_path:
-            raise ValueError("pass the file to index, or --engine-factory")
-        if not Path(args.data_path).exists():
-            # Reported before the key checks: a wrong path is the more basic mistake.
-            raise FileNotFoundError(f"Data path does not exist: {args.data_path}")
+        if not data_paths:
+            raise ValueError("pass the file or folder to index, or --engine-factory")
+        for data_path in data_paths:
+            if not Path(data_path).exists():
+                # Reported before the key checks: a wrong path is the more basic mistake.
+                raise FileNotFoundError(f"Data path does not exist: {data_path}")
         from .setup import setup
 
         embedding_provider = _resolve_embedding_provider(args)
         embedding_free = embedding_provider == "none"
         engine = setup(
-            Path(args.data_path),
+            Path(data_paths[0]) if len(data_paths) == 1 else [Path(path) for path in data_paths],
             None if retrieval_only else _api_key(args.llm_provider, args.llm_api_key_env, "llm"),
             embeddings_dir=args.embeddings_dir,
             embedding_provider=None if embedding_free else embedding_provider,
@@ -274,6 +303,9 @@ def build_toolkit(args: argparse.Namespace):
             llm_provider=None if retrieval_only else args.llm_provider,
             llm_model_name=args.llm_model,
             llm_base_url=args.llm_base_url,
+            include=getattr(args, "include", None),
+            exclude=getattr(args, "exclude", None),
+            max_embedding_tokens=getattr(args, "max_embedding_tokens", None),
         )
         include_answer = not retrieval_only
 

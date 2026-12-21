@@ -12,7 +12,7 @@ Factory function to initialize a RAG engine with data and providers.
 from ragsearch import setup
 
 setup(
-  data_path: Path,
+  data_path: Path | str | list[Path | str],
   llm_api_key: str = None,
   use_chromadb: bool = False,
   chromadb_sqlite_path: str = None,
@@ -36,7 +36,10 @@ setup(
 
 | Parameter | Type | Default | Notes |
 |-----------|------|---------|-------|
-| `data_path` | Path | required | Structured (CSV/JSON/Parquet) or supported unstructured file path |
+| `data_path` | Path, str or list | required | One structured (CSV/JSON/Parquet) or unstructured file, a folder of documents, or a list of document paths (ADR-0016) |
+| `include` / `exclude` | str or list[str] | None | Folder only: glob patterns a file must match, or must not match, against its path relative to the folder |
+| `on_error` | str | "skip" | Folder or list: "skip" indexes the rest when a file fails and reports it in `ingestion_diagnostics["files"]`; "raise" stops at the first bad file |
+| `max_embedding_tokens` | int | None | Refuse to index, before any embedding request, when the estimated tokens to embed exceed this |
 | `llm_api_key` | str | None | LLM provider API key. Required for `cohere` and `openai`; not needed for `ollama` or when `llm_provider` is `None` |
 | `embedding_provider` | str or None | "cohere" | Options: "cohere", "sentence_transformers", "openai", "ollama". `None` (or "none") builds an embedding-free engine: keyword and grep only, no key, no model download, no vector index or cache; `search()` defaults to keyword and semantic or hybrid raises `EmbeddingsNotConfiguredError` |
 | `llm_provider` | str or None | "cohere" | Options: "cohere", "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
@@ -60,7 +63,7 @@ setup(
 **Returns:** Initialized `RagSearchEngine` ready for queries.
 
 **Notes:**
-- `setup()` currently enforces `data_path` as a `Path` object.
+- `data_path` may be a `Path`, a string path, a folder of documents, or a list of document paths. A folder is read recursively; every result's citation names its file relative to the folder, and skipped files are reported in `engine.ingestion_diagnostics["files"]`.
 - The parameter names above match the live public contract (`embedding_model_name`, `llm_model_name`, `embeddings_dir`).
 
 **Example – Cohere (default):**
@@ -100,7 +103,7 @@ engine = setup(
 
 ## Core Methods
 
-### `engine.search(query, top_k=5, mode=None)`
+### `engine.search(query, top_k=5, mode=None, source=None)`
 
 Retrieve the top-k most relevant records for a query.
 
@@ -108,6 +111,7 @@ Retrieve the top-k most relevant records for a query.
 - `query` (str): Search query
 - `top_k` (int): Number of results to return [default: 5]
 - `mode` (str): `"semantic"`, `"keyword"` or `"hybrid"` [default: the engine's `search_mode`, which is `"semantic"` unless set in `setup()`, and `"keyword"` on an embedding-free engine, where `"semantic"` and `"hybrid"` raise `EmbeddingsNotConfiguredError`]
+- `source` (str): only search this file, a source path as reported in citations or a glob such as `"*.pdf"` [default: every file]. An unknown source raises `ValueError` listing the files. `engine.source_paths()` lists the files in the index
 
 | `mode` | Ranking | Embedding request | Score fields of a result |
 |--------|---------|-------------------|--------------------------|

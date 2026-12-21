@@ -1,6 +1,6 @@
 # Serving an index over MCP
 
-`ragsearch-mcp` indexes one file and serves search tools to any [Model Context Protocol](https://modelcontextprotocol.io) client, such as Claude Code or Claude Desktop. Use it when the agent is a program you do not write yourself. If your own code calls a model API, use the [agent toolkit](./agent-tools.md) directly; the MCP server is a thin layer over it and offers the same tools.
+`ragsearch-mcp` indexes one file, a folder of documents, or several documents as one index, and serves search tools to any [Model Context Protocol](https://modelcontextprotocol.io) client, such as Claude Code or Claude Desktop. Use it when the agent is a program you do not write yourself. If your own code calls a model API, use the [agent toolkit](./agent-tools.md) directly; the MCP server is a thin layer over it and offers the same tools.
 
 ## Install
 
@@ -16,7 +16,14 @@ The extra installs version 2 of the `mcp` package.
 ragsearch-mcp /data/claims.csv
 ```
 
-The command indexes the file, then speaks MCP on stdin and stdout until the client disconnects. A client normally starts it for you (see below). Logs and errors go to stderr.
+The command indexes the file, then speaks MCP on stdin and stdout until the client disconnects. A folder of documents works the same way, read recursively with every result naming its file relative to the folder, and several document paths can be listed to index them as one:
+
+```bash
+COHERE_API_KEY=... ragsearch-mcp /data/contracts/
+COHERE_API_KEY=... ragsearch-mcp /data/a.pdf /data/b.docx
+```
+
+`--include` and `--exclude` filter a folder by glob (repeatable), and `--max-embedding-tokens` refuses to index, before spending, when the estimated embedding tokens exceed the limit. Tables in a folder are skipped and reported at startup in the engine diagnostics; index a table on its own. A client normally starts it for you (see below). Logs and errors go to stderr.
 
 With no API key in the environment, that first session is embedding-free: keyword and grep search only, with no account, no key and no model download, and a warning on stderr saying so. With `COHERE_API_KEY` set, it uses Cohere embeddings instead, as before. `--embedding-provider` picks a provider explicitly (`none`, `cohere`, `openai`, `ollama` or `sentence_transformers`); an explicit provider without its key is a startup error naming the variable to set.
 
@@ -69,13 +76,15 @@ claude mcp add claims --env COHERE_API_KEY=your-key -- \
 
 Use absolute paths: a client starts the server in a working directory of its own choosing. For the same reason pass `--embeddings-dir` when embeddings are on; without it the embedding cache goes to `./embeddings` under that directory, and the file may be embedded again on each start. An embedding-free server writes no cache. If `ragsearch-mcp` is installed in a virtual environment, give the full path to the command.
 
-To serve several files, add one server entry per file, each with its own `--name-prefix`.
+To serve several unrelated files or tables as separate indexes, add one server entry per file, each with its own `--name-prefix`. A folder, or a list of documents, is one index and needs one entry.
 
 ## Options
 
 | Option | Default | Meaning |
 |--------|---------|---------|
-| `data_path` | | File to index: CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text |
+| `data_path` | | File to index (CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text), a folder of documents, or several document paths |
+| `--include GLOB`, `--exclude GLOB` | | Folder only: index only, or skip, files matching the glob (repeatable) |
+| `--max-embedding-tokens N` | | Refuse to index when the estimated embedding tokens exceed N |
 | `--engine-factory module.function` | | Instead of `data_path`: a function that returns a ready engine |
 | `--embedding-provider` | `cohere` when `COHERE_API_KEY` is set, otherwise `none` | `none` (keyword and grep only), `cohere`, `openai`, `ollama` or `sentence_transformers` |
 | `--embedding-model` | provider default | Embedding model name |
@@ -88,7 +97,7 @@ To serve several files, add one server entry per file, each with its own `--name
 | `--description` | | One sentence on what the data is, shown to the model |
 | `--max-result-tokens` | 2000 | Cap on the estimated tokens of one tool result |
 | `--max-top-k` | 20 | Largest `top_k` a search may use |
-| `--full-source-paths` | off | Report full source paths instead of file names |
+| `--full-source-paths` | off | Report full source paths; by default a folder reports paths relative to the folder and an absolute path collapses to the file name |
 | `--no-grep` | off | Do not offer the `grep` tool |
 | `--sql` | off | Tables only: also offer `query_table`, a read-only SQL tool. Needs `pip install 'ragsearch[sql]'` |
 | `--server-name` | `ragsearch` | Name the server reports to the client |

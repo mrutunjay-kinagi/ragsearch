@@ -9,8 +9,8 @@ Search tools for LLM agents over your own CSVs and documents: agent toolkit,
 MCP server, cited RAG answers, built-in evaluation.
 
 Point ragsearch at one file, a table (CSV, JSON, Parquet) or a document (PDF,
-DOCX, HTML, Markdown, text). It indexes the content, with embeddings or
-keyword-only with no key at all, and an agent
+DOCX, HTML, Markdown, text), or at a whole folder of documents. It indexes
+the content, with embeddings or keyword-only with no key at all, and an agent
 can then search it, read records in full and cite what it found. It also works
 as a classic Retrieval-Augmented Generation (RAG) library: `answer()`
 retrieves the relevant sources and has an LLM write a grounded, cited answer.
@@ -147,6 +147,39 @@ pip install 'ragsearch[mcp]'
 ragsearch-mcp /data/claims.csv
 ```
 
+## A folder of documents
+
+`setup()` also takes a folder, or a list of document paths, and builds one
+engine over all of them:
+
+```python
+engine = setup(Path("contracts/"), os.environ["COHERE_API_KEY"])
+# or: engine = setup([Path("a.pdf"), Path("b.docx")], os.environ["COHERE_API_KEY"])
+
+for result in engine.search("termination clause", top_k=3):
+    print(result["citation"]["source_path"], result["citation"]["excerpt"][:60])
+```
+
+The folder is read recursively (PDF, DOCX, HTML, Markdown and text; hidden
+files are skipped) and every result names its file by a path relative to the
+folder, so two files with the same name in different subfolders stay
+distinct. One bad file does not stop the rest: corrupt, empty, scanned,
+unsupported and table files are skipped and listed, with the reason, in
+`engine.ingestion_diagnostics["files"]`. Tables are not part of a folder
+index yet; index a table on its own. `include` and `exclude` take glob
+patterns (`include=["**/*.pdf"]`), `on_error="raise"` stops at the first bad
+file, and `max_embedding_tokens` refuses to index, before any embedding
+request, when the estimated tokens to embed exceed a limit you set. Adding a
+file to the folder and calling `setup()` again embeds only that file; the
+rest come from the embedding cache.
+
+The agent tools get the same view: `describe_index` lists the files, and
+`search` and `grep` take an optional `source` (a file path or a glob) to
+narrow to part of the folder. The MCP server takes a folder too:
+`ragsearch-mcp ./contracts/`. See
+[advanced usage](./docs/advanced-usage.md#a-folder-of-documents) and
+[ADR-0016](./docs/adr/ADR-0016-document-folders.md).
+
 ## What makes ragsearch different
 
 - **Built for agents.** Tool results are plain JSON and capped in size, so one
@@ -165,7 +198,7 @@ ragsearch-mcp /data/claims.csv
   scripted model with spending guards, and answers can be gated in CI.
 - **Small.** No server to run and no framework to adopt: an in-memory FAISS
   index, an embedding cache on disk, and your choice of provider. One engine
-  covers one file.
+  covers one file, or one folder of documents.
 
 ## Documentation
 

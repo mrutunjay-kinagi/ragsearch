@@ -19,6 +19,11 @@ Example usage (ChromaDB):
         chromadb_collection_name="your_collection_name"
     )
 
+A folder of documents, or a list of document paths, builds one engine over
+all of them (ADR-0016): ``setup("contracts/")`` or
+``setup(["a.pdf", "b.docx"])``. Documents only in this version; tables are
+indexed on their own.
+
 The returned RagSearchEngine instance will use the selected backend for queries.
 In ChromaDB mode the named collection is replaced with a fresh index of
 data_path on every setup() call; see ChromaVectorDB in vector_db.py.
@@ -29,8 +34,9 @@ import re
 import warnings
 from pathlib import Path
 from time import perf_counter
-from typing import Optional
+from typing import Optional, Sequence, Union
 import pandas as pd
+from .engine import DEFAULT_MAX_CONTEXT_TOKENS, RagSearchEngine, estimate_tokens, source_glob_matches
 from .lexical import validate_search_mode
 # The Cohere SDK is imported lazily, when a Cohere client is first built, so an embedding-free
 # setup (#182) loads no provider SDK. Tests replace this name with a fake client class.
@@ -52,11 +58,13 @@ from .parsers import FallbackParser, LiteParseAdapter, get_parser
 from .chunking import ChunkingStrategy, default_unstructured_chunking_strategy
 from .reranking import Reranker
 from .vector_db import ChromaVectorDB, VectorDB, import_chromadb
-from .engine import DEFAULT_MAX_CONTEXT_TOKENS, RagSearchEngine
 
 
 # File types loaded directly via pandas (no parser dispatch needed)
 STRUCTURED_EXTENSIONS = {".csv", ".json", ".parquet", ".pq"}
+# Document types a folder or a list of paths may hold (ADR-0016): what the
+# built-in parser reads, plus the extra types a configured LiteParse CLI reads.
+DOCUMENT_EXTENSIONS = frozenset(FallbackParser.SUPPORTED_SUFFIXES | LiteParseAdapter.SUPPORTED_SUFFIXES)
 SUPPORTED_EMBEDDING_PROVIDERS = {"cohere", "openai", "ollama", "sentence_transformers"}
 SUPPORTED_LLM_PROVIDERS = {"cohere", "openai", "ollama"}
 # Providers that do not authenticate with an API key.
@@ -245,7 +253,244 @@ def _load_unstructured_data(data_path: Path, diagnostics: Optional[dict] = None)
         raise NoDataFoundError(_no_data_message(data_path))
     return pd.DataFrame(rows)
 
-def setup(data_path: Path,
+
+# --- A folder of documents, or a list of paths, as one index (ADR-0016) -----------------------------
+
+PathInput = Union[str, os.PathLike]
+
+
+def _validate_glob_patterns(patterns, name: str) -> list:
+    """``include``/``exclude`` as a list of glob pattern strings (one string is one pattern)."""
+    if patterns is None:
+        return []
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    try:
+        patterns = list(patterns)
+    except TypeError:
+        raise TypeError(f"{name} must be a glob pattern or a list of glob patterns") from None
+    for pattern in patterns:
+        if not isinstance(pattern, str) or not pattern.strip():
+            raise ValueError(f"{name} patterns must be non-empty strings, got {pattern!r}")
+    return patterns
+
+
+def _glob_matches(relative_path: str, pattern: str) -> bool:
+    """True when a folder-relative POSIX path matches a glob pattern.
+
+    ``**/*.pdf`` matches at any depth, ``*.pdf`` at the top level only, and a
+    pattern with no slash also matches a file name at any depth, so
+    ``include=["*.pdf"]`` reads as "the PDFs" rather than "the top-level PDFs".
+    Matching is case-insensitive on the suffix, like the parser dispatch.
+    """
+    return source_glob_matches(relative_path.lower(), pattern.lower())
+
+
+def _is_hidden(relative_path: Path) -> bool:
+    return any(part.startswith(".") for part in relative_path.parts)
+
+
+def _discover_folder_files(folder: Path, include: list, exclude: list) -> tuple:
+    """Every file under ``folder``, recursively, in a deterministic order.
+
+    Returns ``(candidates, skipped)``: candidate ``(path, relative_path)``
+    pairs to try to index, and diagnostics entries for files already known
+    to be skipped (hidden, filtered out, a table, or an unsupported type).
+    Symlinked directories are not followed, so a link cannot pull in a tree
+    outside the folder or loop forever.
+    """
+    candidates = []
+    skipped = []
+    found = []
+    for root, dir_names, file_names in os.walk(folder, followlinks=False):
+        dir_names.sort()
+        for file_name in sorted(file_names):
+            found.append(Path(root) / file_name)
+    # Deterministic ordering by relative path, whatever the filesystem gave.
+    found.sort(key=lambda path: path.relative_to(folder).as_posix())
+    for path in found:
+        relative = path.relative_to(folder)
+        relative_posix = relative.as_posix()
+        reason = ""
+        if _is_hidden(relative):
+            reason = "hidden file or directory"
+        elif include and not any(_glob_matches(relative_posix, pattern) for pattern in include):
+            reason = "does not match include"
+        elif any(_glob_matches(relative_posix, pattern) for pattern in exclude):
+            reason = "matches exclude"
+        elif path.suffix.lower() in STRUCTURED_EXTENSIONS:
+            reason = (
+                "table file: a folder index holds documents only; "
+                "index a table on its own with setup(path)"
+            )
+        elif path.suffix.lower() not in DOCUMENT_EXTENSIONS:
+            reason = f"unsupported file type: {path.suffix or '(no extension)'}"
+        if reason:
+            skipped.append({
+                "source_path": relative_posix,
+                "status": "skipped",
+                "selected_parser": "",
+                "records": 0,
+                "failure_reason": reason,
+            })
+        else:
+            candidates.append((path, relative_posix))
+    return candidates, skipped
+
+
+def _resolve_document_inputs(data_path, include: list, exclude: list) -> Optional[dict]:
+    """Classify ``data_path``: None for a single file, else the multi-file plan.
+
+    A directory, or a list/tuple of paths, is a document collection
+    (ADR-0016). The plan carries the candidate ``(path, display_path)``
+    pairs in indexing order, the files already known to be skipped, and
+    the label the engine and its embedding cache are named after. A single
+    file keeps the historical path through setup() untouched.
+    """
+    if isinstance(data_path, (list, tuple)):
+        if include or exclude:
+            raise ValueError(
+                "include and exclude filter a folder; with a list of paths, list the files you want"
+            )
+        if not data_path:
+            raise ValueError(
+                "data_path is an empty list: pass a folder, a list of document paths, or one file"
+            )
+        candidates = []
+        seen = {}
+        for entry in data_path:
+            if isinstance(entry, (str, os.PathLike)) and not isinstance(entry, Path):
+                entry = Path(entry)
+            if not isinstance(entry, Path):
+                raise TypeError(
+                    "every path in data_path must be a path (str or pathlib.Path), "
+                    f"got {type(entry).__name__}"
+                )
+            if not entry.exists():
+                raise FileNotFoundError(f"Data path does not exist: {entry}")
+            if entry.is_dir():
+                raise ValueError(
+                    f"{entry} is a folder: pass the folder itself to setup(), "
+                    "not inside a list of paths"
+                )
+            if entry.suffix.lower() in STRUCTURED_EXTENSIONS:
+                raise ValueError(
+                    f"{entry} is a table: a list of paths holds documents only. "
+                    "Index a table on its own with setup(path); several tables, and tables "
+                    "with documents, are not supported yet (ADR-0016)."
+                )
+            if entry.suffix.lower() not in DOCUMENT_EXTENSIONS:
+                raise ValueError(
+                    f"Unsupported file type: {entry.suffix or '(no extension)'} for {entry}. "
+                    "A list of paths holds documents: "
+                    + ", ".join(sorted(DOCUMENT_EXTENSIONS))
+                    + "."
+                )
+            key = str(entry.resolve())
+            if key in seen:
+                raise ValueError(f"{entry} is listed twice in data_path; list each file once")
+            seen[key] = entry
+            candidates.append((entry, str(entry)))
+        return {
+            "kind": "list",
+            "source_path": ", ".join(str(path) for path, _ in candidates),
+            "label": _collection_label([path for path, _ in candidates]),
+            "candidates": candidates,
+            "skipped": [],
+        }
+    if isinstance(data_path, Path) and data_path.is_dir():
+        candidates, skipped = _discover_folder_files(data_path, include, exclude)
+        return {
+            "kind": "folder",
+            "source_path": str(data_path),
+            "label": data_path.resolve().name or "folder",
+            "candidates": candidates,
+            "skipped": skipped,
+        }
+    if include or exclude:
+        raise ValueError(
+            "include and exclude filter a folder; they do not apply to a single file"
+        )
+    return None
+
+
+def _collection_label(paths: Sequence[Path]) -> str:
+    """A short name for a list of documents: the common parent folder, or the first file."""
+    try:
+        common = Path(os.path.commonpath([str(path.resolve().parent) for path in paths]))
+        if common.name:
+            return common.name
+    except ValueError:
+        pass
+    return paths[0].stem if paths else "documents"
+
+
+def _load_document_collection(plan: dict, on_error: str) -> tuple:
+    """Parse every candidate file; one bad file does not stop the rest.
+
+    Returns ``(data, file_diagnostics)``. ``data`` is the concatenated
+    document frame in candidate order, with ``source_path`` rewritten to
+    the display path (relative to the folder, so duplicate names in
+    different subfolders stay distinct). Raises NoDataFoundError when no
+    file gave any text, and re-raises the first failure when
+    ``on_error="raise"``.
+    """
+    frames = []
+    diagnostics = list(plan["skipped"])
+    for path, display_path in plan["candidates"]:
+        entry = {
+            "source_path": display_path,
+            "status": "success",
+            "selected_parser": "",
+            "records": 0,
+            "failure_reason": "",
+        }
+        per_file = {"selected_parser": "", "status": "success", "failure_reason": ""}
+        try:
+            frame = _load_unstructured_data(path, diagnostics=per_file)
+        except Exception as exc:
+            if on_error == "raise":
+                raise
+            entry["status"] = "skipped"
+            entry["selected_parser"] = per_file.get("selected_parser", "")
+            entry["failure_reason"] = f"{type(exc).__name__}: {exc}".replace(str(path), display_path)
+            diagnostics.append(entry)
+            logger.warning("Skipping %s: %s", display_path, entry["failure_reason"])
+            continue
+        frame = frame.copy()
+        frame["source_path"] = display_path
+        entry["status"] = per_file.get("status", "success")
+        entry["selected_parser"] = per_file.get("selected_parser", "")
+        entry["failure_reason"] = per_file.get("failure_reason", "")
+        entry["records"] = int(len(frame))
+        diagnostics.append(entry)
+        frames.append(frame)
+    # One report in indexing order, whatever order skips were discovered in.
+    diagnostics.sort(key=lambda item: item["source_path"])
+    if not frames:
+        if plan["kind"] == "folder" and not plan["candidates"] and not plan["skipped"]:
+            raise NoDataFoundError(
+                f"No documents found in folder: {plan['source_path']} (the folder is empty). "
+                "Pass a folder holding documents ("
+                + ", ".join(sorted(DOCUMENT_EXTENSIONS))
+                + "), or one file."
+            )
+        skipped = [item for item in diagnostics if item["status"] == "skipped"]
+        shown = "; ".join(
+            f"{item['source_path']} ({item['failure_reason']})" for item in skipped[:5]
+        )
+        if len(skipped) > 5:
+            shown += f"; and {len(skipped) - 5} more"
+        raise NoDataFoundError(
+            f"No documents could be indexed from {plan['source_path']}: "
+            f"every file was skipped. {shown}. "
+            "See ADR-0016: a folder index holds documents only, and hidden files are skipped."
+        )
+    data = pd.concat(frames, ignore_index=True)
+    return data, diagnostics
+
+
+def setup(data_path: Union[PathInput, Sequence[PathInput]],
           llm_api_key: Optional[str] = None,
           use_chromadb: bool = False,
           chromadb_sqlite_path: str = None,
@@ -264,16 +509,26 @@ def setup(data_path: Path,
           llm_base_url: Optional[str] = None,
           max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS,
           search_mode: Optional[str] = None,
-          whole_document_context: bool = True):
+          whole_document_context: bool = True,
+          include: Optional[Union[str, Sequence[str]]] = None,
+          exclude: Optional[Union[str, Sequence[str]]] = None,
+          on_error: str = "skip",
+          max_embedding_tokens: Optional[int] = None):
     """
     Initializes the RAG search engine from structured or unstructured data.
 
     Data loading strategy:
     - Structured (CSV, JSON, Parquet): Loaded directly via pandas, bypassing parser.
     - Unstructured (.txt, .pdf, .docx, etc.): Parsed with LiteParse, or the fallback parsers.
+    - A folder, or a list of document paths: one engine over all the documents in it
+      (ADR-0016). The folder is read recursively, hidden files are skipped, files are
+      ordered by path, and every result names its file by a path relative to the folder.
+      Tables and unsupported files in the folder are skipped and reported in
+      ``engine.ingestion_diagnostics["files"]``; a list that names a table raises instead.
 
     Args:
-        data_path (Path): The path to the data file (structured or unstructured).
+        data_path: The path to one data file (structured or unstructured), a folder of
+            documents, or a list of document paths. A single path behaves exactly as before.
         llm_api_key (str): API key for the LLM provider (Cohere by default). Required for cohere and
             openai; not needed for ollama or when llm_provider is None.
         use_chromadb (bool): Whether to use ChromaDB instead of FAISS (default: False). Needs the
@@ -323,6 +578,20 @@ def setup(data_path: Path,
             for a chunked result when it fits the remaining context budget, instead of the matched
             chunk only (#120); a document that does not fit falls back to its chunk. Pass False for
             chunk-only context. answer(whole_document_context=...) overrides it per call.
+        include: Glob pattern(s) a file in a folder must match to be indexed, matched
+            against its path relative to the folder (``include=["**/*.pdf"]``; a pattern
+            with no slash matches a file name at any depth). Folder only.
+        exclude: Glob pattern(s) that remove files from a folder index, matched the same
+            way. Folder only.
+        on_error (str): For a folder or a list, what a file that fails to parse does:
+            "skip" (default) indexes the rest and reports the file in
+            ``ingestion_diagnostics["files"]``; "raise" stops setup() with that error.
+            setup() raises either way when no file gave any text.
+        max_embedding_tokens (Optional[int]): Refuse to index when the estimated tokens
+            of the text to embed exceed this, checked before any embedding request, so a
+            folder cannot spend more than intended. None (default) sets no limit. The
+            estimate counts the whole text, so a warm embedding cache can make the real
+            spend lower.
     Returns:
         RagSearchEngine: The initialized RAG search engine.
     Raises:
@@ -345,14 +614,32 @@ def setup(data_path: Path,
     logger.info("Starting setup of the RAG Search Engine...")
     setup_started = perf_counter()
 
+    # Fail on wrong options before any parsing or provider calls. None means
+    # the default for the engine being built (semantic, or keyword when
+    # embedding-free), resolved below and in the engine.
+    if search_mode is not None:
+        validate_search_mode(search_mode)
+    if on_error not in ("skip", "raise"):
+        raise ValueError(f'on_error must be "skip" or "raise", got {on_error!r}')
+    if max_embedding_tokens is not None and (
+        isinstance(max_embedding_tokens, bool)
+        or not isinstance(max_embedding_tokens, int)
+        or max_embedding_tokens < 1
+    ):
+        raise ValueError("max_embedding_tokens must be a positive integer when provided")
+    include_patterns = _validate_glob_patterns(include, "include")
+    exclude_patterns = _validate_glob_patterns(exclude, "exclude")
+
     # A path given as text (or any os.PathLike) is accepted as well as a Path.
+    # A list or tuple of paths, and a folder, are a document collection (ADR-0016).
     if isinstance(data_path, (str, os.PathLike)) and not isinstance(data_path, Path):
         data_path = Path(data_path)
-    if not isinstance(data_path, Path):
-        raise TypeError(f"data_path must be a path (str or pathlib.Path), got {type(data_path).__name__}")
-    
-    # Validate data path exists
-    if not data_path.exists():
+    if not isinstance(data_path, (Path, list, tuple)):
+        raise TypeError(
+            "data_path must be a path (str or pathlib.Path), a folder, or a list of document "
+            f"paths, got {type(data_path).__name__}"
+        )
+    if isinstance(data_path, Path) and not data_path.exists():
         raise FileNotFoundError(f"Data path does not exist: {data_path}")
 
     # Fail on a wrong mode before any parsing or provider calls.
@@ -388,6 +675,7 @@ def setup(data_path: Path,
                 f"so {', '.join(conflicting)} cannot be used with it. Drop the option, or pass an "
                 "embedding provider such as 'cohere' or 'sentence_transformers'."
             )
+    collection = _resolve_document_inputs(data_path, include_patterns, exclude_patterns)
 
     if use_chromadb:
         # chromadb is an optional extra (#125); fail before any parsing or provider calls.
@@ -395,42 +683,82 @@ def setup(data_path: Path,
         if not chromadb_sqlite_path or not chromadb_collection_name:
             raise ValueError("ChromaDB path and collection name must be provided when use_chromadb is True.")
 
-    ingestion_diagnostics = {
-        "source_path": str(data_path),
-        "selected_parser": "",
-        "status": "success",
-        "failure_reason": "",
-    }
+    if collection is not None:
+        ingestion_diagnostics = {
+            "source_path": collection["source_path"],
+            "selected_parser": "",
+            "status": "success",
+            "failure_reason": "",
+            "kind": collection["kind"],
+            "files": [],
+        }
+        data, file_diagnostics = _load_document_collection(collection, on_error)
+        ingestion_diagnostics["files"] = file_diagnostics
+        parsers = sorted({item["selected_parser"] for item in file_diagnostics if item["selected_parser"]})
+        ingestion_diagnostics["selected_parser"] = ", ".join(parsers)
+        skipped = [item for item in file_diagnostics if item["status"] == "skipped"]
+        if skipped:
+            ingestion_diagnostics["status"] = "success_with_skips"
+            ingestion_diagnostics["failure_reason"] = (
+                f"{len(skipped)} file(s) skipped; see ingestion_diagnostics['files']"
+            )
+        is_structured = False
+        file_name = collection["label"]
+    else:
+        ingestion_diagnostics = {
+            "source_path": str(data_path),
+            "selected_parser": "",
+            "status": "success",
+            "failure_reason": "",
+        }
+        # Load data with specific error handling
+        try:
+            if data_path.suffix in STRUCTURED_EXTENSIONS:
+                ingestion_diagnostics["selected_parser"] = "structured/pandas"
+                data = _load_structured_data(data_path)
+            else:
+                data = _load_unstructured_data(data_path, diagnostics=ingestion_diagnostics)
+        except RagSearchError:
+            # Preserve RagSearchError from parser (NoDataFoundError, ParsingError, etc.)
+            raise
+        except ValueError as e:
+            # ValueError from _load_structured_data or invalid document structure
+            raise ValueError(f"Failed to load data: {e}") from e
+        except Exception as e:
+            raise RuntimeError(f"Failed to load data: {e}") from e
+        if data.empty:
+            raise NoDataFoundError(f"No data found in input file: {data_path}")
+        is_structured = data_path.suffix in STRUCTURED_EXTENSIONS
+        file_name = data_path.name
 
-    # Load data with specific error handling
-    try:
-        if data_path.suffix in STRUCTURED_EXTENSIONS:
-            ingestion_diagnostics["selected_parser"] = "structured/pandas"
-            data = _load_structured_data(data_path)
+    if max_embedding_tokens is not None:
+        # A limit before spending (ADR-0016): estimate from the text that will be
+        # embedded and refuse before the first provider request. Chunk overlap can
+        # embed a little more than the source text, so the estimate is a floor.
+        if "text" in data.columns and not is_structured:
+            estimated = sum(estimate_tokens(str(text)) for text in data["text"])
         else:
-            data = _load_unstructured_data(data_path, diagnostics=ingestion_diagnostics)
-    except RagSearchError:
-        # Preserve RagSearchError from parser (NoDataFoundError, ParsingError, etc.)
-        raise
-    except ValueError as e:
-        # ValueError from _load_structured_data or invalid document structure
-        raise ValueError(f"Failed to load data: {e}") from e
-    except Exception as e:
-        raise RuntimeError(f"Failed to load data: {e}") from e
+            estimated = sum(
+                estimate_tokens(str(value))
+                for column in data.columns
+                for value in data[column]
+                if isinstance(value, str)
+            )
+        ingestion_diagnostics["estimated_embedding_tokens"] = int(estimated)
+        if estimated > max_embedding_tokens:
+            raise ValueError(
+                f"Indexing would embed an estimated {estimated} tokens, above "
+                f"max_embedding_tokens={max_embedding_tokens}. Nothing was embedded. "
+                "Raise the limit, or index fewer files (include/exclude for a folder)."
+            )
 
-    if data.empty:
-        raise NoDataFoundError(f"No data found in input file: {data_path}")
-
-    if chunking_strategy is None and data_path.suffix not in STRUCTURED_EXTENSIONS:
+    if chunking_strategy is None and not is_structured:
         # One chunk per document would send whole documents to the LLM (#77).
         chunking_strategy = default_unstructured_chunking_strategy()
 
     # Parsed documents are indexed by their text only: the metadata, source path and parser name
     # columns are bookkeeping and are reported in citations, not embedded (#119).
-    text_columns = None if data_path.suffix in STRUCTURED_EXTENSIONS else ["text"]
-
-    # Get file name for logging/engine initialization
-    file_name = data_path.name
+    text_columns = None if is_structured else ["text"]
 
     # llm_provider=None (or "none") builds a retrieval-only engine: no LLM client and no LLM key.
     if llm_provider is None or _normalize_provider_name(llm_provider) == "none":

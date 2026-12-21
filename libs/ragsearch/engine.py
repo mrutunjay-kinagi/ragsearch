@@ -5,6 +5,7 @@ which is responsible for initializing the RAG Search Engine
 import logging
 import hashlib
 import copy
+import fnmatch
 import ipaddress
 import json
 import math
@@ -31,7 +32,7 @@ from .utils import (extract_textual_columns,
                     log_data_summary)
 from .vector_backends import VectorBackend
 import threading
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 # v2 adds the embedding model identity and dimension the cached vectors were produced with;
 # v3 adds the chunking strategy and its settings.
@@ -53,6 +54,38 @@ HYBRID_MIN_CANDIDATES = 20
 # only sees top_k results can reorder them but never bring in a better one.
 RERANK_CANDIDATE_MULTIPLIER = 4
 RERANK_MIN_CANDIDATES = 20
+
+
+def source_glob_matches(path: str, pattern: str) -> bool:
+    """True when a POSIX-style path matches a glob pattern, segment by segment.
+
+    ``*`` stays inside one segment, ``**`` matches any number of segments
+    (including none, so ``**/*.pdf`` matches a top-level PDF), and a pattern
+    with no slash matches a file name at any depth. ``pathlib`` matching
+    differs between Python versions for ``**``, so this is spelled out.
+    """
+    pattern = pattern.replace("\\", "/").lstrip("./")
+    path = path.replace("\\", "/")
+    if "/" not in pattern:
+        return fnmatch.fnmatchcase(PurePosixPath(path).name, pattern)
+    pattern_parts = pattern.split("/")
+    path_parts = path.split("/")
+
+    def match(pattern_index: int, path_index: int) -> bool:
+        if pattern_index == len(pattern_parts):
+            return path_index == len(path_parts)
+        part = pattern_parts[pattern_index]
+        if part == "**":
+            return any(
+                match(pattern_index + 1, skip) for skip in range(path_index, len(path_parts) + 1)
+            )
+        if path_index >= len(path_parts):
+            return False
+        return fnmatch.fnmatchcase(path_parts[path_index], part) and match(
+            pattern_index + 1, path_index + 1
+        )
+
+    return match(0, 0)
 
 
 def estimate_tokens(text: str) -> int:
@@ -306,17 +339,38 @@ class RagSearchEngine:
         manifest["chunking"] = self.chunking_id
 
         total_records = len(self.index_data)
+        # Cache keys count records within their source file, not across the whole
+        # index, so adding a file to a folder does not shift every later file's
+        # keys and re-embed it (ADR-0016). A new record of a file starts at
+        # chunk 0; row-chunked documents have no chunk_index and count per row.
+        cache_keys = []
+        source_ordinals: Dict[str, int] = {}
+        for _, row in self.index_data.iterrows():
+            source_path = str(row.get("source_path", "")).strip()
+            if source_path:
+                chunk_index = int(row.get("chunk_index", 0))
+                if chunk_index == 0:
+                    source_ordinals[source_path] = source_ordinals.get(source_path, -1) + 1
+                cache_keys.append(
+                    self._record_cache_key(row, source_ordinal=source_ordinals.get(source_path, 0))
+                )
+            else:
+                cache_keys.append(self._record_cache_key(row))
+
         embedded_records = 0
         reused_records = 0
         new_records = 0
         changed_records = 0
 
         # Split data into batches
-        batches = [self.index_data.iloc[i:i + self.batch_size] for i in range(0, len(self.index_data), self.batch_size)]
+        batches = [
+            (self.index_data.iloc[i:i + self.batch_size], cache_keys[i:i + self.batch_size])
+            for i in range(0, len(self.index_data), self.batch_size)
+        ]
         logging.info(f"Data split into {len(batches)} batches (batch size: {self.batch_size})")
 
         batch_errors = []
-        for batch_idx, batch in enumerate(batches):
+        for batch_idx, (batch, batch_keys) in enumerate(batches):
             try:
                 logging.info(f"Processing batch {batch_idx + 1} with {len(batch)} records...")
 
@@ -326,8 +380,7 @@ class RagSearchEngine:
                 pending_keys = []
                 pending_hashes = []
 
-                for _, row in batch.iterrows():
-                    record_key = self._record_cache_key(row)
+                for (_, row), record_key in zip(batch.iterrows(), batch_keys):
                     content_hash = self._content_hash(str(row.get("combined_text", "")))
                     cached = manifest["records"].get(record_key)
 
@@ -446,13 +499,18 @@ class RagSearchEngine:
         return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
     @staticmethod
-    def _record_cache_key(row: pd.Series) -> str:
+    def _record_cache_key(row: pd.Series, source_ordinal: Optional[int] = None) -> str:
         source_path = str(row.get("source_path", "")).strip()
         parser_name = str(row.get("parser_name", "")).strip()
-        source_record_id = int(row.get("source_record_id", row.name))
         chunk_index = int(row.get("chunk_index", 0))
         if source_path:
-            return f"{source_path}::{parser_name}::{source_record_id}::{chunk_index}"
+            # Position within the source file when known, so a folder cache
+            # survives files being added or removed around this one.
+            record_id = source_ordinal if source_ordinal is not None else int(
+                row.get("source_record_id", row.name)
+            )
+            return f"{source_path}::{parser_name}::{record_id}::{chunk_index}"
+        source_record_id = int(row.get("source_record_id", row.name))
         return f"row::{source_record_id}::{chunk_index}"
 
     def _embedding_cache_mismatch(self, manifest: Dict[str, Any], expected_dim: Optional[int]) -> str:
@@ -524,8 +582,61 @@ class RagSearchEngine:
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
 
-    def _dense_candidates(self, query: str, top_k: int) -> List[tuple]:
-        """Embed the query and return ``(record_id, cosine similarity)`` pairs, best first."""
+    def source_paths(self) -> List[str]:
+        """The distinct source files in the index, in indexing order (ADR-0016).
+
+        For a folder these are paths relative to the folder; for a list of
+        paths, the paths as given; for one document, that document. A table
+        has no per-record source, so the list is empty.
+        """
+        frame = self.index_data if (self.vector_db is not None or self.embedding_free) else self.data
+        if "source_path" not in frame.columns:
+            return []
+        seen = []
+        for value in frame["source_path"].tolist():
+            source = self._normalize_optional_text(value)
+            if source and source not in seen:
+                seen.append(source)
+        return seen
+
+    def _source_record_ids(self, source: Optional[str]) -> Optional[set]:
+        """Record ids whose source matches ``source`` (a path or a glob), or None for all.
+
+        An unknown source is an error naming the files there are, so a typo
+        cannot read as "nothing matched" (ADR-0016).
+        """
+        if source is None:
+            return None
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("source must be a non-empty string: a file path or a glob such as 'contracts/*.pdf'")
+        source = source.strip()
+        sources = self.source_paths()
+        if not sources:
+            raise ValueError(
+                "source= narrows a document index to one file; this index has no per-record "
+                "source files (it is a table, or was built without source paths)."
+            )
+        def matches(candidate: str) -> bool:
+            return candidate == source or source_glob_matches(candidate, source)
+        matched = [candidate for candidate in sources if matches(candidate)]
+        if not matched:
+            shown = ", ".join(sources[:10]) + (f", and {len(sources) - 10} more" if len(sources) > 10 else "")
+            raise ValueError(f"No source file matches {source!r}. Files in this index: {shown}.")
+        frame = self.index_data if (self.vector_db is not None or self.embedding_free) else self.data
+        wanted = set(matched)
+        return {
+            index
+            for index, value in enumerate(frame["source_path"].tolist())
+            if self._normalize_optional_text(value) in wanted
+        }
+
+    def _dense_candidates(self, query: str, top_k: int, allowed: Optional[set] = None) -> List[tuple]:
+        """Embed the query and return ``(record_id, cosine similarity)`` pairs, best first.
+
+        With ``allowed`` (a source filter), the whole index is ranked and then
+        narrowed, so the best matches inside the chosen files are returned
+        however low they rank overall.
+        """
         if self.embedding_free:
             raise EmbeddingsNotConfiguredError(embeddings_not_configured_message("semantic"))
         if self.vector_db is None:
@@ -538,10 +649,14 @@ class RagSearchEngine:
         # A model that embeds queries differently from records (Cohere) defines embed_query (#92).
         query_response = embed_queries(self.embedding_model, [preprocess_search_text(query)])
         query_embedding = extract_embeddings(query_response)[0]
-        results = search_vector_db(self.vector_db, query_embedding, top_k=top_k)
-        return [(int(result["index"]), float(result.get("similarity", 0.0))) for result in results]
+        depth = len(self.index_data) if allowed is not None else top_k
+        results = search_vector_db(self.vector_db, query_embedding, top_k=depth)
+        pairs = [(int(result["index"]), float(result.get("similarity", 0.0))) for result in results]
+        if allowed is not None:
+            pairs = [pair for pair in pairs if pair[0] in allowed][:top_k]
+        return pairs
 
-    def _keyword_candidates(self, query: str, top_k: int) -> List[tuple]:
+    def _keyword_candidates(self, query: str, top_k: int, allowed: Optional[set] = None) -> List[tuple]:
         """Return ``(record_id, BM25 score)`` pairs for records that contain a query term, best first."""
         if self.lexical_index is None:
             raise ValueError(
@@ -550,7 +665,10 @@ class RagSearchEngine:
                 "build the engine with setup() (FAISS by default, ChromaDB with use_chromadb=True, or "
                 "embedding_provider=None for keyword and grep search only)."
             )
-        return self.lexical_index.search(query, top_k=top_k)
+        if allowed is None:
+            return self.lexical_index.search(query, top_k=top_k)
+        pairs = self.lexical_index.search(query, top_k=len(self.index_data))
+        return [pair for pair in pairs if pair[0] in allowed][:top_k]
 
     def _candidate_pool(self, top_k: int) -> int:
         """How many results the reranker is given for a ``top_k`` search. Never fewer than ``top_k``."""
@@ -561,7 +679,8 @@ class RagSearchEngine:
             return top_k
         return max(top_k * RERANK_CANDIDATE_MULTIPLIER, RERANK_MIN_CANDIDATES)
 
-    def search(self, query: str, top_k: int = 5, mode: Optional[str] = None) -> List[Dict]:
+    def search(self, query: str, top_k: int = 5, mode: Optional[str] = None,
+               source: Optional[str] = None) -> List[Dict]:
         """
         Searches the index for the top-k most relevant results for a given query.
 
@@ -573,6 +692,10 @@ class RagSearchEngine:
                 an embedding-free engine. On an embedding-free engine, "semantic" and "hybrid"
                 raise EmbeddingsNotConfiguredError, which says how to enable embeddings; they never
                 fall back to keyword silently.
+            source (str): Only search this file: a source path as reported in citations
+                (relative to the folder for a folder index), or a glob such as
+                ``"contracts/*.pdf"``. None (default) searches every file. An unknown
+                source raises ValueError listing the files in the index (ADR-0016).
 
         Modes:
             - "semantic": nearest embeddings (one embedding request). Best for questions about meaning.
@@ -606,6 +729,8 @@ class RagSearchEngine:
             mode = validate_search_mode(self.search_mode if mode is None else mode)
             if self.embedding_free and mode != "keyword":
                 raise EmbeddingsNotConfiguredError(embeddings_not_configured_message(mode))
+            # Checked before embedding, so an unknown source spends nothing.
+            allowed = self._source_record_ids(source)
             logging.info(f"Processing search query: '{query}' (mode: {mode})")
 
             similarities: Dict[int, float] = {}
@@ -614,18 +739,18 @@ class RagSearchEngine:
             # The reranker may be given more than top_k results; the first top_k of its answer are returned.
             pool = self._candidate_pool(top_k)
             if mode == "semantic":
-                dense = self._dense_candidates(query, pool)
+                dense = self._dense_candidates(query, pool) if allowed is None else self._dense_candidates(query, pool, allowed)
                 similarities = dict(dense)
                 ranked_ids = [record_id for record_id, _ in dense]
             elif mode == "keyword":
-                lexical = self._keyword_candidates(query, pool)
+                lexical = self._keyword_candidates(query, pool) if allowed is None else self._keyword_candidates(query, pool, allowed)
                 keyword_scores = dict(lexical)
                 ranked_ids = [record_id for record_id, _ in lexical]
             else:
                 depth = max(int(top_k) * HYBRID_CANDIDATE_MULTIPLIER, HYBRID_MIN_CANDIDATES, pool)
                 # Checked before embedding, so an engine without a keyword index spends nothing.
-                lexical = self._keyword_candidates(query, depth)
-                dense = self._dense_candidates(query, depth)
+                lexical = self._keyword_candidates(query, depth) if allowed is None else self._keyword_candidates(query, depth, allowed)
+                dense = self._dense_candidates(query, depth) if allowed is None else self._dense_candidates(query, depth, allowed)
                 similarities = dict(dense)
                 keyword_scores = dict(lexical)
                 # A keyword hit counts by how much of the query the record contains (#169). On equal

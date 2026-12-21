@@ -332,5 +332,5 @@ To run a query from your own code with the same protections, use `ragsearch.sql.
 - Exact identifiers and names are found in `keyword` and `hybrid` mode ([ADR-0013](./adr/ADR-0013-hybrid-search.md)), by whole words only: no stemming, prefix or fuzzy matching.
 - `grep` finds any exact substring or pattern, including part of an identifier or a quoted phrase, but it scans every record and does not rank by relevance. In a document it searches each passage on its own, so a phrase that runs from one passage into the next is not found.
 - Filters, counts and aggregates over table columns ("how many claims were denied") need the SQL tool described above (`include_sql=True`, tables only). Without it they are not reliable.
-- One engine covers one file.
+- One engine covers one file, or one folder of documents. For a folder, `describe_index` lists the files with their passage counts, and `search` and `grep` take an optional `source` (a file path as reported in results, or a glob such as `*.pdf`) to narrow to part of the folder; an unknown `source` is a structured error listing the files. Tables cannot join a folder index yet.
 - The toolkit works the same on a ChromaDB-backed engine (`setup(..., use_chromadb=True)`) as on the default FAISS backend.
