@@ -95,10 +95,34 @@ def build_server(toolkit, name: str = "ragsearch", instructions: Optional[str] =
         with lock:
             return toolkit.call(tool_name, arguments)
 
+    # Every toolkit tool only reads the index (query_table is read-only SQL, answer
+    # writes nothing), so say so: clients use the title and readOnlyHint to decide
+    # what needs user approval, and connector directories require both.
+    titles = {
+        "search": "Search the index",
+        "get_record": "Read a record",
+        "describe_index": "Describe the index",
+        "grep": "Find an exact string",
+        "answer": "Answer with citations",
+        "query_table": "Query the table (read-only SQL)",
+    }
+
+    def tool_title(spec_name: str) -> str:
+        base = spec_name[len(toolkit.name_prefix) :] if toolkit.name_prefix else spec_name
+        return titles.get(base, base.replace("_", " ").capitalize())
+
     async def on_list_tools(_context, _params):
         return types.ListToolsResult(
             tools=[
-                types.Tool(name=spec.name, description=spec.description, input_schema=spec.input_schema)
+                types.Tool(
+                    name=spec.name,
+                    title=tool_title(spec.name),
+                    description=spec.description,
+                    input_schema=spec.input_schema,
+                    annotations=types.ToolAnnotations(
+                        title=tool_title(spec.name), read_only_hint=True, destructive_hint=False
+                    ),
+                )
                 for spec in toolkit.specs
             ]
         )
@@ -127,8 +151,13 @@ def build_server(toolkit, name: str = "ragsearch", instructions: Optional[str] =
         if toolkit.has_tool(grep_tool):
             instructions += f" Use {grep_tool} to find an exact string such as an identifier or a phrase."
     return Server(
-        name, version=_package_version(), instructions=instructions,
-        on_list_tools=on_list_tools, on_call_tool=on_call_tool,
+        name,
+        version=_package_version(),
+        title="ragsearch",
+        website_url="https://github.com/mrutunjay-kinagi/ragsearch",
+        instructions=instructions,
+        on_list_tools=on_list_tools,
+        on_call_tool=on_call_tool,
     )
 
 

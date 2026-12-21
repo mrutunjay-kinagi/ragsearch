@@ -1,0 +1,41 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "description": "Search a file or folder of documents with citations, keyword and grep, no API key needed.",
+  "name": "io.github.mrutunjay-kinagi/ragsearch",
+  "packages": [
+    {
+      "identifier": "ragsearch",
+      "packageArguments": [
+        {
+          "description": "Absolute path to the file to index (CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text), or to a folder of documents indexed as one. Use an absolute path: the client starts the server in a working directory of its own choosing.",
+          "format": "filepath",
+          "isRequired": true,
+          "type": "positional",
+          "valueHint": "data_path"
+        }
+      ],
+      "registryBaseUrl": "https://pypi.org",
+      "registryType": "pypi",
+      "runtimeArguments": [
+        {
+          "description": "The PyPI package with its mcp extra, which holds the MCP SDK. The mcp extra alone is the no-API-key install: keyword and grep search over the path below, with no account and no model download. For Cohere embeddings instead, install ragsearch[mcp,cohere] and set COHERE_API_KEY; see the MCP server guide.",
+          "name": "--from",
+          "type": "named",
+          "value": "ragsearch[mcp]==0.4.0"
+        }
+      ],
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "version": "0.4.0"
+    }
+  ],
+  "repository": {
+    "source": "github",
+    "url": "https://github.com/mrutunjay-kinagi/ragsearch"
+  },
+  "title": "ragsearch",
+  "version": "0.4.0",
+  "websiteUrl": "https://github.com/mrutunjay-kinagi/ragsearch/blob/develop/docs/mcp-server.md"
+}
