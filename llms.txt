@@ -4,7 +4,7 @@
 
 Install with `pip install ragsearch`; the MCP server needs `pip install 'ragsearch[mcp]'`. Python 3.10 or newer. Embedding and LLM providers: Cohere (the default), OpenAI and OpenAI-compatible servers, Ollama, and local sentence-transformers for embeddings. `setup(path, llm_provider=None, ...)` builds a retrieval-only engine that needs no LLM key.
 
-The links below are the Markdown sources on the `master` branch, which matches the latest release. Things to know before writing code against ragsearch: one engine covers one file; `search()` is semantic by default, with `keyword` and `hybrid` modes for exact words; filters and aggregates over table columns need the opt-in SQL tool (`as_tools(include_sql=True)`); ChromaDB mode cannot search yet, so use the default FAISS backend.
+The links below are the Markdown sources on the `master` branch, which matches the latest release. Things to know before writing code against ragsearch: one engine covers one file; `search()` is semantic by default, with `keyword` and `hybrid` modes for exact words; filters and aggregates over table columns need the opt-in SQL tool (`as_tools(include_sql=True)`); ChromaDB mode is deprecated and will be removed in 0.4.0, so use the default FAISS backend.
 
 ## Docs
 
@@ -13,7 +13,8 @@ The links below are the Markdown sources on the `master` branch, which matches t
 - [Using ragsearch as an agent tool](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/agent-tools.md): `engine.as_tools()`: tool definitions for the Anthropic and OpenAI APIs, complete tool loops, token budgets, usage tracking and the error format
 - [Serving an index over MCP](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/mcp-server.md): The `ragsearch-mcp` command, its options, and configuration for Claude Code, Claude Desktop and other MCP clients
 - [Troubleshooting](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/troubleshooting.md): Empty results, setup and API-key errors, embedding-cache warnings, slow indexing, and the list of known limitations
-- [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, feature list, provider configuration, the built-in web UI and the evaluation command line
+- [Advanced usage](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/advanced-usage.md): Basic usage in full, diagnostics and incremental indexing, retrieval tuning, evaluation, the web interface, provider configuration and the deprecated ChromaDB backend
+- [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, installation, the no-API-key first run with local embeddings, and links to every guide
 
 ## Evaluation
 

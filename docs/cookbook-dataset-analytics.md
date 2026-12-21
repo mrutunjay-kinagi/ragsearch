@@ -177,7 +177,7 @@ Read the numbers with their limits in mind:
 - **Hybrid combined both here, and that is not guaranteed.** It kept semantic search's paraphrase hits and keyword search's exact-value hits: on the three exact-value questions hybrid and keyword find the right ticket first, and semantic does not. On public benchmarks where keyword search is the stronger side, hybrid scores a little below the simpler fusion it replaced; [ADR-0013](./adr/ADR-0013-hybrid-search.md#amendment-the-fusion-after-030) has the numbers.
 - **Ten cases is a small set.** One question changes a hit rate by 0.1.
 
-So measure with your own questions before you choose a mode. Pass `RetrievalThresholds(min_hit_rate=...)` to turn the measurement into a pass or fail for CI; see [Retrieval evaluation](https://github.com/mrutunjay-kinagi/ragsearch#evaluation) in the README. An agent does not have to choose once: the `search` tool takes a `mode` per call, and its description tells the model when to use each.
+So measure with your own questions before you choose a mode. Pass `RetrievalThresholds(min_hit_rate=...)` to turn the measurement into a pass or fail for CI; see [Retrieval evaluation](./advanced-usage.md#evaluation) in the advanced usage guide. An agent does not have to choose once: the `search` tool takes a `mode` per call, and its description tells the model when to use each.
 
 ## 7. A cited answer
 
