@@ -99,7 +99,8 @@ class RagSearchEngine:
                  max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS,
                  text_columns: Optional[List[str]] = None,
                  search_mode: str = "semantic",
-                 candidate_k: Optional[int] = None):
+                 candidate_k: Optional[int] = None,
+                 whole_document_context: bool = True):
         """
         Initializes the RAG Search Engine with data, an LLM client, and a vector database.
 
@@ -117,7 +118,13 @@ class RagSearchEngine:
                 metadata, source path and parser name stay out of the indexed text (#119).
             search_mode (str): What search() and answer() do when no mode is passed: "semantic"
                 (default, embeddings only), "keyword" (BM25 only, no embedding request) or "hybrid"
-                (both, fused by reciprocal rank). See search().
+                (both, fused; see search()).
+            candidate_k (int): How many results the reranker is given per search (#116).
+                Default: top_k without a reranker, max(4 * top_k, 20) with one.
+            whole_document_context (bool): When True (default), answer() sends the whole source
+                document for a chunked result when it fits the remaining context budget, instead
+                of the matched chunk only (#120). When it does not fit, the chunk is sent as
+                before. answer(whole_document_context=...) overrides this per call.
         """
         logging.info("Initializing RAG Search Engine...")
         self.data = data
@@ -137,6 +144,9 @@ class RagSearchEngine:
             raise ValueError("candidate_k must be a positive integer when provided")
         self.candidate_k = candidate_k
         self.search_mode = validate_search_mode(search_mode)
+        if not isinstance(whole_document_context, bool):
+            raise ValueError("whole_document_context must be a bool")
+        self.whole_document_context = whole_document_context
         # BM25 index over index_data["combined_text"]; built below when a backend indexes the data.
         self.lexical_index: Optional[BM25Index] = None
         if vector_db is None and self.search_mode != "semantic":
@@ -668,66 +678,144 @@ class RagSearchEngine:
         return ""
 
     @staticmethod
-    def _build_answer_context(results: List[Dict]) -> str:
-        """Build a numbered retrieval context block for answer generation."""
+    def _whole_document_text(metadata: Dict) -> str:
+        """Return the whole source document behind a chunked result, or "".
+
+        Only chunked document rows qualify: they carry ``chunk_index``, the chunk in
+        ``combined_text`` and the full document in ``text``. The chunk must appear in the
+        document (whitespace aside), which keeps a chunked table row, whose combined text
+        joins several columns, from being mistaken for a document.
+        """
+        if "chunk_index" not in metadata:
+            return ""
+        whole = RagSearchEngine._normalize_optional_text(metadata.get("text"))
+        chunk = RagSearchEngine._normalize_optional_text(metadata.get("combined_text"))
+        if not whole or not chunk or len(whole) <= len(chunk):
+            return ""
+        if " ".join(chunk.split()) not in " ".join(whole.split()):
+            return ""
+        return whole
+
+    @staticmethod
+    def _whole_document_key(result: Dict, whole_text: str) -> tuple:
+        """Identity of a result's source document, so its chunks expand only once."""
+        metadata = result.get("metadata", {})
+        citation = result.get("citation", {})
+        return (
+            str(citation.get("source_path", "")),
+            str(metadata.get("source_record_id", "")),
+            hashlib.sha256(whole_text.encode("utf-8")).hexdigest(),
+        )
+
+    @staticmethod
+    def _answer_context_block(result: Dict, position: int, text: str = None,
+                              whole_document: bool = False) -> str:
+        citation = result.get("citation", {})
+        metadata = result.get("metadata", {})
+        excerpt = text if text is not None else (
+            RagSearchEngine._result_text(metadata) or citation.get("excerpt") or ""
+        )
+        # Semantic results (and results of custom engines without score fields) keep the
+        # 'similarity' line; a keyword-only hit has no similarity, so it shows its BM25 score.
+        if "similarity" in result or "keyword_score" not in result:
+            score_line = f"similarity: {result.get('similarity', 0.0):.4f}"
+        else:
+            score_line = f"keyword_score: {result['keyword_score']:.4f}"
+        lines = [
+            f"[{position}] source_path: {citation.get('source_path', '')}",
+            f"parser_name: {citation.get('parser_name', '')}",
+            score_line,
+        ]
+        if whole_document:
+            lines.append("scope: full document")
+        lines.append(f"excerpt: {excerpt}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _build_answer_context(results: List[Dict], whole_document_context: bool = False) -> str:
+        """Build a numbered retrieval context block for answer generation.
+
+        With ``whole_document_context``, a chunked result whose whole document is known is
+        shown as that document, once per source document. The default keeps the historical
+        chunk-only block for direct callers; answer() passes its resolved setting.
+        """
         if not results:
             return ""
-
         blocks = []
-        for position, result in enumerate(results, start=1):
-            citation = result.get("citation", {})
-            metadata = result.get("metadata", {})
-            excerpt = RagSearchEngine._result_text(metadata) or citation.get("excerpt") or ""
-            source_path = citation.get("source_path", "")
-            parser_name = citation.get("parser_name", "")
-            # Semantic results (and results of custom engines without score fields) keep the
-            # 'similarity' line; a keyword-only hit has no similarity, so it shows its BM25 score.
-            if "similarity" in result or "keyword_score" not in result:
-                score_line = f"similarity: {result.get('similarity', 0.0):.4f}"
-            else:
-                score_line = f"keyword_score: {result['keyword_score']:.4f}"
-
-            blocks.append(
-                "\n".join(
-                    [
-                        f"[{position}] source_path: {source_path}",
-                        f"parser_name: {parser_name}",
-                        score_line,
-                        f"excerpt: {excerpt}",
-                    ]
-                )
+        seen_documents = set()
+        for result in results:
+            whole_text = (
+                RagSearchEngine._whole_document_text(result.get("metadata", {}))
+                if whole_document_context else ""
             )
-
+            if whole_text:
+                key = RagSearchEngine._whole_document_key(result, whole_text)
+                if key in seen_documents:
+                    continue
+                seen_documents.add(key)
+                blocks.append(RagSearchEngine._answer_context_block(
+                    result, len(blocks) + 1, text=whole_text, whole_document=True))
+            else:
+                blocks.append(RagSearchEngine._answer_context_block(result, len(blocks) + 1))
         return "\n\n".join(blocks)
 
     @staticmethod
-    def _assemble_budgeted_context(results: List[Dict], max_context_tokens: Optional[int]) -> tuple:
+    def _assemble_budgeted_context(results: List[Dict], max_context_tokens: Optional[int],
+                                   whole_document_context: bool = True) -> tuple:
         """Build the numbered sources block within a token budget.
 
-        Sources are added in score order until the next one would exceed the budget. If even the
-        first source does not fit, a prefix of its text is used so the model still gets context.
-        Returns ``(context, sources_used, truncated)``.
+        Sources are added in score order until the next one would exceed the budget. With
+        ``whole_document_context``, a chunked source is first tried as its whole document
+        (#120): if that fits the remaining budget it is sent, once per source document, and
+        later chunks of the same document add nothing. If the whole document does not fit,
+        the matched chunk is tried instead, so a long document behaves exactly as before.
+        If even the first chunk does not fit, a prefix of it is used so the model still gets
+        context. Returns ``(context, citations, truncated, whole_documents)`` where citations
+        are the sources actually sent, in block order.
         """
-        if max_context_tokens is None:
-            return RagSearchEngine._build_answer_context(results), len(results), False
-
-        max_chars = int(max_context_tokens * CHARS_PER_TOKEN)
+        max_chars = None if max_context_tokens is None else int(max_context_tokens * CHARS_PER_TOKEN)
         context = ""
-        used = 0
+        citations = []
+        seen_documents = set()
+        whole_documents = 0
+        truncated = False
         for result in results:
-            block = RagSearchEngine._build_answer_context([result]).replace("[1]", f"[{used + 1}]", 1)
-            candidate = f"{context}\n\n{block}" if context else block
-            if len(candidate) <= max_chars:
-                context, used = candidate, used + 1
+            whole_text = (
+                RagSearchEngine._whole_document_text(result.get("metadata", {}))
+                if whole_document_context else ""
+            )
+            whole_key = RagSearchEngine._whole_document_key(result, whole_text) if whole_text else None
+            if whole_key is not None and whole_key in seen_documents:
                 continue
-            if used == 0:
+            position = len(citations) + 1
+            candidates = []
+            if whole_text:
+                candidates.append((RagSearchEngine._answer_context_block(
+                    result, position, text=whole_text, whole_document=True), True))
+            candidates.append((RagSearchEngine._answer_context_block(result, position), False))
+            placed = False
+            for block, is_whole in candidates:
+                candidate = f"{context}\n\n{block}" if context else block
+                if max_chars is None or len(candidate) <= max_chars:
+                    context = candidate
+                    citations.append(result.get("citation", {}))
+                    if is_whole:
+                        seen_documents.add(whole_key)
+                        whole_documents += 1
+                    placed = True
+                    break
+            if placed:
+                continue
+            if not citations:
+                # First source alone is too big: send a truncated prefix of its chunk.
                 marker = " [truncated]"
+                block = candidates[-1][0]
                 context = block[: max(0, max_chars - len(marker))] + marker
                 context = context[:max_chars]
-                used = 1
+                citations.append(result.get("citation", {}))
+            truncated = True
             break
-        truncated = used < len(results) or (used == 1 and context.endswith("[truncated]"))
-        return context, used, truncated
+        return context, citations, truncated, whole_documents
 
     @staticmethod
     def _build_answer_prompt(query: str, results: List[Dict], context: Optional[str] = None) -> str:
@@ -749,13 +837,21 @@ class RagSearchEngine:
             ]
         )
 
-    def answer(self, query: str, top_k: int = 5, max_context_tokens: Optional[int] = None) -> Dict[str, Any]:
+    def answer(self, query: str, top_k: int = 5, max_context_tokens: Optional[int] = None,
+               whole_document_context: Optional[bool] = None) -> Dict[str, Any]:
         """Generate a grounded answer with preserved retrieval citations.
 
         The numbered sources sent to the LLM are capped at ``max_context_tokens`` estimated tokens
         (default: the engine's ``max_context_tokens``; ``None`` on the engine means no cap). Sources
         are added in score order; ``context_truncated`` reports whether any were left out or cut,
         and ``citations`` lists only the sources the LLM actually received.
+
+        ``whole_document_context`` (default: the engine's setting, itself True unless changed)
+        sends the whole source document for a chunked result when it fits the remaining budget,
+        once per document, instead of the matched chunk only (#120). A document that does not
+        fit falls back to its matched chunk. ``context_whole_documents`` in the result counts
+        how many sources were expanded, and ``context_sources`` counts the blocks sent, which
+        can be fewer than the results when several chunks share one expanded document.
 
         Retrieval uses the engine's ``search_mode`` (see ``search()``).
         """
@@ -771,7 +867,13 @@ class RagSearchEngine:
         budget = self.max_context_tokens if max_context_tokens is None else max_context_tokens
         if budget is not None and budget <= 0:
             raise ValueError("max_context_tokens must be > 0 when provided")
-        context, sources_used, truncated = self._assemble_budgeted_context(results, budget)
+        whole = self.whole_document_context if whole_document_context is None else whole_document_context
+        if not isinstance(whole, bool):
+            raise ValueError("whole_document_context must be a bool")
+        context, citations, truncated, whole_documents = self._assemble_budgeted_context(
+            results, budget, whole_document_context=whole
+        )
+        sources_used = len(citations)
         prompt = self._build_answer_prompt(query, results, context=context)
         answer_text = self.llm_client.generate(prompt)
         latency_ms = round((perf_counter() - generation_started) * 1000.0, 3)
@@ -785,6 +887,7 @@ class RagSearchEngine:
                 "results_count": int(len(results)),
                 "citations_count": int(sources_used),
                 "context_truncated": bool(truncated),
+                "context_whole_documents": int(whole_documents),
                 "latency_ms": latency_ms,
             },
         )
@@ -793,10 +896,12 @@ class RagSearchEngine:
             "question": query,
             "answer": answer_text,
             "results": results,
-            "citations": [result.get("citation", {}) for result in results[:sources_used]],
+            "citations": citations,
             "context": context,
             "context_sources": int(sources_used),
             "context_truncated": bool(truncated),
+            "context_whole_documents": int(whole_documents),
+            "whole_document_context": bool(whole),
             "context_tokens_estimate": estimate_tokens(context),
         }
 
