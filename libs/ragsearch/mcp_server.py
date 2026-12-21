@@ -1,8 +1,11 @@
 """
 MCP server: serve a ragsearch index to MCP clients over stdio (#145).
 
-    pip install 'ragsearch[mcp]'
+    pip install 'ragsearch[mcp,cohere]'
     COHERE_API_KEY=... ragsearch-mcp ./claims.csv
+
+The cohere extra is for the default Cohere embedding provider, whose SDK is not
+in the base install; with another embedding provider, 'ragsearch[mcp]' is enough.
 
 The server exposes the tools of ``ragsearch.tools.RagSearchToolkit`` (search, get_record,
 describe_index, grep, and answer when an LLM is configured). Tool schemas, the per-call token cap and the

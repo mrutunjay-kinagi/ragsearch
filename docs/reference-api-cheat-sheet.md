@@ -38,8 +38,8 @@ setup(
 |-----------|------|---------|-------|
 | `data_path` | Path | required | Structured (CSV/JSON/Parquet) or supported unstructured file path |
 | `llm_api_key` | str | None | LLM provider API key. Required for `cohere` and `openai`; not needed for `ollama` or when `llm_provider` is `None` |
-| `embedding_provider` | str | "cohere" | Options: "cohere", "sentence_transformers", "openai", "ollama" |
-| `llm_provider` | str or None | "cohere" | Options: "cohere", "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
+| `embedding_provider` | str | "cohere" | Options: "cohere" (needs `pip install 'ragsearch[cohere]'`), "sentence_transformers", "openai", "ollama" |
+| `llm_provider` | str or None | "cohere" | Options: "cohere" (needs `pip install 'ragsearch[cohere]'`), "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
 | `use_chromadb` | bool | False | Use ChromaDB instead of FAISS; needs `pip install 'ragsearch[chromadb]'`. The file is indexed into the named collection and `search()`/`answer()` work as with FAISS |
 | `chromadb_sqlite_path` | str | None | ChromaDB persistence directory (required when `use_chromadb=True`) |
 | `chromadb_collection_name` | str | None | ChromaDB collection name (required when `use_chromadb=True`). The collection is replaced with a fresh index of `data_path` on every `setup()` call |

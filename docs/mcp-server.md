@@ -5,10 +5,15 @@
 ## Install
 
 ```bash
-pip install 'ragsearch[mcp]'
+pip install 'ragsearch[mcp,cohere]'
 ```
 
-The extra installs version 2 of the `mcp` package.
+The `mcp` extra installs version 2 of the `mcp` package. The `cohere` extra is
+there because Cohere is the default embedding provider and its SDK is not part
+of the base install. If you use another embedding provider (local
+sentence-transformers, Ollama or OpenAI), `pip install 'ragsearch[mcp]'` plus
+that provider's package is enough; without the Cohere extra, a default run
+exits with an error naming the install command.
 
 ## Run
 
@@ -34,7 +39,7 @@ Results, the per-call token cap and the error objects are described in the [agen
 With a local embedding model nothing leaves the machine:
 
 ```bash
-pip install sentence-transformers
+pip install 'ragsearch[mcp]' sentence-transformers
 ragsearch-mcp /data/handbook.pdf --embedding-provider sentence_transformers
 ```
 
@@ -73,7 +78,7 @@ To serve several files, add one server entry per file, each with its own `--name
 |--------|---------|---------|
 | `data_path` | | File to index: CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text |
 | `--engine-factory module.function` | | Instead of `data_path`: a function that returns a ready engine |
-| `--embedding-provider` | `cohere` | `cohere`, `openai`, `ollama` or `sentence_transformers` |
+| `--embedding-provider` | `cohere` | `cohere` (needs `pip install 'ragsearch[cohere]'`), `openai`, `ollama` or `sentence_transformers` |
 | `--embedding-model` | provider default | Embedding model name |
 | `--embedding-base-url` | | OpenAI-compatible or Ollama server URL |
 | `--embedding-api-key-env` | see below | Environment variable holding the embedding key |
@@ -103,7 +108,7 @@ Keys are read from environment variables only, so they do not appear in process 
 For a CSV, JSON or Parquet file, `--sql` adds `query_table(sql)`, which runs one read-only SQL query over the table so the agent can filter, count, sort and aggregate exactly:
 
 ```bash
-pip install 'ragsearch[mcp,sql]'
+pip install 'ragsearch[mcp,sql,cohere]'
 COHERE_API_KEY=... ragsearch-mcp /data/claims.csv --sql
 ```
 

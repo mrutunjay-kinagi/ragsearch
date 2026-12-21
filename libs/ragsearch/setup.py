@@ -7,6 +7,11 @@ Example usage (FAISS, default):
     from ragsearch import setup
     engine = setup(data_path, llm_api_key)
 
+The default embedding and LLM provider is Cohere, whose SDK is an optional
+extra: pip install 'ragsearch[cohere]'. Without it, a default setup() call
+raises MissingOptionalDependencyError naming that command; the other
+providers (openai, ollama, sentence_transformers embeddings) do not need it.
+
 Example usage (ChromaDB):
     engine = setup(
         data_path,
@@ -29,10 +34,8 @@ from time import perf_counter
 from typing import Optional
 import pandas as pd
 from .lexical import validate_search_mode
-try:
-    from cohere import Client as CohereClient
-except ImportError:
-    CohereClient = None  # type: ignore[assignment,misc]
+from ._optional import import_cohere_client
+
 from .errors import (
     EmbeddingProbeError,
     ModelNotFoundError,
@@ -48,6 +51,12 @@ from .chunking import ChunkingStrategy, default_unstructured_chunking_strategy
 from .reranking import Reranker
 from .vector_db import ChromaVectorDB, VectorDB, import_chromadb
 from .engine import DEFAULT_MAX_CONTEXT_TOKENS, RagSearchEngine
+
+# Injection point for tests and the offline packaging check, which replace this
+# with a fake client class. None (the normal case) means: import the real Cohere
+# SDK lazily, only when a Cohere provider is actually selected, so importing
+# ragsearch never needs the optional 'cohere' extra.
+CohereClient = None
 
 
 # File types loaded directly via pandas (no parser dispatch needed)
@@ -288,13 +297,15 @@ def setup(data_path: Path,
         candidate_k (Optional[int]): How many results the reranker is given per search. Default: ``top_k``
             without a reranker, ``max(4 * top_k, 20)`` with one. Never fewer than ``top_k``.
         observability_max_events (Optional[int]): Maximum in-memory observability events retained by engine.
-        embedding_provider (str): Embedding provider identifier (default: "cohere").
+        embedding_provider (str): Embedding provider identifier (default: "cohere", which needs
+            the optional extra: pip install 'ragsearch[cohere]').
         embedding_model_name (str): Optional provider-specific model name.
         embedding_api_key (str): Optional API key for the embedding provider. Defaults to llm_api_key only
             when embedding_provider and llm_provider are the same; required when they differ, unless the
             embedding provider needs no key (ollama, sentence_transformers).
         embedding_base_url (str): Optional base URL for provider endpoints (for OpenAI-compatible or Ollama hosts).
-        llm_provider (str): LLM provider identifier (default: "cohere"). Pass None (or "none") for a
+        llm_provider (str): LLM provider identifier (default: "cohere", which needs the optional
+            extra: pip install 'ragsearch[cohere]'). Pass None (or "none") for a
             retrieval-only engine with no LLM: search() works, and answer() raises
             LLMNotConfiguredError. No LLM key is needed then; the embedding provider's key, if it
             needs one, goes in embedding_api_key.
@@ -320,6 +331,9 @@ def setup(data_path: Path,
         ValueError: If CSV/JSON/Parquet file format is invalid (structured path only), if llm_api_key
             is missing for a provider that needs it, or if the embedding provider needs a key and
             embedding_api_key is missing (providers differ, or there is no LLM).
+        MissingOptionalDependencyError: If a selected provider or backend needs an optional
+            extra that is not installed (Cohere: pip install 'ragsearch[cohere]'; ChromaDB:
+            pip install 'ragsearch[chromadb]'). The message names the exact command.
         EmbeddingProbeError: If the embedding dimension cannot be determined from a probe embedding.
         RagSearchError: If unstructured parser fails (UnsupportedFileTypeError, ParsingError, etc.).
         RuntimeError: For other data loading, Cohere client, or vector database errors.
@@ -411,10 +425,11 @@ def setup(data_path: Path,
 
     def cohere_client_for(api_key):
         if api_key not in cohere_clients:
-            if CohereClient is None:
-                raise RuntimeError("Cohere SDK is not installed. Install package 'cohere'.")
+            # Raises MissingOptionalDependencyError (naming pip install 'ragsearch[cohere]')
+            # when the extra is absent; that must not be wrapped as a generic RuntimeError.
+            client_class = CohereClient if CohereClient is not None else import_cohere_client()
             try:
-                cohere_clients[api_key] = CohereClient(api_key=api_key)
+                cohere_clients[api_key] = client_class(api_key=api_key)
             except Exception as e:
                 raise RuntimeError(f"Failed to initialize Cohere client: {e}") from e
         return cohere_clients[api_key]

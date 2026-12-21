@@ -103,7 +103,7 @@ pip install /path/to/ragsearch
 **Solution:**
 ```bash
 # Check that required packages are installed:
-pip install cohere           # For Cohere
+pip install 'ragsearch[cohere]'  # For Cohere (the default provider; its SDK is an extra)
 pip install openai           # For OpenAI
 pip install sentence-transformers  # For local embeddings
 pip install ollama           # For Ollama
@@ -148,6 +148,15 @@ engine = setup(
     embedding_api_key="your-cohere-key",  # Cohere is the default embedding provider
 )
 ```
+
+### `MissingOptionalDependencyError: The Cohere provider needs the optional 'cohere' extra`
+
+Cohere is still the default embedding and LLM provider, but its SDK is no
+longer part of the base install. Install it with
+`pip install 'ragsearch[cohere]'`, or pass another provider
+(`embedding_provider` / `llm_provider`: `openai`, `ollama`, or
+`sentence_transformers` for embeddings). The same shape of error for
+`engine.run()` means the web extra is missing: `pip install 'ragsearch[web]'`.
 
 ### `MissingOptionalDependencyError: ChromaDB mode needs the optional 'chromadb' extra`
 

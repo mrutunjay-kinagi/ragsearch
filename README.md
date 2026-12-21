@@ -26,13 +26,18 @@ Requires Python 3.10 or newer.
 pip install ragsearch
 ```
 
-That installs everything the default path needs, including the document
-parsers for PDF (pypdf), DOCX (python-docx) and HTML (beautifulsoup4).
-Node.js is not needed. Optional extras:
+That installs the core library: FAISS, pandas and the document parsers for
+PDF (pypdf), DOCX (python-docx) and HTML (beautifulsoup4). It does not install
+any provider SDK or the web server, so it stays as small as the core allows.
+Node.js is not needed. The default embedding and LLM provider is Cohere, whose
+SDK is an extra (first row below); the no-API-key path further down needs no
+extra at all. Optional extras:
 
 | Extra | Install | Adds |
 |---|---|---|
-| MCP server | `pip install 'ragsearch[mcp]'` | The `ragsearch-mcp` command |
+| Cohere provider | `pip install 'ragsearch[cohere]'` | The Cohere SDK. Needed for the default providers: a plain `setup(path, key)` call uses Cohere for embeddings and chat, and without this extra it raises an error naming this command |
+| Web interface | `pip install 'ragsearch[web]'` | Flask, for `engine.run()`: the browser search interface and HTTP API |
+| MCP server | `pip install 'ragsearch[mcp]'` | The `ragsearch-mcp` command. With the default Cohere embeddings, install `pip install 'ragsearch[mcp,cohere]'` |
 | SQL tool | `pip install 'ragsearch[sql]'` | Read-only SQL over tables (DuckDB) |
 | ChromaDB | `pip install 'ragsearch[chromadb]'` | Persistent on-disk index instead of in-memory FAISS. `setup()` replaces the named collection with a fresh index of your file on every call. Kept out of the base install partly because current chromadb releases carry unpatched upstream server advisories; ragsearch uses only the embedded client. |
 
@@ -114,7 +119,8 @@ download instead: `pip install ragsearch ollama`, pull an embedding model
 
 ## With a provider key
 
-The default providers are Cohere for embeddings and chat. With a
+The default providers are Cohere for embeddings and chat, and the Cohere SDK
+is an extra: `pip install 'ragsearch[cohere]'`. With a
 [Cohere API key](https://dashboard.cohere.com/api-keys) in `COHERE_API_KEY`,
 the [quickstart](./docs/quickstart.md) builds an engine over a small
 insurance-claims file and gets a cited answer in a few minutes:
@@ -138,7 +144,7 @@ For MCP clients, the same tools are one command (add
 `--embedding-provider sentence_transformers` for the no-key path):
 
 ```bash
-pip install 'ragsearch[mcp]'
+pip install 'ragsearch[mcp,cohere]'
 COHERE_API_KEY=... ragsearch-mcp /data/claims.csv
 ```
 

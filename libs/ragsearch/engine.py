@@ -25,7 +25,7 @@ from .utils import (extract_textual_columns,
                     search_vector_db,
                     log_data_summary)
 from .vector_backends import VectorBackend
-from flask import Flask, request, jsonify, render_template
+from ._optional import import_flask
 import threading
 from pathlib import Path
 
@@ -927,9 +927,13 @@ class RagSearchEngine:
             port: TCP port (default 8080).
 
         This uses Flask's development server, which is meant for local use, not production.
+        Flask is an optional extra: pip install 'ragsearch[web]'. Without it, run() raises
+        MissingOptionalDependencyError naming that command; nothing else in ragsearch needs it.
         """
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise ValueError(f"port must be an integer between 1 and 65535, got {port!r}")
+        # Imported here, not at module level, so importing ragsearch never needs Flask.
+        Flask, jsonify, render_template, request = import_flask()
         if not _is_loopback_host(host):
             logging.warning(
                 "Serving on %s:%s with no authentication: anyone who can reach this port can spend "

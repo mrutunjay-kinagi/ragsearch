@@ -27,9 +27,16 @@ export COHERE_API_KEY="your-cohere-api-key"
 
 ## Step 1: Install ragsearch
 
+This quickstart uses the default Cohere providers, and the Cohere SDK is an
+optional extra, so install it with ragsearch:
+
 ```bash
-pip install ragsearch
+pip install 'ragsearch[cohere]'
 ```
+
+A plain `pip install ragsearch` gives you the core library without any
+provider SDK; a default `setup()` call then raises
+`MissingOptionalDependencyError` naming the command above.
 
 ## Step 2: Run the quickstart script
 
@@ -106,11 +113,14 @@ The first run also creates an `embeddings/` folder: a cache that lets later runs
 
 ## Troubleshooting
 
+**`MissingOptionalDependencyError: The Cohere provider needs the optional 'cohere' extra`**
+- The Cohere SDK is not installed. Run `pip install 'ragsearch[cohere]'` (Step 1).
+
 **`KeyError: 'COHERE_API_KEY'`**
 - Export your key first: `export COHERE_API_KEY="your-cohere-api-key"`.
 
 **`TypeError: 'module' object is not callable`**
-- You have ragsearch 0.1.x. Upgrade: `pip install --upgrade ragsearch` (this quickstart needs 0.2.0 or newer).
+- You have ragsearch 0.1.x. Upgrade: `pip install --upgrade 'ragsearch[cohere]'` (this quickstart needs 0.2.0 or newer, and the Cohere extra).
 
 **`ModelNotFoundError`**
 - The configured model name is unknown to your provider or has been retired. The message says which parameter to change; see [troubleshooting](./troubleshooting.md).
