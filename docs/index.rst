@@ -22,6 +22,7 @@ Coding agents should start from `llms.txt <llms.txt>`_.
 
    agent-tools
    mcp-server
+   comparison
    agent-evaluation
    advanced-usage
    troubleshooting

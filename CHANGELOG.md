@@ -27,6 +27,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   guide now leads with the no-key install, shows the uvx form and a Cursor
   configuration, and the README MCP snippet shows the no-key and with-key
   installs separately.
+- **Examples and a comparison page.** `examples/` has three runnable examples that work offline
+  with no API key: cited search over a folder of documents (embedding-free), `engine.as_tools()`
+  over a CSV driven by a scripted fake model, and MCP client configuration for Claude Code and
+  Claude Desktop with verification steps. Each is smoke-tested as a subprocess with provider keys
+  removed from the environment. `docs/comparison.md` compares ragsearch with LangChain,
+  LlamaIndex and vector databases, including when to use those instead and ragsearch's honest
+  limits; it is in the docs site navigation, the docs index, the README and `llms.txt`.
+  `ROADMAP.md` is rewritten for the current state: 0.3.0 shipped, the unreleased 0.4.0 contents
+  (folder index, embedding-free setup, slim base extras, whole-document context, ChromaDB,
+  measured hybrid ranking), 0.5.0 as the MCP front door, 0.6.0 as teams and connectors, and an
+  honest not-planned section. The library stays MIT and local-first; a hosted endpoint is a
+  possible separate service, not a promise, and nothing has a date.
+
 - **The documentation site is deploy-ready** (#111). The Sphinx site now has a
   curated API page generated from docstrings (`setup()`, `RagSearchEngine`,
   errors) in the navigation, a landing page grouped as Getting started,
