@@ -1,34 +1,42 @@
-Welcome to ragsearch's Documentation!
-=====================================
+ragsearch
+=========
 
-ragsearch is a Python library for Retrieval-Augmented Generation over structured and
-unstructured data, with citations on every result and a built-in evaluation harness.
-Start with the :doc:`quickstart`; the project overview lives in the
+Search tools for LLM agents over your own CSVs and documents: agent toolkit,
+MCP server, cited RAG answers, built-in evaluation.
+
+Install with ``pip install ragsearch``, then start with the :doc:`quickstart`.
+The project overview, including a no-API-key first run, lives in the
 `README on GitHub <https://github.com/mrutunjay-kinagi/ragsearch#readme>`_.
+Coding agents should start from `llms.txt <llms.txt>`_.
 
 .. toctree::
    :maxdepth: 2
-   :caption: Getting Started:
+   :caption: Getting started
 
    quickstart
+   cookbook-dataset-analytics
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Guides
+
    agent-tools
    mcp-server
    agent-evaluation
-   cookbook-dataset-analytics
-   INDEX
+   advanced-usage
+   troubleshooting
 
 .. toctree::
    :maxdepth: 2
-   :caption: Reference:
+   :caption: Reference
 
    reference-api-cheat-sheet
-   advanced-usage
-   troubleshooting
+   api
    benchmark-interpretation
 
 .. toctree::
    :maxdepth: 1
-   :caption: Architecture Decisions:
+   :caption: Architecture decisions
 
    adr/README
    adr/ADR-0002-document-parsing-pipeline
@@ -46,9 +54,9 @@ Start with the :doc:`quickstart`; the project overview lives in the
    adr/ADR-0014-agent-evaluation
    adr/ADR-0015-remove-chromadb-mode
 
-
 Indices and tables
 ==================
 
 * :ref:`genindex`
 * :ref:`modindex`
+* :ref:`search`

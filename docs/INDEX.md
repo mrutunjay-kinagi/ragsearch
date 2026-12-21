@@ -1,6 +1,12 @@
-# RAGSearch Documentation
+---
+orphan: true
+---
 
-Complete guide to retrieval-augmented generation with ragsearch.
+# ragsearch documentation
+
+The map of this folder, for browsing on GitHub. The same pages are built into
+the documentation site (Sphinx, see `conf.py` and `index.rst`); this file is
+kept out of the site navigation because the site has its own.
 
 ## Quick Start
 
@@ -20,6 +26,7 @@ Complete guide to retrieval-augmented generation with ragsearch.
 | [Serving an index over MCP](./mcp-server.md) | The `ragsearch-mcp` command and client configuration | Users of MCP clients |
 | [Evaluating an agent that uses ragsearch](./agent-evaluation.md) | Agent tasks, spending limits, the report, and generating cases with an LLM | Agent builders, QA |
 | [API Reference & Cheat Sheet](./reference-api-cheat-sheet.md) | Complete API contract and schemas | Developers |
+| [API reference (generated)](./api.rst) | `setup()` and `RagSearchEngine` signatures from the docstrings, built into the site | Developers |
 | [Advanced Usage](./advanced-usage.md) | Diagnostics, retrieval tuning, evaluation, web interface, providers and backends | Developers |
 
 ### Troubleshooting & Quality
@@ -66,6 +73,9 @@ docs/
 ├── mcp-server.md                         # The ragsearch-mcp command
 ├── agent-evaluation.md                   # Agent evaluation and generated cases
 ├── reference-api-cheat-sheet.md          # API contracts + examples
+├── api.rst                               # Generated API reference (site only)
+├── index.rst                             # Site landing page and navigation
+├── conf.py                               # Sphinx configuration
 ├── advanced-usage.md                     # Diagnostics, tuning, evaluation, web UI, providers
 ├── troubleshooting.md                    # Common issues & solutions
 ├── benchmark-interpretation.md           # Metrics & test results
@@ -85,7 +95,7 @@ docs/
 │   ├── ADR-0013-hybrid-search.md
 │   ├── ADR-0014-agent-evaluation.md
 │   └── ADR-0015-remove-chromadb-mode.md
-└── _build/                               # Generated Sphinx docs (HTML)
+└── build/                                # Generated Sphinx docs (HTML, not committed)
 ```
 
 ---

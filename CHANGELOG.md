@@ -10,6 +10,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **The documentation site is deploy-ready** (#111). The Sphinx site now has a
+  curated API page generated from docstrings (`setup()`, `RagSearchEngine`,
+  errors) in the navigation, a landing page grouped as Getting started,
+  Guides, Reference and Architecture decisions, and the package version read
+  from `pyproject.toml` instead of a stale hardcoded one. It builds with zero
+  warnings using only the docs dependency group (`docs/conf.py` mocks runtime
+  imports that are not installed). Deployment is GitHub Pages from `master`;
+  the workflow file and the Pages setting need maintainer clicks, spelled out
+  in `.github/maintainer-docs-site.md`. The site URL, the README link and the
+  PyPI documentation URL follow once the first deploy is live.
 - **A roadmap and issue templates** (#113, #115). `ROADMAP.md` lists what is planned for the next releases and what is not planned. `.github/ISSUE_TEMPLATE/` has a bug report form (version, Python, providers, a script that reproduces it, the full error) and a feature request form.
 - **The rest of the trust pack** (#115, #113). `CONTRIBUTING.md`,
   `SECURITY.md`, `CODE_OF_CONDUCT.md` and a pull request template, so a
