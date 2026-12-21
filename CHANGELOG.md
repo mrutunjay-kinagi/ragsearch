@@ -10,6 +10,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **MCP registry listing assets and a `ragsearch` command alias.** `server.json`
+  in the repository root describes the server for the official MCP Registry
+  (`io.github.mrutunjay-kinagi/ragsearch`): the PyPI package run as
+  `uvx --from 'ragsearch[mcp]==<version>' ragsearch <path>`, the no-key
+  keyword-and-grep install, with one required argument for the file or folder
+  to index. Registry clients launch a PyPI package by an executable named
+  after the package, so `ragsearch` is now installed as an alias of
+  `ragsearch-mcp` (same entry point); without it a registry install could not
+  start. The README carries the `mcp-name:` ownership marker the registry
+  checks against the PyPI description, so the listing can be published once
+  the version in `server.json` is on PyPI; the maintainer steps are in
+  `.github/maintainer-mcp-registry.md`. Tools now report a title and a
+  read-only annotation, and the server reports its package version, so
+  clients can show what the tools do and that none of them writes. The MCP
+  guide now leads with the no-key install, shows the uvx form and a Cursor
+  configuration, and the README MCP snippet shows the no-key and with-key
+  installs separately.
 - **The documentation site is deploy-ready** (#111). The Sphinx site now has a
   curated API page generated from docstrings (`setup()`, `RagSearchEngine`,
   errors) in the navigation, a landing page grouped as Getting started,

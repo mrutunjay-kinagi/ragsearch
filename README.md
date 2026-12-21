@@ -1,5 +1,7 @@
 # ragsearch
 
+<!-- mcp-name: io.github.mrutunjay-kinagi/ragsearch -->
+
 [![CI](https://github.com/mrutunjay-kinagi/ragsearch/actions/workflows/ci.yml/badge.svg)](https://github.com/mrutunjay-kinagi/ragsearch/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/ragsearch)](https://pypi.org/project/ragsearch/)
 [![Python](https://img.shields.io/pypi/pyversions/ragsearch)](https://pypi.org/project/ragsearch/)
@@ -146,11 +148,21 @@ refuses to send one provider's key to another. See
 
 For MCP clients, the same tools are one command. With no API key in the
 environment it serves keyword and grep search only, so the first session
-needs no account or key; with `COHERE_API_KEY` set it uses Cohere embeddings:
+needs no account or key:
+
+```bash
+pip install 'ragsearch[mcp]'
+ragsearch-mcp /data/claims.csv
+# or, with uv and no install step:
+uvx --from 'ragsearch[mcp]' ragsearch /data/claims.csv
+```
+
+With a Cohere key, install the Cohere extra as well and set the key; the
+server then searches by meaning with Cohere embeddings:
 
 ```bash
 pip install 'ragsearch[mcp,cohere]'
-ragsearch-mcp /data/claims.csv
+COHERE_API_KEY=your-key ragsearch-mcp /data/claims.csv
 ```
 
 ## A folder of documents
