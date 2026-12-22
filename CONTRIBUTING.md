@@ -11,7 +11,7 @@ welcome as features.
   before writing code, so you do not build something that will not be merged.
 - Check [ROADMAP.md](./ROADMAP.md) and the known limitations in
   [docs/troubleshooting.md](./docs/troubleshooting.md#known-limitations).
-  Some gaps (for example ChromaDB mode, #76) are already tracked.
+  Some gaps are already tracked there.
 - Security problems do not go in public issues. See [SECURITY.md](./SECURITY.md).
 
 ## Development setup
