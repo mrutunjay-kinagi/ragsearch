@@ -18,6 +18,7 @@ setup(
   chromadb_sqlite_path: str = None,
   chromadb_collection_name: str = None,
   embeddings_dir: str = None,
+  cache_dir: str = None,
   chunking_strategy: ChunkingStrategy = None,
   reranker: Reranker = None,
   candidate_k: int = None,
@@ -47,6 +48,7 @@ setup(
 | `chromadb_sqlite_path` | str | None | ChromaDB persistence directory (required when `use_chromadb=True`) |
 | `chromadb_collection_name` | str | None | ChromaDB collection name (required when `use_chromadb=True`). The collection is replaced with a fresh index of `data_path` on every `setup()` call |
 | `embeddings_dir` | str | None | Directory for embedding manifests and cache files |
+| `cache_dir` | str or Path | None | Opt-in persistent index cache directory (ADR-0017): save the built index and reload it over unchanged sources, skipping parsing and embedding. Source or indexing-configuration changes rebuild, with the reason in `ingestion_diagnostics["index_cache"]`. Cannot be combined with `use_chromadb` |
 | `chunking_strategy` | ChunkingStrategy | None | Chunking strategy. Default: 150-word windows with 30-word overlap for unstructured files, one chunk per row for structured files |
 | `max_context_tokens` | int or None | 3000 | Cap on the estimated tokens of the sources `answer()` sends to the LLM; `None` disables it |
 | `reranker` | Reranker | None | Optional result reranker. It receives `candidate_k` results and the first `top_k` of its answer are returned |

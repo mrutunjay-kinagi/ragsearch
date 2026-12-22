@@ -196,6 +196,16 @@ request, when the estimated tokens to embed exceed a limit you set. Adding a
 file to the folder and calling `setup()` again embeds only that file; the
 rest come from the embedding cache.
 
+Pass `cache_dir=` to save the whole built index and reload it on the next
+`setup()` over unchanged sources, skipping parsing, chunking, tokenizing and
+embedding: `setup("./contracts/", cache_dir=".ragsearch-cache", ...)`, or
+`ragsearch-mcp ./contracts/ --cache-dir .ragsearch-cache` so a client restart
+starts from the saved index. Any source or indexing-configuration change
+rebuilds, with the reason in `engine.ingestion_diagnostics["index_cache"]`.
+It is opt-in; without it nothing is written beyond the embedding cache an
+embedded engine already keeps. See
+[ADR-0017](./docs/adr/ADR-0017-persistent-index-cache.md).
+
 The agent tools get the same view: `describe_index` lists the files, and
 `search` and `grep` take an optional `source` (a file path or a glob) to
 narrow to part of the folder. The MCP server takes a folder too:

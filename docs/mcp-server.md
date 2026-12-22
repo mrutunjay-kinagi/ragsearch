@@ -312,6 +312,10 @@ Cohere:
 }
 ```
 
+Use absolute paths: a client starts the server in a working directory of its own choosing. For the same reason pass `--embeddings-dir` when embeddings are on; without it the embedding cache goes to `./embeddings` under that directory, and the file may be embedded again on each start. An embedding-free server writes no cache unless `--cache-dir` is passed. If `ragsearch-mcp` is installed in a virtual environment, give the full path to the command.
+
+Pass `--cache-dir /data/.ragsearch-cache` to save the built index and reload it on the next start over unchanged sources, skipping parsing and embedding (ADR-0017). A changed source or indexing option rebuilds, and the reason is logged and reported in the engine diagnostics. The cache holds a copy of the indexed text, so treat the directory like the data.
+
 
 ## Options
 
@@ -326,6 +330,7 @@ Cohere:
 | `--embedding-base-url` | | OpenAI-compatible or Ollama server URL |
 | `--embedding-api-key-env` | see below | Environment variable holding the embedding key |
 | `--embeddings-dir` | `./embeddings` | Embedding cache directory (unused when embedding-free) |
+| `--cache-dir` | | Persistent index cache directory: save the built index and reload it on the next start over unchanged sources (ADR-0017) |
 | `--llm-provider` | `none` | `cohere`, `openai` or `ollama` adds the `answer` tool |
 | `--llm-model`, `--llm-base-url`, `--llm-api-key-env` | | As for embeddings |
 | `--name-prefix` | | Prefix for tool names, for example `claims_` |
@@ -396,7 +401,7 @@ If the server cannot start (missing file, missing key, missing extra), it prints
 
 - One file per server, as with `setup()`.
 - Stdio transport only; there is no HTTP transport or authentication.
-- The file is indexed at startup. A large file with a remote embedding provider delays the first tool listing; the embedding cache makes later starts fast.
+- The file is indexed at startup. A large file with a remote embedding provider delays the first tool listing; the embedding cache makes later starts faster, and `--cache-dir` skips parsing and embedding entirely over unchanged sources.
 - The toolkit's session budgets (`max_calls`, `max_total_result_tokens`) are not exposed as options, because a server process outlives a single conversation. The per-call cap applies.
 - The `ragsearch-mcp` command indexes with the default FAISS backend; it has no ChromaDB option. To serve a ChromaDB-backed index, build the engine with `setup(..., use_chromadb=True)` in your own program and pass `engine.as_tools()` to `build_server()`.
 
