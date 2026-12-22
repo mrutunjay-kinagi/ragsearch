@@ -21,6 +21,7 @@ The links below are the Markdown sources on the `master` branch, which matches t
 ## Evaluation
 
 - [Benchmark interpretation](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/benchmark-interpretation.md): How to read evaluation summaries, per-case metrics and pass/fail results
+- [Performance](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/performance.md): Setup and search timings on a 10,000-record table and a 500-document folder from benchmarks/perf_benchmark.py, what was slow, and the FAISS thread setting for CPU-quota containers
 - [Evaluation cases example](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/quickstart/eval_cases.json): The JSON format of evaluation cases, with retrieval expectations
 - [Evaluating an agent](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/agent-evaluation.md): Running tasks through a real or scripted model with the toolkit, spending guards, the report, and generating evaluation cases from a corpus
 - [Engine factory example](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/quickstart/build_engine.py): A `build_engine()` function for `python -m ragsearch.evaluation --engine-factory`

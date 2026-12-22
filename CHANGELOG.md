@@ -8,6 +8,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Performance pass on larger corpora, with a reproducible benchmark.**
+  `benchmarks/perf_benchmark.py` profiles setup and search on a synthetic
+  10,000-record table and a 500-document folder, embedding-free and with a
+  local embedder standing in for a local model; `docs/performance.md` has the
+  method and the before/after numbers. Profiling found setup dominated by
+  non-embedding work: the embedding cache manifest was written indented,
+  which forces Python's pure-Python JSON encoder over millions of floats (the
+  single largest cost of embedded setup); index building, cache keys and
+  vector-store inserts built a pandas Series per record via `iterrows()`;
+  FAISS inserts were one record at a time; and BM25 recomputed per-posting
+  arithmetic per search, sorted every match, and scanned whole posting lists
+  for hybrid candidate checks. The manifest is now written compact (older
+  indented manifests still load, and cache keys are unchanged), those paths
+  use column lists and record dicts, `VectorDB` gained a validated
+  `insert_many` like the ChromaDB backend, and BM25 precomputes its
+  term-frequency factors, selects top-k with a heap, and probes posting lists
+  by binary search. On the benchmark machine, embedded setup of the
+  10,000-record table fell from 21.70 s to 8.84 s (warm cache 23.99 s to
+  10.12 s), embedding-free table setup from 5.39 s to 4.33 s, keyword search
+  p50 on the table from about 3.7 ms to about 2.5 ms, and peak process RSS
+  from 689 MB to 420 MB. Ranking, scores and result shapes are unchanged.
+  The docs also note the FAISS OpenMP thread setting for CPU-quota
+  containers, where the default thread count oversubscribes and semantic
+  search gets much slower; ragsearch does not set it, as it is process-wide.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

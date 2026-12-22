@@ -37,6 +37,7 @@ kept out of the site navigation because the site has its own.
 |----------|---------|----------|
 | [Troubleshooting Guide](./troubleshooting.md) | Common issues and solutions | Users experiencing problems |
 | [Benchmark Interpretation Guide](./benchmark-interpretation.md) | Understanding test results and metrics | QA & maintainers |
+| [Performance](./performance.md) | Setup and search timings on a 10,000-record table and a 500-document folder, and how to reproduce them | Developers, QA & maintainers |
 
 ## Architecture & Design
 
@@ -83,6 +84,7 @@ docs/
 ├── advanced-usage.md                     # Diagnostics, tuning, evaluation, web UI, providers
 ├── troubleshooting.md                    # Common issues & solutions
 ├── benchmark-interpretation.md           # Metrics & test results
+├── performance.md                        # Setup/search timings and the benchmark
 ├── adr/                                  # Architecture decisions
 │   ├── README.md
 │   ├── ADR-0002-document-parsing-pipeline.md

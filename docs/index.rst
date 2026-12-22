@@ -34,6 +34,7 @@ Coding agents should start from `llms.txt <llms.txt>`_.
    reference-api-cheat-sheet
    api
    benchmark-interpretation
+   performance
 
 .. toctree::
    :maxdepth: 1

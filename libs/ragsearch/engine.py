@@ -344,19 +344,42 @@ class RagSearchEngine:
         # index, so adding a file to a folder does not shift every later file's
         # keys and re-embed it (ADR-0016). A new record of a file starts at
         # chunk 0; row-chunked documents have no chunk_index and count per row.
+        # Column lists, not iterrows(): building a pandas Series per record
+        # was a measurable share of setup time on a 10,000-record table.
+        combined_texts = self.index_data["combined_text"].tolist()
+        source_paths = (
+            self.index_data["source_path"].tolist()
+            if "source_path" in self.index_data.columns else [""] * total_records
+        )
+        parser_names = (
+            self.index_data["parser_name"].tolist()
+            if "parser_name" in self.index_data.columns else [""] * total_records
+        )
+        chunk_indexes = (
+            self.index_data["chunk_index"].tolist()
+            if "chunk_index" in self.index_data.columns else [0] * total_records
+        )
+        source_record_ids = (
+            self.index_data["source_record_id"].tolist()
+            if "source_record_id" in self.index_data.columns
+            else list(self.index_data.index)
+        )
         cache_keys = []
         source_ordinals: Dict[str, int] = {}
-        for _, row in self.index_data.iterrows():
-            source_path = str(row.get("source_path", "")).strip()
+        for position in range(total_records):
+            source_path = str(source_paths[position]).strip()
+            chunk_index = int(chunk_indexes[position])
             if source_path:
-                chunk_index = int(row.get("chunk_index", 0))
                 if chunk_index == 0:
                     source_ordinals[source_path] = source_ordinals.get(source_path, -1) + 1
-                cache_keys.append(
-                    self._record_cache_key(row, source_ordinal=source_ordinals.get(source_path, 0))
-                )
+                cache_keys.append(self._cache_key(
+                    source_path, str(parser_names[position]).strip(), chunk_index,
+                    source_ordinals.get(source_path, 0),
+                ))
             else:
-                cache_keys.append(self._record_cache_key(row))
+                cache_keys.append(self._cache_key(
+                    "", "", chunk_index, int(source_record_ids[position]),
+                ))
 
         embedded_records = 0
         reused_records = 0
@@ -371,6 +394,7 @@ class RagSearchEngine:
         logging.info(f"Data split into {len(batches)} batches (batch size: {self.batch_size})")
 
         batch_errors = []
+        metadata_columns = self.index_data.columns.difference(["embedding"]).tolist()
         for batch_idx, (batch, batch_keys) in enumerate(batches):
             try:
                 logging.info(f"Processing batch {batch_idx + 1} with {len(batch)} records...")
@@ -381,8 +405,10 @@ class RagSearchEngine:
                 pending_keys = []
                 pending_hashes = []
 
-                for (_, row), record_key in zip(batch.iterrows(), batch_keys):
-                    content_hash = self._content_hash(str(row.get("combined_text", "")))
+                batch_start = batch_idx * self.batch_size
+                for offset, record_key in enumerate(batch_keys):
+                    text = str(combined_texts[batch_start + offset])
+                    content_hash = self._content_hash(text)
                     cached = manifest["records"].get(record_key)
 
                     if (
@@ -395,7 +421,7 @@ class RagSearchEngine:
                         continue
 
                     pending_positions.append(len(resolved_embeddings))
-                    pending_texts.append(str(row.get("combined_text", "")))
+                    pending_texts.append(text)
                     pending_keys.append(record_key)
                     pending_hashes.append(content_hash)
                     if cached:
@@ -416,7 +442,7 @@ class RagSearchEngine:
                         resolved_embeddings[position] = embedding
                         manifest["records"][pending_keys[offset]] = {
                             "content_hash": pending_hashes[offset],
-                            "embedding": [float(value) for value in embedding],
+                            "embedding": list(map(float, embedding)),
                         }
 
                 # Add embeddings to the batch DataFrame
@@ -424,7 +450,6 @@ class RagSearchEngine:
                 batch["embedding"] = resolved_embeddings
 
                 # Insert embeddings and metadata into the vector database
-                metadata_columns = self.index_data.columns.difference(["embedding"]).tolist()
                 insert_embeddings_to_vector_db(self.vector_db, batch, metadata_columns)
 
                 logging.info(f"Batch {batch_idx + 1} successfully stored in the vector database.")
@@ -473,7 +498,9 @@ class RagSearchEngine:
         is_default_chunking = isinstance(self.chunking_strategy, RowChunkingStrategy)
         numeric_columns = numeric_columns or []
 
-        for source_record_id, row in self.data.iterrows():
+        # to_dict("records") instead of iterrows(): a Series per row was the
+        # largest single cost of building the index on a 10,000-record table.
+        for source_record_id, row in zip(self.data.index, self.data.to_dict("records")):
             combined_text = preprocess_text(row, textual_columns, numeric_columns)
             chunks = self.chunking_strategy.chunk_text(combined_text)
             if not isinstance(chunks, list):
@@ -484,7 +511,7 @@ class RagSearchEngine:
                 normalized_chunks = [combined_text]
 
             for chunk_index, chunk_text in enumerate(normalized_chunks):
-                payload = row.to_dict()
+                payload = dict(row)
                 payload["combined_text"] = chunk_text
                 if not is_default_chunking:
                     payload["source_record_id"] = int(source_record_id)
@@ -500,19 +527,25 @@ class RagSearchEngine:
         return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
     @staticmethod
+    def _cache_key(source_path: str, parser_name: str, chunk_index: int, record_id: int) -> str:
+        if source_path:
+            # Position within the source file, so a folder cache survives
+            # files being added or removed around this one.
+            return f"{source_path}::{parser_name}::{record_id}::{chunk_index}"
+        return f"row::{record_id}::{chunk_index}"
+
+    @staticmethod
     def _record_cache_key(row: pd.Series, source_ordinal: Optional[int] = None) -> str:
         source_path = str(row.get("source_path", "")).strip()
         parser_name = str(row.get("parser_name", "")).strip()
         chunk_index = int(row.get("chunk_index", 0))
         if source_path:
-            # Position within the source file when known, so a folder cache
-            # survives files being added or removed around this one.
             record_id = source_ordinal if source_ordinal is not None else int(
                 row.get("source_record_id", row.name)
             )
-            return f"{source_path}::{parser_name}::{record_id}::{chunk_index}"
-        source_record_id = int(row.get("source_record_id", row.name))
-        return f"row::{source_record_id}::{chunk_index}"
+        else:
+            record_id = int(row.get("source_record_id", row.name))
+        return RagSearchEngine._cache_key(source_path, parser_name, chunk_index, record_id)
 
     def _embedding_cache_mismatch(self, manifest: Dict[str, Any], expected_dim: Optional[int]) -> str:
         """Return why cached embeddings cannot be reused with the current model, or "" if they can."""
@@ -558,7 +591,7 @@ class RagSearchEngine:
             if not isinstance(content_hash, str) or not isinstance(embedding, list):
                 continue
             try:
-                normalized_embedding = [float(item) for item in embedding]
+                normalized_embedding = list(map(float, embedding))
             except (TypeError, ValueError):
                 continue
             normalized_records[str(key)] = {
@@ -581,7 +614,11 @@ class RagSearchEngine:
     @staticmethod
     def _save_embedding_manifest(manifest_path: Path, manifest: Dict[str, Any]):
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
-        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+        # Compact, not indented: indenting forces json onto its pure-Python
+        # encoder, which was the single largest cost of embedded setup on a
+        # 10,000-record table (millions of floats). The manifest is a cache,
+        # not a document; older indented manifests still load.
+        manifest_path.write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
 
     def source_paths(self) -> List[str]:
         """The distinct source files in the index, in indexing order (ADR-0016).
@@ -594,9 +631,11 @@ class RagSearchEngine:
         if "source_path" not in frame.columns:
             return []
         seen = []
+        known = set()
         for value in frame["source_path"].tolist():
             source = self._normalize_optional_text(value)
-            if source and source not in seen:
+            if source and source not in known:
+                known.add(source)
                 seen.append(source)
         return seen
 
