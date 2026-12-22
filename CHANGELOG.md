@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Copy-paste MCP client configurations.** The MCP guide now gives verified
+  no-key and Cohere configurations for Claude Desktop, Claude Code, Cursor
+  and VS Code, all starting the registry install command
+  `uvx --from 'ragsearch[mcp]==0.4.0' ragsearch /absolute/path` (the Cohere
+  variant adds the `cohere` extra and the key). Each client's file location
+  and format follow its current official documentation, including VS Code's
+  portable `mcpServers` format in `~/.copilot/mcp-config.json` or a
+  workspace-root `.mcp.json`, with the deprecated `.vscode/mcp.json` `servers`
+  format called out as not for new setups.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
