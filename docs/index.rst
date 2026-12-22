@@ -36,6 +36,12 @@ Coding agents should start from `llms.txt <llms.txt>`_.
    benchmark-interpretation
 
 .. toctree::
+   :maxdepth: 2
+   :caption: Support
+
+   consulting
+
+.. toctree::
    :maxdepth: 1
    :caption: Architecture decisions
 

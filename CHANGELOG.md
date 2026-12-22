@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Consulting and support page.** `docs/consulting.md` describes fixed-scope
+  help from the maintainer for teams putting retrieval over their own tables
+  and documents into production, with insurance and document workflows first:
+  a production RAG review, an integration sprint and a support retainer, each
+  with deliverables and boundaries, plus how an engagement works and how to
+  make contact. It states plainly that the library stays MIT licensed and
+  complete, with nothing gated behind paid help. The page is in the docs site
+  navigation under Support and in the docs index; it is not linked from the
+  README or `llms.txt`.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
