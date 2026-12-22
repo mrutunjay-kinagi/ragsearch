@@ -138,7 +138,10 @@ class RagSearchEngine:
                  text_columns: Optional[List[str]] = None,
                  search_mode: Optional[str] = None,
                  candidate_k: Optional[int] = None,
-                 whole_document_context: bool = True):
+                 whole_document_context: bool = True,
+                 prebuilt_index_data: Optional[pd.DataFrame] = None,
+                 prebuilt_lexical_index: Optional[BM25Index] = None,
+                 prebuilt_embeddings: Any = None):
         """
         Initializes the RAG Search Engine with data, an LLM client, and a vector database.
 
@@ -168,6 +171,12 @@ class RagSearchEngine:
                 document for a chunked result when it fits the remaining context budget, instead
                 of the matched chunk only (#120). When it does not fit, the chunk is sent as
                 before. answer(whole_document_context=...) overrides this per call.
+            prebuilt_index_data, prebuilt_lexical_index, prebuilt_embeddings: A restored index
+                from the persistent index cache (ADR-0017), passed by setup(cache_dir=...) on a
+                cache hit. The chunked records, BM25 postings and embedding vectors are used
+                as given, so nothing is parsed, chunked, tokenized or embedded again. The
+                caller is responsible for them matching ``data``, the chunking strategy and
+                the embedding model; setup() checks that through the cache fingerprint.
         """
         logging.info("Initializing RAG Search Engine...")
         self.data = data
@@ -217,6 +226,8 @@ class RagSearchEngine:
         self.observability_max_events = observability_max_events
         self.chromadb_sqlite_path = chromadb_sqlite_path
         self.chromadb_collection_name = chromadb_collection_name
+        # Set by setup(cache_dir=...) to the index cache outcome; None when no cache was asked for.
+        self.index_cache_diagnostics: Optional[Dict[str, Any]] = None
         self.index_data = data
         self.observability_events: List[Dict[str, Any]] = []
         self.embedding_model_id = "none" if self.embedding_free else describe_embedding_model(embedding_model)
@@ -256,21 +267,64 @@ class RagSearchEngine:
         # Numeric columns are indexed as 'column: value' pairs (#78), unless the caller chose the columns.
         numeric_columns = extract_numeric_columns(data) if text_columns is None else []
 
+        # A restored index (ADR-0017) arrives already chunked, tokenized and embedded.
+        if prebuilt_lexical_index is not None and prebuilt_index_data is None:
+            raise ValueError("prebuilt_lexical_index needs prebuilt_index_data to match it")
+        if prebuilt_embeddings is not None and prebuilt_index_data is None:
+            raise ValueError("prebuilt_embeddings needs prebuilt_index_data to match it")
+        if prebuilt_index_data is not None:
+            if "combined_text" not in prebuilt_index_data.columns or prebuilt_index_data.empty:
+                raise ValueError("prebuilt_index_data must hold records with a combined_text column")
+            if prebuilt_lexical_index is not None and len(prebuilt_lexical_index) != len(prebuilt_index_data):
+                raise ValueError(
+                    f"prebuilt_lexical_index holds {len(prebuilt_lexical_index)} records, "
+                    f"prebuilt_index_data holds {len(prebuilt_index_data)}"
+                )
+            if prebuilt_embeddings is not None:
+                if self.embedding_free or self.vector_db is None:
+                    raise ValueError(
+                        "prebuilt_embeddings needs an embedding model and a vector backend; "
+                        "an embedding-free engine has no vectors to restore"
+                    )
+                if len(prebuilt_embeddings) != len(prebuilt_index_data):
+                    raise ValueError(
+                        f"prebuilt_embeddings holds {len(prebuilt_embeddings)} vectors, "
+                        f"prebuilt_index_data holds {len(prebuilt_index_data)} records"
+                    )
+
         # Build index rows before embedding so chunking strategy can expand records. An
         # embedding-free engine builds the same rows: they are what keyword search, grep,
         # get_record and describe_index read, so record ids match an embedded engine over the
         # same file and chunking.
-        if self.vector_db is not None or self.embedding_free:
+        if prebuilt_index_data is not None:
+            self.index_data = prebuilt_index_data
+        elif self.vector_db is not None or self.embedding_free:
             self.index_data = self._build_index_data(textual_columns, numeric_columns)
 
         # Index the data into whichever backend was provided (FAISS or ChromaDB).
-        if self.vector_db is not None:
+        if self.vector_db is not None and prebuilt_embeddings is not None:
+            self._restore_embeddings(prebuilt_embeddings)
+        elif self.vector_db is not None:
             self._process_and_store_embeddings()
-        if self.vector_db is not None or self.embedding_free:
+        if prebuilt_lexical_index is not None:
+            self.lexical_index = prebuilt_lexical_index
+        elif self.vector_db is not None or self.embedding_free:
             # Same rows, same order as the vectors: position i here is record_id i in FAISS. It is
             # built from index_data, not from the embedding cache, so cached runs index the same text.
             self.lexical_index = BM25Index(self.index_data["combined_text"].astype(str))
-        if self.embedding_free:
+        if self.embedding_free and prebuilt_index_data is not None:
+            self.indexing_diagnostics = {
+                **self.indexing_diagnostics,
+                "total_records": int(len(self.index_data)),
+                "reused_records": int(len(self.index_data)),
+                "embedding_free": True,
+            }
+            self._emit_observability_event(
+                stage="indexing",
+                event="indexing_completed",
+                payload=self.indexing_diagnostics,
+            )
+        elif self.embedding_free:
             self.indexing_diagnostics = {
                 **self.indexing_diagnostics,
                 "total_records": int(len(self.index_data)),
@@ -312,6 +366,37 @@ class RagSearchEngine:
             self.chromadb_collection_name,
             n_results=top_k,
             query_embedding=query_embedding,
+        )
+
+    def _restore_embeddings(self, embeddings) -> None:
+        """Insert restored vectors (ADR-0017) into the backend, embedding nothing."""
+        metadatas = self.index_data.drop(columns=["embedding"], errors="ignore").to_dict("records")
+        insert_many = getattr(self.vector_db, "insert_many", None)
+        if callable(insert_many):
+            try:
+                insert_many(embeddings, metadatas, already_normalized=True)
+            except TypeError:
+                # A backend whose insert_many predates the keyword (ChromaDB
+                # renormalizes, which is harmless for stored unit vectors).
+                insert_many(embeddings, metadatas)
+        else:
+            for embedding, metadata in zip(embeddings, metadatas):
+                self.vector_db.insert(embedding=list(embedding), metadata=metadata)
+        total = int(len(self.index_data))
+        self.indexing_diagnostics = {
+            "manifest_version": EMBEDDING_MANIFEST_VERSION,
+            "manifest_path": "",
+            "total_records": total,
+            "embedded_records": 0,
+            "reused_records": total,
+            "new_records": 0,
+            "changed_records": 0,
+            "cache_invalidated_reason": "",
+        }
+        self._emit_observability_event(
+            stage="indexing",
+            event="indexing_completed",
+            payload=self.indexing_diagnostics,
         )
 
     def _process_and_store_embeddings(self):

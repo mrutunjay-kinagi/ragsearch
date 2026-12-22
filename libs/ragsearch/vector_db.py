@@ -63,6 +63,47 @@ class VectorDB:
         self.metadata_store[self.current_id] = metadata
         self.current_id += 1
 
+    def insert_many(self, embeddings, metadatas: list, already_normalized: bool = False) -> None:
+        """Insert a batch of embeddings in one FAISS add, like ChromaVectorDB.insert_many.
+
+        Restoring a persistent index cache (ADR-0017) inserts every vector at
+        once; ``already_normalized`` skips renormalizing vectors that were
+        stored normalized, so the restored index holds the exact float32
+        values the cold build searched.
+        """
+        if len(embeddings) != len(metadatas):
+            raise ValueError(
+                f"embeddings and metadatas must have the same length, got {len(embeddings)} and {len(metadatas)}"
+            )
+        if not len(embeddings):
+            return
+        np = _import_numpy()
+        array = np.asarray(embeddings, dtype=np.float32)
+        if array.ndim != 2 or array.shape[1] != self.embedding_dim:
+            raise ValueError(
+                f"embeddings must be a 2-D array of dimension {self.embedding_dim}, got shape {array.shape}"
+            )
+        if not already_normalized:
+            norms = np.linalg.norm(array, axis=1, keepdims=True)
+            if not norms.all():
+                raise ValueError("Cannot normalize a zero vector.")
+            array = array / norms
+        self.index.add(array)
+        for metadata in metadatas:
+            self.metadata_store[self.current_id] = metadata
+            self.current_id += 1
+
+    def stored_vectors(self):
+        """The indexed vectors as a float32 array, in record order (ADR-0017).
+
+        FAISS IndexFlatIP keeps the exact vectors it was given, normalized at
+        insert, so this is what a persistent index cache saves and restores.
+        """
+        if self.index.ntotal == 0:
+            np = _import_numpy()
+            return np.empty((0, self.embedding_dim), dtype=np.float32)
+        return self.index.reconstruct_n(0, self.index.ntotal)
+
     @staticmethod
     def _normalize_embedding(embedding: list):
         """

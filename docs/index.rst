@@ -55,6 +55,7 @@ Coding agents should start from `llms.txt <llms.txt>`_.
    adr/ADR-0014-agent-evaluation
    adr/ADR-0015-remove-chromadb-mode
    adr/ADR-0016-document-folders
+   adr/ADR-0017-persistent-index-cache
 
 Indices and tables
 ==================

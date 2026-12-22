@@ -201,6 +201,11 @@ engine = setup(Path("data.csv"), llm_api_key="...")
 
 2. Use FAISS (default) instead of ChromaDB for faster in-memory search.
 
+   If startup indexing is the slow part and the sources rarely change, pass
+   `cache_dir=` to `setup()` (or `--cache-dir` to `ragsearch-mcp`): the built
+   index is saved and reloaded over unchanged sources, skipping parsing and
+   embedding (ADR-0017).
+
 3. For large datasets (>10k rows), consider:
    - Sampling: Index a subset first
    - Pagination: Process in chunks

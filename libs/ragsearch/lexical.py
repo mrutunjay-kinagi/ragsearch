@@ -6,8 +6,8 @@ such as ``CLM-1003``, a version string, a part number or a surname. BM25 ranks r
 terms they actually contain, so it covers that case. ``RagSearchEngine`` builds a ``BM25Index`` over
 the text it indexes and uses it for ``mode="keyword"`` and ``mode="hybrid"``.
 
-Pure Python, no dependencies. The index is rebuilt in memory each time an engine is built; it is not
-written to disk.
+Pure Python, no dependencies. The index is rebuilt in memory each time an engine is built, unless
+setup(cache_dir=...) restores it from the persistent index cache (ADR-0017).
 
 Tokenizer rules (``tokenize``):
 
@@ -43,7 +43,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 SEARCH_MODES = ("semantic", "keyword", "hybrid")
 
@@ -138,6 +138,85 @@ class BM25Index:
 
     def __len__(self) -> int:
         return self.size
+
+    def to_state(self) -> Dict[str, Any]:
+        """The index as plain JSON values, for the persistent index cache (ADR-0017).
+
+        Postings, record lengths and the ranking settings: everything search
+        needs, so a restored index ranks exactly as this one does without
+        tokenizing the records again.
+        """
+        return {
+            "k1": self.k1,
+            "b": self.b,
+            "max_df_ratio": self.max_df_ratio,
+            "stopwords": sorted(self.stopwords),
+            "lengths": list(self._lengths),
+            # Parallel lists per term, not [doc_id, frequency] pairs: smaller
+            # JSON, and restoring validates with C-speed min/max instead of a
+            # Python check per posting.
+            "postings": {
+                term: [
+                    [doc_id for doc_id, _ in postings],
+                    [frequency for _, frequency in postings],
+                ]
+                for term, postings in self._postings.items()
+            },
+        }
+
+    @classmethod
+    def from_state(cls, state: object) -> "BM25Index":
+        """Restore an index written by ``to_state()``; raise ValueError on a malformed state."""
+        if not isinstance(state, dict):
+            raise ValueError("the keyword index state is not an object")
+        lengths = state.get("lengths")
+        postings = state.get("postings")
+        stopwords = state.get("stopwords")
+        if (
+            not isinstance(lengths, list)
+            or not all(isinstance(length, int) and not isinstance(length, bool) and length >= 0 for length in lengths)
+            or not isinstance(postings, dict)
+            or not isinstance(stopwords, list)
+            or not all(isinstance(word, str) for word in stopwords)
+        ):
+            raise ValueError("the keyword index state has an unexpected shape")
+        restored_postings: Dict[str, List[Tuple[int, int]]] = {}
+        for term, entries in postings.items():
+            if (
+                not isinstance(term, str)
+                or not isinstance(entries, list)
+                or len(entries) != 2
+                or not isinstance(entries[0], list)
+                or not isinstance(entries[1], list)
+                or not entries[0]
+                or len(entries[0]) != len(entries[1])
+            ):
+                raise ValueError("the keyword index state has a malformed posting list")
+            doc_ids, frequencies = entries
+            valid = (
+                set(map(type, doc_ids)) == {int}
+                and set(map(type, frequencies)) == {int}
+                and min(doc_ids) >= 0
+                and max(doc_ids) < len(lengths)
+                and min(frequencies) >= 1
+            )
+            if not valid:
+                raise ValueError("the keyword index state has a malformed posting")
+            restored_postings[term] = list(zip(doc_ids, frequencies))
+        # Built empty, then filled: the constructor tokenizes, which is the
+        # work restoring exists to skip. Its validation still runs.
+        index = cls(
+            [],
+            k1=state.get("k1", 1.5),
+            b=state.get("b", 0.75),
+            max_df_ratio=state.get("max_df_ratio", 0.5),
+            stopwords=stopwords,
+        )
+        index._postings = restored_postings
+        index._lengths = list(lengths)
+        index.size = len(lengths)
+        index._average_length = (sum(lengths) / index.size) if index.size else 0.0
+        return index
 
     def document_frequency(self, term: str) -> int:
         """How many records contain ``term`` (an already lower-cased token)."""

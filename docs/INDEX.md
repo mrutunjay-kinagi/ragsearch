@@ -56,6 +56,7 @@ kept out of the site navigation because the site has its own.
 - **Agent evaluation** (accepted) → [ADR-0014](./adr/ADR-0014-agent-evaluation.md)
 - **Remove ChromaDB mode** (superseded by the #76 fix; ChromaDB mode works and stays) → [ADR-0015](./adr/ADR-0015-remove-chromadb-mode.md)
 - **A folder of documents as one index** (accepted, implemented) → [ADR-0016](./adr/ADR-0016-document-folders.md)
+- **Persistent index cache** (accepted) → [ADR-0017](./adr/ADR-0017-persistent-index-cache.md)
 
 ## Support
 
@@ -99,7 +100,8 @@ docs/
 │   ├── ADR-0013-hybrid-search.md
 │   ├── ADR-0014-agent-evaluation.md
 │   ├── ADR-0015-remove-chromadb-mode.md
-│   └── ADR-0016-document-folders.md
+│   ├── ADR-0016-document-folders.md
+│   └── ADR-0017-persistent-index-cache.md
 └── build/                                # Generated Sphinx docs (HTML, not committed)
 ```
 

@@ -189,6 +189,13 @@ Incremental indexing (FAISS backend):
     - `changed_records`: previously-seen records with changed content hash.
     - `cache_invalidated_reason`: why the cache was discarded and everything re-embedded (empty when the cache was reusable).
 
+Persistent index cache (opt-in, ADR-0017): `setup(path, cache_dir=".ragsearch-cache", ...)` saves the built index (parsed and chunked records, keyword postings and, for an embedded engine, the vectors) and reloads it on a later `setup()` over unchanged sources, skipping parsing, chunking, tokenizing, embedding and the dimension probe. It works for one file, a folder, a list of documents and a table, embedding-free or embedded; `ragsearch-mcp --cache-dir` is the same option for the server, so a client restart starts from the saved index.
+
+- Invalidation is by fingerprint: each candidate file's path, size and modification time, plus the indexing configuration (chunking, embedding provider and model, `include`/`exclude`, `on_error`). Any change rebuilds and overwrites the entry. Serving options such as `search_mode` do not invalidate. An edit that preserves both a file's size and its modification time is not detected; delete the entry to force a rebuild.
+- `engine.ingestion_diagnostics["index_cache"]` reports `hit`, the miss `reason` when there is one, the entry `path`, `records`, and whether the entry was `saved`. A corrupt entry is rebuilt, never served and never an error.
+- The cache holds a copy of the indexed text and vectors, so treat the directory like the data. With `cache_dir` and no `embeddings_dir`, the embedding manifest also lives there. `cache_dir` cannot be combined with `use_chromadb=True`: the ChromaDB collection is already persistent and `setup()` replaces it on every call.
+- Measured on a generated 200-document folder (1,800 chunk records): embedding-free cold 0.79s, warm hit 0.18s; embedded restart with a warm embedding manifest 4.11s, warm hit 0.38s with a deterministic fake embedding model (provider latency excluded). Reproduce with `python benchmarks/index_cache_benchmark.py`.
+
 Logging: ragsearch does not configure logging. To see its progress messages, configure logging in your application, for example `logging.basicConfig(level=logging.INFO)`.
 
 Observability events:
