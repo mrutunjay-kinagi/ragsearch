@@ -126,9 +126,31 @@ How it behaves:
 - **One bad file does not stop the rest.** A file that fails to parse, is empty, is a scan with no text, is a table or has an unsupported type is skipped. `engine.ingestion_diagnostics["files"]` lists every file with its status, parser, record count and the reason when skipped. `setup()` raises only when no file gave any text (an empty folder says so), or with `on_error="raise"`.
 - **Filters.** `include` and `exclude` take glob patterns matched against the path relative to the folder: `include=["**/*.pdf"]` indexes the PDFs at any depth, `exclude=["drafts/*"]` drops a subfolder, and a pattern with no slash matches a file name at any depth.
 - **A limit before spending.** `max_embedding_tokens` estimates the tokens to embed and raises before the first embedding request when the estimate exceeds it. The estimate counts the whole text, so a warm cache can make the real spend lower.
-- **The cache is per folder.** The embedding manifest is named after the folder. Adding a file and calling `setup()` again embeds only that file; removing one drops its records from the index; an unchanged file costs nothing. There is no file watching and no adding a file to a running engine.
+- **The cache is per folder.** The embedding manifest is named after the folder. Adding a file and calling `setup()` again embeds only that file; removing one drops its records from the index; an unchanged file costs nothing. Folder watch (below) automates calling `setup()` again when the folder changes.
 - **Narrowing a search.** `engine.search(query, source="contracts/a.pdf")` searches one file; `source` also takes a glob such as `"*.pdf"`. An unknown source raises `ValueError` listing the files. The agent tools expose the same argument on `search` and `grep`, and `describe_index` lists the files with their passage counts.
 - **Scale.** The index is in memory. A folder of a few thousand files and a few hundred thousand passages is the intended range; ranking is not spread across files, so a long document has more passages and more chances to match.
+
+### Keeping a folder index in sync (prototype)
+
+`ragsearch.watch.watch_folder` polls a folder and rebuilds its index when the contents change and settle, so a long-running process does not answer from a stale folder ([ADR-0017](./adr/ADR-0017-connectors-local-watch-first.md)). It is standard library only, needs no account and no network, and every `setup()` option passes through:
+
+```python
+from ragsearch.watch import watch_folder
+
+watcher = watch_folder("contracts/", llm_provider=None, embedding_provider=None)
+results = watcher.engine.search("termination clause", top_k=3)  # always the latest index
+watcher.stop()
+```
+
+How it behaves:
+
+- **Same files as the index.** The watcher snapshots exactly the candidate files `setup(folder)` would index, so hidden files, tables and unsupported types never trigger a rebuild. `include` and `exclude` filter both the snapshot and the index.
+- **Debounced.** A change must stay quiet for `debounce` seconds (default 1.0) before rebuilding, so a burst of edits or a half-copied file rebuilds once; `max_wait` (default 30) caps how long continuous change can postpone a rebuild. Polling every `poll_interval` seconds (default 2.0) means staleness of up to `poll_interval + debounce` plus rebuild time.
+- **Cheap rebuilds.** The whole index is rebuilt, but the embedding cache means unchanged files are not embedded again. Record ids can move when files are added or removed, as with calling `setup()` again.
+- **Failure keeps serving.** If a rebuild raises (for example every file was deleted), the previous engine keeps answering, `watcher.last_error` records the exception, `on_error` is called if given, and the retry waits for the next folder change. The initial build raises at startup, like `setup()`.
+- **Callbacks.** `on_rebuild(engine, changed_paths)` fires after each successful swap; point an agent toolkit at the new engine with `toolkit.engine = engine`. There is no MCP `--watch` flag yet.
+- **Signatures.** Change detection uses file size and modification time; pass `content_hash=True` to hash contents instead, catching same-size, same-mtime edits at the cost of reading every file on each poll. Keep `embeddings_dir` outside the watched folder.
+
 
 ## Use it as an agent tool
 

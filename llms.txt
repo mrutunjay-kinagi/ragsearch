@@ -53,3 +53,4 @@ The links below are the Markdown sources on the `master` branch, which matches t
 - [ADR-0014](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0014-agent-evaluation.md): The agent evaluation harness and synthetic evaluation cases
 - [ADR-0015](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0015-remove-chromadb-mode.md): Removing ChromaDB mode was proposed, then superseded by fixing it (#76); the mode works and stays, as an optional extra
 - [ADR-0016](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0016-document-folders.md): A folder of documents as one index, implemented for 0.4.0
+- [ADR-0017](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0017-connectors-local-watch-first.md): Connectors, local folder watch first, Google Drive by design note

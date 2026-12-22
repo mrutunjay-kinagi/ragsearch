@@ -56,6 +56,7 @@ kept out of the site navigation because the site has its own.
 - **Agent evaluation** (accepted) → [ADR-0014](./adr/ADR-0014-agent-evaluation.md)
 - **Remove ChromaDB mode** (superseded by the #76 fix; ChromaDB mode works and stays) → [ADR-0015](./adr/ADR-0015-remove-chromadb-mode.md)
 - **A folder of documents as one index** (accepted, implemented) → [ADR-0016](./adr/ADR-0016-document-folders.md)
+- **Connectors, local folder watch first** (proposed, prototype implemented; Drive design note) → [ADR-0017](./adr/ADR-0017-connectors-local-watch-first.md)
 
 ## Support
 

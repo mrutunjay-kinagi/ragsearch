@@ -8,6 +8,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Local folder watch prototype, the first connector (ADR-0017).**
+  `ragsearch.watch.watch_folder(folder, **setup_options)` polls a folder
+  (standard library only, no account, no network) and rebuilds its index
+  when the contents change and settle: a snapshot of exactly the files the
+  folder index would read, a debounce window so bursts of edits rebuild
+  once, a `max_wait` cap, and honest failure (a failed rebuild keeps the
+  previous engine serving, records `watcher.last_error`, and retries on the
+  next change). `on_rebuild(engine, changed_paths)` lets agent-tool users
+  swap `toolkit.engine`; there is no MCP `--watch` flag yet. ADR-0017 also
+  carries the demand assessment (local watch before remote sources, per the
+  roadmap) and a Google Drive read-only design note covering auth model,
+  scopes, token storage and rate limits, with the maintainer decision that
+  must precede any Drive code. No Drive code ships in this change.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
