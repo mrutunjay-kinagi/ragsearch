@@ -54,6 +54,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   0.38s with a deterministic fake embedding model. Reproduce with
   `python benchmarks/index_cache_benchmark.py`.
 
+- **Folder re-index with change detection** (`ragsearch.folder_reindex`).
+  `reindex_folder(folder, manifest_path=..., previous_engine=...)` fingerprints
+  every candidate file (SHA-256, size, modification time) into a JSON manifest
+  that holds no document text, diffs the next scan against it, and re-parses
+  only added or changed files: unchanged, renamed and content-identical files
+  reuse the previous engine's parsed records, removed files drop out, a touched
+  but identical file is not re-parsed, and a parse failure is carried forward
+  until the file changes. `result.changes` reports added, changed, removed,
+  renamed, unchanged, touched and skipped files, and diagnostics (also on
+  `engine.ingestion_diagnostics["reindex"]`) list the files actually parsed,
+  reused and missed by the record store, with scan, parse, build and total
+  timings. Without a record store the change set is still exact but parsing is
+  full, and the diagnostics say so; the record-store interface
+  (`load_records(source_path, fingerprint)`) is the seam a persistent index
+  will plug into. `scan_folder()` and `diff_folder_manifests()` expose the pure
+  detection pieces. A corrupt manifest raises and is never overwritten, and a
+  failed re-index leaves the previous manifest untouched. Measured on a
+  generated 200-document folder with `benchmarks/folder_reindex_benchmark.py`
+  (embedding-free): 200 text documents at about 600 words each took a median 1595 ms full versus 694 ms with one file changed (2.3x, 1 parsed and 199 reused), and 200 PDFs took 5106 ms full versus 684 ms with one file changed (7.5x); the remaining incremental cost is hashing plus rebuilding the in-memory keyword index. Renamed files keep their parsed records but are
+  re-embedded, because the embedding cache key includes the source path.
+
 ### Changed
 
 - **Post-release housekeeping: public links point at the live surfaces.**
