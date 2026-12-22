@@ -255,6 +255,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--embedding-api-key-env", help="Environment variable holding the embedding API key")
     parser.add_argument("--embeddings-dir", help="Directory for the embedding cache (default: ./embeddings)")
     parser.add_argument(
+        "--cache-dir",
+        help="Persistent index cache directory: save the built index there and reload it on "
+        "the next start over unchanged sources, skipping parsing and embedding (ADR-0017)",
+    )
+    parser.add_argument(
         "--llm-provider",
         default="none",
         help="none (default: search tools only), or cohere, openai, ollama to also offer the answer tool",
@@ -341,6 +346,7 @@ def build_toolkit(args: argparse.Namespace):
             Path(data_paths[0]) if len(data_paths) == 1 else [Path(path) for path in data_paths],
             None if retrieval_only else _api_key(args.llm_provider, args.llm_api_key_env, "llm"),
             embeddings_dir=args.embeddings_dir,
+            cache_dir=getattr(args, "cache_dir", None),
             embedding_provider=None if embedding_free else embedding_provider,
             embedding_model_name=args.embedding_model,
             embedding_api_key=(

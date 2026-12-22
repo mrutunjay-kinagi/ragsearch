@@ -30,6 +30,11 @@ all of them (ADR-0016): ``setup("contracts/")`` or
 ``setup(["a.pdf", "b.docx"])``. Documents only in this version; tables are
 indexed on their own.
 
+With ``cache_dir=...`` the built index is saved to that directory and reloaded
+on a later setup() over unchanged sources, skipping parsing, chunking,
+tokenizing and embedding (ADR-0017). It is opt-in: without it, nothing is
+written except the embedding manifest an embedded engine already keeps.
+
 The returned RagSearchEngine instance will use the selected backend for queries.
 In ChromaDB mode the named collection is replaced with a fresh index of
 data_path on every setup() call; see ChromaVectorDB in vector_db.py.
@@ -58,7 +63,16 @@ from .errors import (
 from .embedding_models import create_embedding_model, infer_embedding_dimension
 from .llm_clients import create_llm_client
 from .parsers import FallbackParser, LiteParseAdapter, get_parser
-from .chunking import ChunkingStrategy, default_unstructured_chunking_strategy
+from .chunking import ChunkingStrategy, default_unstructured_chunking_strategy, describe_chunking_strategy
+from .index_cache import (
+    INDEX_CACHE_FORMAT_VERSION,
+    IndexCacheError,
+    cache_key_stem,
+    fingerprint_digest,
+    fingerprint_files,
+    load_index_cache,
+    save_index_cache,
+)
 from .reranking import Reranker
 from .vector_db import ChromaVectorDB, VectorDB, import_chromadb
 
@@ -299,7 +313,7 @@ def _is_hidden(relative_path: Path) -> bool:
     return any(part.startswith(".") for part in relative_path.parts)
 
 
-def _discover_folder_files(folder: Path, include: list, exclude: list) -> tuple:
+def _discover_folder_files(folder: Path, include: list, exclude: list, skip_dir=None) -> tuple:
     """Every file under ``folder``, recursively, in a deterministic order.
 
     Returns ``(candidates, skipped)``: candidate ``(path, relative_path)``
@@ -311,15 +325,28 @@ def _discover_folder_files(folder: Path, include: list, exclude: list) -> tuple:
     candidates = []
     skipped = []
     found = []
+    # The persistent index cache (ADR-0017) may live inside the indexed folder
+    # (contracts/.ragsearch-cache); its files are not documents and must not
+    # enter the index, the diagnostics or the cache fingerprint, or the cache
+    # would invalidate itself on every save.
+    skip_resolved = Path(skip_dir).resolve() if skip_dir is not None else None
+    folder_text = str(folder)
     for root, dir_names, file_names in os.walk(folder, followlinks=False):
+        if skip_resolved is not None:
+            dir_names[:] = [
+                name for name in dir_names if (Path(root) / name).resolve() != skip_resolved
+            ]
         dir_names.sort()
+        # The relative directory as a POSIX prefix, from the walk root string:
+        # Path.relative_to per file was a measurable share of folder startup.
+        relative_dir = root[len(folder_text):].strip(os.sep).replace(os.sep, "/")
         for file_name in sorted(file_names):
-            found.append(Path(root) / file_name)
+            relative_posix = f"{relative_dir}/{file_name}" if relative_dir else file_name
+            found.append((relative_posix, Path(root) / file_name))
     # Deterministic ordering by relative path, whatever the filesystem gave.
-    found.sort(key=lambda path: path.relative_to(folder).as_posix())
-    for path in found:
-        relative = path.relative_to(folder)
-        relative_posix = relative.as_posix()
+    found.sort(key=lambda item: item[0])
+    for relative_posix, path in found:
+        relative = Path(relative_posix)
         reason = ""
         if _is_hidden(relative):
             reason = "hidden file or directory"
@@ -347,7 +374,7 @@ def _discover_folder_files(folder: Path, include: list, exclude: list) -> tuple:
     return candidates, skipped
 
 
-def _resolve_document_inputs(data_path, include: list, exclude: list) -> Optional[dict]:
+def _resolve_document_inputs(data_path, include: list, exclude: list, skip_dir=None) -> Optional[dict]:
     """Classify ``data_path``: None for a single file, else the multi-file plan.
 
     A directory, or a list/tuple of paths, is a document collection
@@ -408,7 +435,7 @@ def _resolve_document_inputs(data_path, include: list, exclude: list) -> Optiona
             "skipped": [],
         }
     if isinstance(data_path, Path) and data_path.is_dir():
-        candidates, skipped = _discover_folder_files(data_path, include, exclude)
+        candidates, skipped = _discover_folder_files(data_path, include, exclude, skip_dir=skip_dir)
         return {
             "kind": "folder",
             "source_path": str(data_path),
@@ -499,6 +526,89 @@ def _load_document_collection(plan: dict, on_error: str) -> tuple:
     return data, diagnostics
 
 
+def _ragsearch_version() -> str:
+    """The installed ragsearch version for the index cache fingerprint.
+
+    A version change invalidates the cache, so a parser, chunking or provider
+    default change in a new release rebuilds once instead of serving an index
+    built by the old code. An uninstalled source tree reports "unknown".
+    """
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("ragsearch")
+    except PackageNotFoundError:
+        return "unknown"
+
+
+def _index_cache_plan(data_path, collection, include_patterns, exclude_patterns, on_error,
+                      chunking_strategy, embedding_free, embedding_provider,
+                      embedding_model_name, embedding_base_url):
+    """The cache identity, fingerprint inputs and configuration for one setup() call.
+
+    Computed before parsing, from the source paths and the options that decide
+    what the index holds. Options that only change how results are served
+    (search_mode, reranker, candidate_k, the LLM, whole_document_context) are
+    deliberately absent: changing them must not invalidate the index.
+    """
+    if collection is not None:
+        kind = collection["kind"]
+        if kind == "folder":
+            # Resolve the folder once; candidate paths under it are then
+            # absolute without resolving every file.
+            folder_resolved = Path(data_path).resolve()
+            candidate_paths = [folder_resolved / relative for _, relative in collection["candidates"]]
+        else:
+            candidate_paths = [Path(path).resolve() for path, _ in collection["candidates"]]
+        identity_paths = [data_path] if kind == "folder" else candidate_paths
+        label = collection["label"]
+        skipped = [
+            [item["source_path"], item["failure_reason"]]
+            for item in collection["skipped"]
+            if not _is_hidden(Path(item["source_path"]))
+        ]
+        is_structured = False
+    else:
+        kind = "file"
+        candidate_paths = [Path(data_path).resolve()]
+        identity_paths = [data_path]
+        label = data_path.stem
+        skipped = []
+        is_structured = data_path.suffix in STRUCTURED_EXTENSIONS
+    resolved_chunking = chunking_strategy
+    if resolved_chunking is None and not is_structured:
+        resolved_chunking = default_unstructured_chunking_strategy()
+    config = {
+        "ragsearch_version": _ragsearch_version(),
+        "kind": kind,
+        "structured": is_structured,
+        "chunking": describe_chunking_strategy(resolved_chunking)
+        if resolved_chunking is not None
+        else "RowChunkingStrategy",
+        "embedding": None
+        if embedding_free
+        else {
+            "provider": _normalize_provider_name(embedding_provider),
+            "model_name": embedding_model_name,
+            "base_url": embedding_base_url,
+        },
+        # Which parser would read the documents; tables do not use one.
+        "liteparse_cli": "" if is_structured else os.environ.get(LiteParseAdapter.ENV_CLI_PATH, ""),
+    }
+    if collection is not None:
+        config["on_error"] = on_error
+    if kind == "folder":
+        config["include"] = list(include_patterns)
+        config["exclude"] = list(exclude_patterns)
+    return {
+        "stem": cache_key_stem(label, kind, identity_paths),
+        "candidate_paths": candidate_paths,
+        "skipped": skipped,
+        "config": config,
+        "is_structured": is_structured,
+    }
+
+
 def setup(data_path: Union[PathInput, Sequence[PathInput]],
           llm_api_key: Optional[str] = None,
           use_chromadb: bool = False,
@@ -522,7 +632,8 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
           include: Optional[Union[str, Sequence[str]]] = None,
           exclude: Optional[Union[str, Sequence[str]]] = None,
           on_error: str = "skip",
-          max_embedding_tokens: Optional[int] = None):
+          max_embedding_tokens: Optional[int] = None,
+          cache_dir: Optional[Union[str, os.PathLike]] = None):
     """
     Initializes the RAG search engine from structured or unstructured data.
 
@@ -603,6 +714,24 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
             folder cannot spend more than intended. None (default) sets no limit. The
             estimate counts the whole text, so a warm embedding cache can make the real
             spend lower.
+        cache_dir (str or Path): Opt-in persistent index cache directory (ADR-0017). The
+            first setup() over a file, folder or list of documents builds the index as usual
+            and saves it there (parsed and chunked records, keyword postings and, for an
+            embedded engine, the vectors); a later setup() with the same cache_dir over
+            unchanged sources reloads it, skipping parsing, chunking, tokenizing and
+            embedding, including the dimension probe. Any source file added, removed,
+            resized or touched, and any indexing configuration change (chunking, embedding
+            provider or model, include/exclude, on_error), rebuilds and overwrites the entry;
+            ``engine.ingestion_diagnostics["index_cache"]`` reports hit or miss and why.
+            A corrupt entry is rebuilt, never served and never an error. The fingerprint is
+            each file's path, size and modification time, so an edit preserving both size and
+            modification time is not detected: delete the entry to force a rebuild. The cache
+            holds a copy of the indexed text, so treat the directory like the data. Without
+            cache_dir nothing changes: an embedding-free engine writes nothing, and an
+            embedded engine keeps only its embedding manifest. With cache_dir and no
+            embeddings_dir, that manifest also lives in cache_dir. cache_dir cannot be
+            combined with use_chromadb: a ChromaDB collection is already persistent, and
+            setup() replaces it on every call, so the two would disagree about what is stored.
     Returns:
         RagSearchEngine: The initialized RAG search engine.
     Raises:
@@ -641,6 +770,10 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         or max_embedding_tokens < 1
     ):
         raise ValueError("max_embedding_tokens must be a positive integer when provided")
+    if cache_dir is not None and (
+        not isinstance(cache_dir, (str, os.PathLike)) or not str(cache_dir).strip()
+    ):
+        raise ValueError("cache_dir must be a non-empty directory path when provided")
     include_patterns = _validate_glob_patterns(include, "include")
     exclude_patterns = _validate_glob_patterns(exclude, "exclude")
 
@@ -689,63 +822,141 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
                 f"so {', '.join(conflicting)} cannot be used with it. Drop the option, or pass an "
                 "embedding provider such as 'cohere' or 'sentence_transformers'."
             )
-    collection = _resolve_document_inputs(data_path, include_patterns, exclude_patterns)
+    collection = _resolve_document_inputs(
+        data_path, include_patterns, exclude_patterns,
+        skip_dir=Path(cache_dir) if cache_dir is not None else None,
+    )
+    if (
+        cache_dir is not None
+        and collection is not None
+        and collection["kind"] == "folder"
+        and Path(cache_dir).resolve() == data_path.resolve()
+    ):
+        raise ValueError(
+            "cache_dir must not be the folder being indexed; put the index cache in a "
+            "subdirectory of it (for example contracts/.ragsearch-cache) or elsewhere."
+        )
 
+    if cache_dir is not None and use_chromadb:
+        raise ValueError(
+            "cache_dir cannot be combined with use_chromadb: the ChromaDB collection is "
+            "already persistent and setup() replaces it on every call, so an index cache "
+            "would disagree with it about what is stored. Drop cache_dir, or use the "
+            "default FAISS backend (or embedding_provider=None) with cache_dir."
+        )
     if use_chromadb:
         # chromadb is an optional extra (#125); fail before any parsing or provider calls.
         import_chromadb()
         if not chromadb_sqlite_path or not chromadb_collection_name:
             raise ValueError("ChromaDB path and collection name must be provided when use_chromadb is True.")
 
-    if collection is not None:
-        ingestion_diagnostics = {
-            "source_path": collection["source_path"],
-            "selected_parser": "",
-            "status": "success",
-            "failure_reason": "",
-            "kind": collection["kind"],
-            "files": [],
+    # Persistent index cache (ADR-0017), opt-in. The fingerprint is computed from the
+    # source paths and indexing options before anything is parsed, so a hit skips parsing,
+    # chunking, tokenizing, embedding and the dimension probe. A miss, for any reason,
+    # builds exactly as setup() always has and then saves the entry.
+    cache_path = Path(cache_dir) if cache_dir is not None else None
+    cached_entry = None
+    cache_plan = None
+    cache_files = None
+    index_cache_diagnostics = None
+    if cache_path is not None:
+        cache_plan = _index_cache_plan(
+            data_path, collection, include_patterns, exclude_patterns, on_error,
+            chunking_strategy, embedding_free, embedding_provider,
+            embedding_model_name, embedding_base_url,
+        )
+        index_cache_diagnostics = {
+            "enabled": True,
+            "hit": False,
+            "reason": "",
+            "path": str(cache_path / f"{cache_plan['stem']}.json"),
+            "format_version": INDEX_CACHE_FORMAT_VERSION,
+            "records": 0,
+            "saved": False,
         }
-        data, file_diagnostics = _load_document_collection(collection, on_error)
-        ingestion_diagnostics["files"] = file_diagnostics
-        parsers = sorted({item["selected_parser"] for item in file_diagnostics if item["selected_parser"]})
-        ingestion_diagnostics["selected_parser"] = ", ".join(parsers)
-        skipped = [item for item in file_diagnostics if item["status"] == "skipped"]
-        if skipped:
-            ingestion_diagnostics["status"] = "success_with_skips"
-            ingestion_diagnostics["failure_reason"] = (
-                f"{len(skipped)} file(s) skipped; see ingestion_diagnostics['files']"
-            )
-        is_structured = False
-        file_name = collection["label"]
-    else:
-        ingestion_diagnostics = {
-            "source_path": str(data_path),
-            "selected_parser": "",
-            "status": "success",
-            "failure_reason": "",
-        }
-        # Load data with specific error handling
         try:
-            if data_path.suffix in STRUCTURED_EXTENSIONS:
-                ingestion_diagnostics["selected_parser"] = "structured/pandas"
-                data = _load_structured_data(data_path)
+            cache_files = fingerprint_files(cache_plan["candidate_paths"])
+        except OSError as exc:
+            # A source vanished between discovery and fingerprinting; the cold
+            # path below reports it the usual way (skip or raise).
+            index_cache_diagnostics["reason"] = f"the sources could not be fingerprinted ({exc})"
+            logger.warning("Index cache not used: %s", index_cache_diagnostics["reason"])
+        if cache_files is not None:
+            cached_entry, miss_reason, _ = load_index_cache(
+                cache_path,
+                cache_plan["stem"],
+                files=cache_files,
+                skipped=cache_plan["skipped"],
+                config=cache_plan["config"],
+            )
+            if cached_entry is not None:
+                index_cache_diagnostics["hit"] = True
+                index_cache_diagnostics["records"] = int(len(cached_entry["index_data"]))
+                logger.info(
+                    "Index cache hit: %s (%d records); parsing and embedding skipped.",
+                    index_cache_diagnostics["path"],
+                    index_cache_diagnostics["records"],
+                )
             else:
-                data = _load_unstructured_data(data_path, diagnostics=ingestion_diagnostics)
-        except RagSearchError:
-            # Preserve RagSearchError from parser (NoDataFoundError, ParsingError, etc.)
-            raise
-        except ValueError as e:
-            # ValueError from _load_structured_data or invalid document structure
-            raise ValueError(f"Failed to load data: {e}") from e
-        except Exception as e:
-            raise RuntimeError(f"Failed to load data: {e}") from e
-        if data.empty:
-            raise NoDataFoundError(f"No data found in input file: {data_path}")
-        is_structured = data_path.suffix in STRUCTURED_EXTENSIONS
-        file_name = data_path.name
+                index_cache_diagnostics["reason"] = miss_reason
+                logger.info("Index cache miss: %s. Building the index.", miss_reason)
 
-    if max_embedding_tokens is not None:
+    if cached_entry is not None:
+        data = cached_entry["data"]
+        ingestion_diagnostics = dict(cached_entry["ingestion_diagnostics"])
+        is_structured = cached_entry["is_structured"]
+        file_name = cached_entry["file_name"]
+    else:
+        if collection is not None:
+            ingestion_diagnostics = {
+                "source_path": collection["source_path"],
+                "selected_parser": "",
+                "status": "success",
+                "failure_reason": "",
+                "kind": collection["kind"],
+                "files": [],
+            }
+            data, file_diagnostics = _load_document_collection(collection, on_error)
+            ingestion_diagnostics["files"] = file_diagnostics
+            parsers = sorted({item["selected_parser"] for item in file_diagnostics if item["selected_parser"]})
+            ingestion_diagnostics["selected_parser"] = ", ".join(parsers)
+            skipped = [item for item in file_diagnostics if item["status"] == "skipped"]
+            if skipped:
+                ingestion_diagnostics["status"] = "success_with_skips"
+                ingestion_diagnostics["failure_reason"] = (
+                    f"{len(skipped)} file(s) skipped; see ingestion_diagnostics['files']"
+                )
+            is_structured = False
+            file_name = collection["label"]
+        else:
+            ingestion_diagnostics = {
+                "source_path": str(data_path),
+                "selected_parser": "",
+                "status": "success",
+                "failure_reason": "",
+            }
+            # Load data with specific error handling
+            try:
+                if data_path.suffix in STRUCTURED_EXTENSIONS:
+                    ingestion_diagnostics["selected_parser"] = "structured/pandas"
+                    data = _load_structured_data(data_path)
+                else:
+                    data = _load_unstructured_data(data_path, diagnostics=ingestion_diagnostics)
+            except RagSearchError:
+                # Preserve RagSearchError from parser (NoDataFoundError, ParsingError, etc.)
+                raise
+            except ValueError as e:
+                # ValueError from _load_structured_data or invalid document structure
+                raise ValueError(f"Failed to load data: {e}") from e
+            except Exception as e:
+                raise RuntimeError(f"Failed to load data: {e}") from e
+            if data.empty:
+                raise NoDataFoundError(f"No data found in input file: {data_path}")
+            is_structured = data_path.suffix in STRUCTURED_EXTENSIONS
+            file_name = data_path.name
+
+    if max_embedding_tokens is not None and cached_entry is None:
+        # On an index cache hit nothing is embedded, so there is no spend to guard.
         # A limit before spending (ADR-0016): estimate from the text that will be
         # embedded and refuse before the first provider request. Chunk overlap can
         # embed a little more than the source text, so the estimate is a floor.
@@ -855,8 +1066,14 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
             raise RuntimeError(f"Failed to initialize embedding model: {e}") from e
 
         # Both backends index the data the same way; only the storage differs (#76).
+        # On an index cache hit the dimension comes from the stored vectors, so the
+        # probe embedding (a provider request) is skipped along with the indexing.
         try:
-            embedding_dim = infer_embedding_dimension(embedding_model)
+            embedding_dim = (
+                cached_entry["embedding_dim"]
+                if cached_entry is not None
+                else infer_embedding_dimension(embedding_model)
+            )
         except ModelNotFoundError:
             # A wrong model name is a configuration error, not a transient probe failure.
             raise
@@ -883,7 +1100,9 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         embedding_model=embedding_model,
         llm_client=llm_client,
         vector_db=vector_db,
-        save_dir=embeddings_dir or "embeddings",
+        # With an index cache and no explicit embeddings_dir, the embedding
+        # manifest lives in the cache directory too, not in ./embeddings.
+        save_dir=embeddings_dir or (str(cache_path) if cache_path is not None else "embeddings"),
         chunking_strategy=chunking_strategy,
         reranker=reranker,
         candidate_k=candidate_k,
@@ -895,6 +1114,9 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         file_name=file_name,
         chromadb_sqlite_path=chromadb_sqlite_path if use_chromadb else None,
         chromadb_collection_name=chromadb_collection_name if use_chromadb else None,
+        prebuilt_index_data=cached_entry["index_data"] if cached_entry is not None else None,
+        prebuilt_lexical_index=cached_entry["lexical_index"] if cached_entry is not None else None,
+        prebuilt_embeddings=cached_entry["vectors"] if cached_entry is not None else None,
     )
 
     logger.info("Setup complete.")
@@ -910,5 +1132,58 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         },
     }
     ingestion_diagnostics["indexing"] = getattr(engine, "indexing_diagnostics", {})
+    if index_cache_diagnostics is not None:
+        if cached_entry is None and cache_files is not None:
+            # A miss built the index the usual way; save it for the next setup().
+            # The stored diagnostics are the ingestion report without the
+            # observability and indexing blocks, which each run regenerates.
+            stored_diagnostics = {
+                key: value
+                for key, value in ingestion_diagnostics.items()
+                if key not in ("observability", "indexing", "index_cache")
+            }
+            try:
+                vectors = None
+                if not embedding_free:
+                    stored_vectors = getattr(vector_db, "stored_vectors", None)
+                    if not callable(stored_vectors):
+                        raise IndexCacheError(
+                            "this vector backend cannot hand back its vectors, so the "
+                            "index was built but not cached"
+                        )
+                    vectors = stored_vectors()
+                manifest_path, cache_bytes = save_index_cache(
+                    cache_path,
+                    cache_plan["stem"],
+                    files=cache_files,
+                    skipped=cache_plan["skipped"],
+                    config=cache_plan["config"],
+                    file_name=file_name,
+                    is_structured=is_structured,
+                    ingestion_diagnostics=stored_diagnostics,
+                    data=data,
+                    index_data=engine.index_data,
+                    lexical_index=engine.lexical_index,
+                    vectors=vectors,
+                )
+                index_cache_diagnostics["saved"] = True
+                index_cache_diagnostics["records"] = int(len(engine.index_data))
+                index_cache_diagnostics["bytes"] = int(cache_bytes)
+                logger.info(
+                    "Index cache saved: %s (%d records, %d bytes).",
+                    manifest_path,
+                    index_cache_diagnostics["records"],
+                    cache_bytes,
+                )
+            except (IndexCacheError, OSError) as exc:
+                index_cache_diagnostics["saved"] = False
+                index_cache_diagnostics["save_error"] = str(exc)
+                logger.warning(
+                    "The index cache could not be saved (%s); the engine is built, "
+                    "and the next setup() will build it again.",
+                    exc,
+                )
+        ingestion_diagnostics["index_cache"] = index_cache_diagnostics
+        engine.index_cache_diagnostics = index_cache_diagnostics
     engine.ingestion_diagnostics = ingestion_diagnostics
     return engine

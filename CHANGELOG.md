@@ -34,6 +34,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   claim about other libraries, and it states its limits (one small local embedding
   model, long-document public sets, a hand-written 10-case cookbook set).
 
+- **Persistent index cache, opt-in** (ADR-0017). `setup(..., cache_dir=...)`
+  saves the built index (parsed and chunked records, BM25 postings and, for an
+  embedded engine, the vectors as a float32 NumPy file) and reloads it on a
+  later `setup()` over unchanged sources, skipping parsing, chunking,
+  tokenizing, embedding and the dimension probe. `ragsearch-mcp --cache-dir`
+  is the same option for the server, so an MCP client restart starts from the
+  saved index. Invalidation is by fingerprint (each candidate file's path,
+  size and modification time, plus the indexing configuration): a changed,
+  added, removed or touched source, or a chunking, embedding model,
+  include/exclude or on_error change, rebuilds with the reason in
+  `engine.ingestion_diagnostics["index_cache"]`. A corrupt entry is rebuilt,
+  never served and never an error; writes are atomic and checksummed, and no
+  pickle is loaded. Without `cache_dir` nothing changes. `cache_dir` cannot be
+  combined with `use_chromadb=True`, whose collection is already persistent
+  and replaced on every call. Measured on a generated 200-document folder
+  (1,800 chunk records, medians of 5): embedding-free cold 0.79s, warm hit
+  0.18s; embedded restart with a warm embedding manifest 4.11s, warm hit
+  0.38s with a deterministic fake embedding model. Reproduce with
+  `python benchmarks/index_cache_benchmark.py`.
+
 ### Changed
 
 - **Post-release housekeeping: public links point at the live surfaces.**

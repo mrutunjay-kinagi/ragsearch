@@ -19,6 +19,7 @@ This folder stores Architecture Decision Records (ADRs) for ragsearch.
 - ADR-0014: agent evaluation harness and synthetic evaluation cases (accepted)
 - ADR-0015: remove ChromaDB mode (superseded by the #76 fix; ChromaDB mode works and stays)
 - ADR-0016: a folder of documents as one index (accepted; implemented for 0.4.0)
+- ADR-0017: persistent index cache, opt-in save and reload (accepted)
 
 ## Conventions
 

@@ -115,7 +115,10 @@ rest of the front door.
 - Other MCP directories that ingest the official registry, and server
   metadata kept current in the repository at each release.
 - Zero-config folder serving that starts fast, with cold-start time
-  measured and published.
+  measured and published. A persistent index cache
+  (`setup(cache_dir=...)`, `ragsearch-mcp --cache-dir`, ADR-0017) saves the
+  built index and reloads it over unchanged sources, so a restart skips
+  parsing and embedding; it is opt-in and fingerprint-invalidated.
 - Client configuration examples for the main MCP clients (Claude Code,
   Claude Desktop, Cursor), verified rather than copied.
 - An evaluation report as a shareable page: retrieval scores, weak
@@ -135,8 +138,8 @@ rest of the front door.
 Theme: from one developer's folder to a team's shared index, without
 breaking local-first.
 
-- A persistent index option with stable record ids, and folder watch or
-  re-index on change.
+- Folder watch or re-index on change, on top of the persistent index cache
+  (ADR-0017), with stable record ids across rebuilds.
 - A first remote connector (for example Drive or S3), chosen by what
   users ask for, done well rather than many connectors done thinly.
 - Access-control design for shared indexes, before any shared hosting.
@@ -167,9 +170,10 @@ breaking local-first.
 - An agent framework, prompt chains or a workflow engine. Use LangChain,
   LlamaIndex or your own loop for that; ragsearch is the search tool
   inside it.
-- A vector database of its own. The index is in memory with an embedding
-  cache on disk, or a persistent ChromaDB collection; a shared,
-  multi-tenant corpus belongs in a real vector database.
+- A vector database of its own. The index is in memory, with an embedding
+  cache and an opt-in persistent index cache on disk, or a persistent
+  ChromaDB collection; a shared, multi-tenant corpus belongs in a real
+  vector database.
 - A generic hosted RAG chat product, reselling model tokens (bring your
   own keys), or gating the library, local MCP server or evaluation
   behind a paywall. A hosted MCP endpoint as a separate service is
