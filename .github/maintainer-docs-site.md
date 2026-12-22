@@ -1,5 +1,14 @@
 # Maintainer steps: deploy the docs site (#111)
 
+Status, 22 Dec 2026: done. The workflow and Pages setting are in place and
+the site is live at https://mrutunjay-kinagi.github.io/ragsearch/ since the
+0.4.0 release merge to `master`, with `llms.txt` served at the site root.
+The public links were pointed at it in the post-release housekeeping pull
+request (README, `llms.txt`, `pyproject.toml` documentation URL, which
+reaches PyPI at the next release). One click remains: set the repository
+About website field to https://mrutunjay-kinagi.github.io/ragsearch/ .
+The steps below are kept as the record of how it was set up.
+
 The docs site is ready to build and deploy. Two things cannot be done by the
 automation that prepared it: it cannot write files under `.github/workflows/`
 (the GitHub App has no workflows permission) and it cannot change repository
@@ -131,7 +140,7 @@ Then check:
 - Settings, Environments, `github-pages`: deployment branches limited to
   `master` (the default for the default branch; confirm it).
 
-## Step 4: point the public links at the site (after it is live)
+## Step 4: point the public links at the site (done, except the About website field)
 
 Only once the URL above loads, in one small pull request to `develop`:
 

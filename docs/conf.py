@@ -2,9 +2,8 @@
 #
 # The site is Sphinx + MyST (Markdown guides) + the Read the Docs theme, the
 # stack already declared in the docs dependency group in pyproject.toml.
-# Deployment to GitHub Pages is described in .github/maintainer-docs-site.md
-# (#111); the workflow file itself needs a maintainer to add it, because the
-# automation that prepared this change cannot write .github/workflows/.
+# Deployed to GitHub Pages from master by .github/workflows/docs.yml (#111);
+# the maintainer record is .github/maintainer-docs-site.md.
 
 import importlib.util
 import os
@@ -73,9 +72,8 @@ myst_heading_anchors = 3
 html_theme = 'sphinx_rtd_theme'
 html_title = 'ragsearch'
 html_short_title = 'ragsearch'
-# The GitHub Pages project site for this repository. Set now so canonical
-# URLs are right from the first deploy; the site itself goes live when a
-# maintainer enables Pages and adds the workflow (#111).
+# The GitHub Pages project site for this repository, live since the 0.4.0
+# release (22 Dec 2026). Canonical URLs point here.
 html_baseurl = 'https://mrutunjay-kinagi.github.io/ragsearch/'
 html_theme_options = {
     'navigation_depth': 3,

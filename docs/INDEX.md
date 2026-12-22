@@ -5,8 +5,11 @@ orphan: true
 # ragsearch documentation
 
 The map of this folder, for browsing on GitHub. The same pages are built into
-the documentation site (Sphinx, see `conf.py` and `index.rst`); this file is
-kept out of the site navigation because the site has its own.
+the [documentation site](https://mrutunjay-kinagi.github.io/ragsearch/)
+(Sphinx, see `conf.py` and `index.rst`); this file is kept out of the site navigation because the site
+has its own. The MCP server is also listed in the [official MCP
+Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.mrutunjay-kinagi/ragsearch)
+as `io.github.mrutunjay-kinagi/ragsearch` (0.4.0).
 
 ## Quick Start
 

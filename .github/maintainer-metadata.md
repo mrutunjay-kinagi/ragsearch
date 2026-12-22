@@ -17,14 +17,22 @@ Search tools for LLM agents over your own CSVs and documents: agent toolkit, MCP
 
 That matches the PyPI summary in `pyproject.toml` word for word, so every
 surface tells the same story. Set it in Settings, or the gear icon next to
-"About" on the repository home page. While there, set the website field to
-the documentation site once #111 lands; until then leave it pointing at the
-docs folder or empty rather than a dead link.
+"About" on the repository home page.
+
+Still to do there: set the website field to the live documentation site,
+exactly:
+
+```text
+https://mrutunjay-kinagi.github.io/ragsearch/
+```
 
 ## GitHub topics
 
-Replace the current topics (which include the typo-adjacent `augument`) with
-exactly these ten:
+Not done as of 22 Dec 2026: the live topics still read `ai, augument,
+citations, embeddings, faiss, genai, generative-ai, generator, llms, mcp,
+mcp-server, mcp-tools, open-table-format, opensource, rag, ragsearch,
+retrieval, retrieval-augmented-generation`. Replace them with exactly
+these ten:
 
 ```text
 rag, retrieval-augmented-generation, llm, agents, tool-use, mcp, embeddings, faiss, citations, python
@@ -59,8 +67,10 @@ too generic to help discovery.
   but the claim must wait for the gate.
 - Keep `Development Status :: 3 - Alpha` until the 1.0 API freeze. Honesty
   is a feature here.
-- Change the documentation URL from the GitHub `docs/` folder to the
-  deployed documentation site when #111 lands. Until then keep it: a raw
-  folder beats a dead link.
+- Documentation URL: changed in `pyproject.toml` to the live site
+  (https://mrutunjay-kinagi.github.io/ragsearch/) after the 0.4.0 deploy,
+  with an MCP Registry project URL alongside it. Both take effect on PyPI
+  at the next release; the 0.4.0 PyPI page still shows the old docs-folder
+  URL, because published metadata is frozen.
 - Author email: decided 22 Dec 2026 to keep the public author email in
   `pyproject.toml` authors. No change.

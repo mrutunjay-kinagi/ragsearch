@@ -4,7 +4,13 @@ ragsearch
 Search tools for LLM agents over your own CSVs and documents: agent toolkit,
 MCP server, cited RAG answers, built-in evaluation.
 
-Install with ``pip install ragsearch``, then start with the :doc:`quickstart`.
+Install with ``pip install ragsearch`` (current release 0.4.0 on
+`PyPI <https://pypi.org/project/ragsearch/>`_), then start with the
+:doc:`quickstart`. The MCP server is listed in the official MCP Registry as
+`io.github.mrutunjay-kinagi/ragsearch
+<https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.mrutunjay-kinagi/ragsearch>`_
+(0.4.0), which launches the no-key server with
+``uvx --from 'ragsearch[mcp]==0.4.0' ragsearch <path>``.
 The project overview, including a no-API-key first run, lives in the
 `README on GitHub <https://github.com/mrutunjay-kinagi/ragsearch#readme>`_.
 Coding agents should start from `llms.txt <llms.txt>`_.

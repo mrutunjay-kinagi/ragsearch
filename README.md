@@ -157,6 +157,11 @@ ragsearch-mcp /data/claims.csv
 uvx --from 'ragsearch[mcp]' ragsearch /data/claims.csv
 ```
 
+That uvx form is also how the [official MCP Registry
+listing](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.mrutunjay-kinagi/ragsearch)
+(`io.github.mrutunjay-kinagi/ragsearch`, 0.4.0) launches the server, pinned
+to the listed version.
+
 With a Cohere key, install the Cohere extra as well and set the key; the
 server then searches by meaning with Cohere embeddings:
 
@@ -238,6 +243,13 @@ The same works on a CSV. With an embedding provider (Cohere by default, so `COHE
 
 ## Documentation
 
+- [Documentation site](https://mrutunjay-kinagi.github.io/ragsearch/):
+  every guide below, with search. The same pages are in
+  [`docs/`](./docs/INDEX.md) for browsing on GitHub.
+- [MCP Registry listing](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.mrutunjay-kinagi/ragsearch):
+  `io.github.mrutunjay-kinagi/ragsearch`, version 0.4.0, active in the
+  official MCP Registry. The listing installs the no-key server with
+  `uvx --from 'ragsearch[mcp]==0.4.0' ragsearch <path>`.
 - [Quickstart](./docs/quickstart.md): install, index a small claims file, get
   a cited answer. The script is tested as written.
 - [Using ragsearch as an agent tool](./docs/agent-tools.md): tool definitions
