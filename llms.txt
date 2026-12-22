@@ -20,6 +20,7 @@ The links below are the Markdown sources on the `master` branch, which matches t
 
 ## Evaluation
 
+- [Benchmarks](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/benchmarks.md): Retrieval quality by search mode (hybrid, keyword, semantic, embedding-free) on public datasets, plus install size, time to first cited result and MCP start, with method, raw counts and limits
 - [Benchmark interpretation](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/benchmark-interpretation.md): How to read evaluation summaries, per-case metrics and pass/fail results
 - [Evaluation cases example](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/quickstart/eval_cases.json): The JSON format of evaluation cases, with retrieval expectations
 - [Evaluating an agent](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/agent-evaluation.md): Running tasks through a real or scripted model with the toolkit, spending guards, the report, and generating evaluation cases from a corpus

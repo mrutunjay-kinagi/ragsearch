@@ -19,12 +19,17 @@ Datasets:
 - ``<name>+idsent``: the same, with the identifier inside a sentence ("What is the status of ...?");
 - ``cookbook``: ``samples/cookbook`` of this repository.
 
-Methods: ``semantic`` and ``keyword`` are the two rankings; ``rrf`` is reciprocal rank fusion with
-k=60, which hybrid mode used up to 0.3.0; ``hybrid`` is the fusion hybrid mode uses now. The
-candidates are the top ``max(4 * top_k, 20)`` of each ranking, as in the engine.
+Methods: ``semantic`` and ``keyword`` are the two rankings; ``embedding-free`` is the keyword
+ranking an engine built with no embedding model returns, which is the same BM25 ranking, so its
+numbers equal ``keyword`` by construction and the difference is operational (no model, no key, no
+download; see benchmarks/first_run_benchmark.py); ``rrf`` is reciprocal rank fusion with k=60,
+which hybrid mode used up to 0.3.0; ``hybrid`` is the fusion hybrid mode uses now. The candidates
+are the top ``max(4 * top_k, 20)`` of each ranking, as in the engine.
 
 Metrics: the share of queries whose first result is relevant (``hit@1``) or that have a relevant
-result in the top 3 (``hit@3``), for a ``top_k=5`` search; nDCG at 10 for a ``top_k=10`` search.
+result in the top 3 (``hit@3``), for a ``top_k=5`` search; mean reciprocal rank and nDCG at 10
+(``mrr@10``, ``ndcg@10``) for a ``top_k=10`` search. The JSON output also carries the raw
+``hit@1`` and ``hit@3`` counts, so a rate can always be checked against its denominator.
 
 The numbers depend on the embedding model, and a difference of a few thousandths between two
 methods on a few hundred queries is noise. See docs/adr/ADR-0013-hybrid-search.md.
@@ -44,7 +49,7 @@ from typing import Callable, Dict, List, Sequence, Tuple
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BEIR_URL = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/{name}.zip"
 DEFAULT_DATASETS = ("cookbook", "scifact+ids", "scifact+idsent", "scifact", "nfcorpus")
-METHODS = ("semantic", "keyword", "rrf", "hybrid")
+METHODS = ("semantic", "keyword", "embedding-free", "rrf", "hybrid")
 ID_VARIANT_RECORDS = 5000
 ID_VARIANT_QUERIES = 300
 ID_TEMPLATES = (
@@ -72,7 +77,8 @@ def rank(method: str, index, query: str, dense: Ranking, lexical: Ranking, top_k
 
     if method == "semantic":
         return [doc for doc, _ in dense[:top_k]]
-    if method == "keyword":
+    if method in ("keyword", "embedding-free"):
+        # An embedding-free engine has no vector index; its search is this BM25 ranking.
         return [doc for doc, _ in lexical[:top_k]]
     depth = candidate_depth(top_k)
     dense, keyword_ids = dense[:depth], [doc for doc, _ in lexical[:depth]]
@@ -101,8 +107,12 @@ def ndcg(ranked: Sequence[int], relevant: Dict[int, int], k: int = 10) -> float:
 
 
 def evaluate(method: str, index, queries: Sequence[str], relevant: Sequence[Dict[int, int]], dense, lexical) -> Dict[str, float]:
-    """Mean ``hit@1``, ``hit@3`` and ``ndcg@10`` of ``method`` over the queries that have a relevant record."""
-    hit1 = hit3 = total = 0.0
+    """Mean ``hit@1``, ``hit@3``, ``mrr@10`` and ``ndcg@10`` over the queries that have a relevant record.
+
+    ``hit@1_count`` and ``hit@3_count`` are the raw numerators behind the rates.
+    """
+    hit1 = hit3 = 0
+    reciprocal = total = 0.0
     count = 0
     for query, wanted, dense_ranking, lexical_ranking in zip(queries, relevant, dense, lexical):
         if not any(grade > 0 for grade in wanted.values()):
@@ -111,10 +121,15 @@ def evaluate(method: str, index, queries: Sequence[str], relevant: Sequence[Dict
         first = first_hit(rank(method, index, query, dense_ranking, lexical_ranking, 5), wanted)
         hit1 += first == 1
         hit3 += 1 <= first <= 3
+        first10 = first_hit(rank(method, index, query, dense_ranking, lexical_ranking, 10), wanted)
+        reciprocal += 1.0 / first10 if first10 else 0.0
         total += ndcg(rank(method, index, query, dense_ranking, lexical_ranking, 10), wanted)
     if not count:
-        return {"queries": 0, "hit@1": 0.0, "hit@3": 0.0, "ndcg@10": 0.0}
-    return {"queries": count, "hit@1": hit1 / count, "hit@3": hit3 / count, "ndcg@10": total / count}
+        return {"queries": 0, "hit@1": 0.0, "hit@3": 0.0, "mrr@10": 0.0, "ndcg@10": 0.0,
+                "hit@1_count": 0, "hit@3_count": 0}
+    return {"queries": count, "hit@1": hit1 / count, "hit@3": hit3 / count,
+            "mrr@10": reciprocal / count, "ndcg@10": total / count,
+            "hit@1_count": hit1, "hit@3_count": hit3}
 
 
 # --- Data ---------------------------------------------------------------------------------------------
@@ -240,7 +255,7 @@ def run(datasets: Sequence[str], model_name: str, cache_dir: Path) -> List[dict]
 
 def format_table(results: Sequence[dict]) -> str:
     lines = []
-    for metric in ("hit@1", "hit@3", "ndcg@10"):
+    for metric in ("hit@1", "hit@3", "mrr@10", "ndcg@10"):
         lines.append(f"\n{metric}\n")
         lines.append("| Dataset | Records | Queries | " + " | ".join(METHODS) + " |")
         lines.append("| --- | --- | --- | " + " | ".join("---" for _ in METHODS) + " |")
