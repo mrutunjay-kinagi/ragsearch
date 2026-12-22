@@ -41,6 +41,7 @@ as `io.github.mrutunjay-kinagi/ragsearch` (0.4.0).
 | [Troubleshooting Guide](./troubleshooting.md) | Common issues and solutions | Users experiencing problems |
 | [Benchmarks](./benchmarks.md) | Retrieval quality by search mode, install size, first cited result and MCP start, with method and limits | Evaluators |
 | [Benchmark Interpretation Guide](./benchmark-interpretation.md) | Understanding test results and metrics | QA & maintainers |
+| [Performance](./performance.md) | Setup and search timings on a 10,000-record table and a 500-document folder, and how to reproduce them | Developers, QA & maintainers |
 
 ## Architecture & Design
 
@@ -88,6 +89,7 @@ docs/
 ├── troubleshooting.md                    # Common issues & solutions
 ├── benchmarks.md                         # Mode comparison, install and first-run numbers
 ├── benchmark-interpretation.md           # Metrics & test results
+├── performance.md                        # Setup/search timings and the benchmark
 ├── adr/                                  # Architecture decisions
 │   ├── README.md
 │   ├── ADR-0002-document-parsing-pipeline.md

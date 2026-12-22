@@ -11,19 +11,20 @@ The links below are the Markdown sources on the `master` branch, which matches t
 - [Documentation site](https://mrutunjay-kinagi.github.io/ragsearch/): Rendered guides, with search
 - [MCP Registry listing](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.mrutunjay-kinagi/ragsearch): io.github.mrutunjay-kinagi/ragsearch 0.4.0, active
 - [Quickstart](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/quickstart.md): Install, index a small insurance-claims CSV, and get a cited answer; the script is tested as written
-- [API reference and cheat sheet](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/reference-api-cheat-sheet.md): Every `setup()` parameter, the result shapes of `search()` and `answer()`, `as_tools()` options, the evaluation functions and the engine's diagnostics
-- [Using ragsearch as an agent tool](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/agent-tools.md): `engine.as_tools()`: tool definitions for the Anthropic and OpenAI APIs, complete tool loops, token budgets, usage tracking and the error format
+- [API reference and cheat sheet](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/reference-api-cheat-sheet.md): Every `setup()` parameter, result shapes, `as_tools()` options and diagnostics
+- [Using ragsearch as an agent tool](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/agent-tools.md): `engine.as_tools()`: tool definitions, tool loops, budgets, usage and errors
 - [Serving an index over MCP](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/mcp-server.md): The `ragsearch-mcp` command, its options, and configuration for Claude Code, Claude Desktop and other MCP clients
 - [Comparison with LangChain, LlamaIndex and vector databases](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/comparison.md): When to use a framework or vector database instead, and honest limits
 - [Examples](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/examples/README.md): Three runnable offline, no-key examples: folder search, CSV agent tools, MCP client configuration
 - [Troubleshooting](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/troubleshooting.md): Empty results, setup and API-key errors, embedding-cache warnings, slow indexing, and the list of known limitations
-- [Advanced usage](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/advanced-usage.md): Basic usage in full, diagnostics and incremental indexing, retrieval tuning, evaluation, the web interface, provider configuration and the ChromaDB backend
+- [Advanced usage](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/advanced-usage.md): Diagnostics, incremental indexing, tuning, evaluation, web interface, providers, ChromaDB
 - [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, installation, the no-API-key, embedding-free first run, and links to every guide
 
 ## Evaluation
 
-- [Benchmarks](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/benchmarks.md): Retrieval quality by mode on public datasets, install size, first cited result and MCP start, with method and limits
+- [Benchmarks](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/benchmarks.md): Retrieval quality by mode, install and first-result timings, method and limits
 - [Benchmark interpretation](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/benchmark-interpretation.md): How to read evaluation summaries, per-case metrics and pass/fail results
+- [Performance](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/performance.md): Setup and search timings on larger corpora, hotspots fixed, FAISS thread setting
 - [Evaluation cases example](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/quickstart/eval_cases.json): The JSON format of evaluation cases, with retrieval expectations
 - [Evaluating an agent](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/agent-evaluation.md): Running tasks through a real or scripted model with the toolkit, spending guards, the report, and generating evaluation cases from a corpus
 - [Engine factory example](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/quickstart/build_engine.py): A `build_engine()` function for `python -m ragsearch.evaluation --engine-factory`
