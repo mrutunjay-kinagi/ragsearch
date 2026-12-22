@@ -222,7 +222,7 @@ def extract_embeddings(response: Any) -> List[List[float]]:
         if not isinstance(embedding, (list, tuple)) or not embedding:
             raise ValueError("Each embedding must be a non-empty numeric sequence.")
         try:
-            normalized.append([float(value) for value in embedding])
+            normalized.append(list(map(float, embedding)))
         except (TypeError, ValueError) as exc:
             raise ValueError("Each embedding must be a numeric sequence.") from exc
 

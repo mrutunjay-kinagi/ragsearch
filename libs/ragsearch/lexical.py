@@ -40,8 +40,10 @@ to ``BM25Index``, or ``frozenset()`` to switch the list off.
 
 from __future__ import annotations
 
+import heapq
 import math
 import re
+from bisect import bisect_left
 from collections import Counter
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -79,9 +81,12 @@ def tokenize(text: object) -> List[str]:
     tokens: List[str] = []
     for token in _TOKEN.findall(str(text).lower()):
         tokens.append(token)
-        parts = [part for part in _PART_SEPARATOR.split(token) if part]
-        if len(parts) > 1:
-            tokens.extend(parts)
+        # Most tokens hold no separator; splitting every one was a measurable
+        # share of index build time on a 10,000-record table.
+        if "." in token or "-" in token or "_" in token:
+            parts = [part for part in _PART_SEPARATOR.split(token) if part]
+            if len(parts) > 1:
+                tokens.extend(parts)
     return tokens
 
 
@@ -126,15 +131,27 @@ class BM25Index:
         self.b = float(b)
         self.max_df_ratio = max_df_ratio
         self.stopwords = QUERY_STOPWORDS if stopwords is None else frozenset(str(word).lower() for word in stopwords)
-        self._postings: Dict[str, List[Tuple[int, int]]] = {}
+        # Postings hold (doc_id, tf_factor): the BM25 term-frequency factor
+        # frequency * (k1 + 1) / (frequency + k1 * length_norm), which depends
+        # only on the record, so it is computed once here instead of on every
+        # search. A search then adds idf * tf_factor per posting.
+        self._postings: Dict[str, List[Tuple[int, float]]] = {}
         self._lengths: List[int] = []
-        for doc_id, text in enumerate(texts):
+        per_record_counts = []
+        for text in texts:
             counts = Counter(tokenize(text))
+            per_record_counts.append(counts)
             self._lengths.append(sum(counts.values()))
-            for term, frequency in counts.items():
-                self._postings.setdefault(term, []).append((doc_id, frequency))
         self.size = len(self._lengths)
         self._average_length = (sum(self._lengths) / self.size) if self.size else 0.0
+        for doc_id, counts in enumerate(per_record_counts):
+            norm = 1.0 - self.b
+            if self._average_length:
+                norm += self.b * self._lengths[doc_id] / self._average_length
+            denominator_base = self.k1 * norm
+            for term, frequency in counts.items():
+                factor = frequency * (self.k1 + 1.0) / (frequency + denominator_base)
+                self._postings.setdefault(term, []).append((doc_id, factor))
 
     def __len__(self) -> int:
         return self.size
@@ -179,14 +196,37 @@ class BM25Index:
         for term in self.query_terms(query):
             postings = self._postings[term]
             idf = self._idf(len(postings))
-            for doc_id, frequency in postings:
-                norm = 1.0 - self.b
-                if self._average_length:
-                    norm += self.b * self._lengths[doc_id] / self._average_length
-                gain = idf * frequency * (self.k1 + 1.0) / (frequency + self.k1 * norm)
-                scores[doc_id] = scores.get(doc_id, 0.0) + gain
-        ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
-        return ranked[:top_k]
+            for doc_id, factor in postings:
+                scores[doc_id] = scores.get(doc_id, 0.0) + idf * factor
+        if top_k < len(scores):
+            # A common term matches thousands of records and top_k is small:
+            # selecting the best few beats sorting every match. The negated
+            # score keeps equal scores ordered by document id, as sorted did.
+            return [
+                (doc_id, -negated)
+                for negated, doc_id in heapq.nsmallest(
+                    top_k, ((-score, doc_id) for doc_id, score in scores.items())
+                )
+            ]
+        return sorted(scores.items(), key=lambda item: (-item[1], item[0]))[:top_k]
+
+    @staticmethod
+    def _wanted_in_postings(postings: List[Tuple[int, float]], wanted: Set[int]) -> List[int]:
+        """The wanted doc ids present in ``postings`` (which are in doc-id order).
+
+        Hybrid search asks about a handful of candidates, while a common
+        term's postings run to thousands of records: probing each wanted id
+        with a binary search beats scanning the whole list. When the wanted
+        set is the larger side, scanning is cheaper, so both paths stay.
+        """
+        if len(postings) > 4 * len(wanted):
+            found = []
+            for doc_id in wanted:
+                position = bisect_left(postings, doc_id, key=lambda posting: posting[0])
+                if position < len(postings) and postings[position][0] == doc_id:
+                    found.append(doc_id)
+            return found
+        return [doc_id for doc_id, _ in postings if doc_id in wanted]
 
     def _idf(self, frequency: int) -> float:
         return math.log(1.0 + (self.size - frequency + 0.5) / (frequency + 0.5))
@@ -214,9 +254,8 @@ class BM25Index:
         for term in self._evidence_terms(query):
             weight = self._idf(self.document_frequency(term))
             total += weight
-            for doc_id, _ in self._postings.get(term, ()):
-                if doc_id in wanted:
-                    evidence[doc_id] += weight
+            for doc_id in self._wanted_in_postings(self._postings.get(term, []), wanted):
+                evidence[doc_id] += weight
         identified = self.identifier_matches(query, wanted)
         for doc_id in evidence:
             evidence[doc_id] = 1.0 if doc_id in identified else (min(evidence[doc_id] / total, 1.0) if total else 0.0)
@@ -237,7 +276,7 @@ class BM25Index:
         for term in self._evidence_terms(query):
             postings = self._postings.get(term, ())
             if 0 < len(postings) <= limit and any(character.isdigit() for character in term):
-                found.update(doc_id for doc_id, _ in postings if doc_id in wanted)
+                found.update(self._wanted_in_postings(list(postings), wanted))
         return found
 
     def _evidence_terms(self, query: object) -> List[str]:
@@ -258,7 +297,7 @@ class BM25Index:
         if not wanted:
             return found
         for term in self.query_terms(query, include_common):
-            found.update(doc_id for doc_id, _ in self._postings[term] if doc_id in wanted)
+            found.update(self._wanted_in_postings(self._postings[term], wanted))
             if len(found) == len(wanted):
                 break
         return found

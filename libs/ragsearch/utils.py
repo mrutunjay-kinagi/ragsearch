@@ -81,16 +81,15 @@ def insert_embeddings_to_vector_db(vector_db, data, metadata_columns):
     FAISS backend keeps the per-record ``insert`` path.
     """
     try:
+        # to_dict("records") and tolist() instead of iterrows(): building a
+        # pandas Series per record was a measurable share of setup time on a
+        # 10,000-record table, for the same dicts.
+        embeddings = data["embedding"].tolist()
+        metadatas = data[metadata_columns].to_dict("records")
         if hasattr(vector_db, "insert_many"):
-            embeddings = [row["embedding"] for _, row in data.iterrows()]
-            metadatas = [
-                {col: row[col] for col in metadata_columns} for _, row in data.iterrows()
-            ]
             vector_db.insert_many(embeddings, metadatas)
         else:
-            for _, row in data.iterrows():
-                embedding = row["embedding"]
-                metadata = {col: row[col] for col in metadata_columns}
+            for embedding, metadata in zip(embeddings, metadatas):
                 vector_db.insert(embedding=embedding, metadata=metadata)
 
         logging.info("Embeddings and metadata successfully stored in the vector database.")

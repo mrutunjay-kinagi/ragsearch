@@ -57,11 +57,36 @@ class VectorDB:
             embedding (list): The embedding vector to insert.
             metadata (dict): Metadata associated with the embedding.
         """
-        normalized = self._normalize_embedding(embedding)
+        self.insert_many([embedding], [metadata])
+
+    def insert_many(self, embeddings: list, metadatas: list) -> None:
+        """Insert a batch of embeddings with one FAISS add.
+
+        Normalising and adding one record at a time was a measurable share of
+        setup time on a 10,000-record table. The batch is validated before
+        anything is added, so a zero vector or a wrong dimension leaves the
+        index unchanged instead of half inserted.
+        """
+        if len(embeddings) != len(metadatas):
+            raise ValueError(
+                f"embeddings and metadatas must have the same length, got {len(embeddings)} and {len(metadatas)}"
+            )
+        if not embeddings:
+            return
         np = _import_numpy()
-        self.index.add(np.array([normalized], dtype=np.float32))
-        self.metadata_store[self.current_id] = metadata
-        self.current_id += 1
+        vectors = np.array(embeddings, dtype=np.float32)
+        if vectors.ndim != 2 or vectors.shape[1] != self.embedding_dim:
+            raise ValueError(
+                f"embedding dimension {vectors.shape[1] if vectors.ndim == 2 else 'unknown'} "
+                f"does not match the FAISS index dimension {self.embedding_dim}"
+            )
+        norms = np.linalg.norm(vectors, axis=1)
+        if np.any(norms == 0):
+            raise ValueError("Cannot normalize a zero vector.")
+        self.index.add(vectors / norms[:, None])
+        for metadata in metadatas:
+            self.metadata_store[self.current_id] = metadata
+            self.current_id += 1
 
     @staticmethod
     def _normalize_embedding(embedding: list):
