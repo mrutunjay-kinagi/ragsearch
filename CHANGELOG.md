@@ -11,6 +11,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - **A retrieval evaluation report in one command.** `python -m ragsearch.evaluation report data.csv --cases cases.json` indexes the file, runs the cases in every search mode the engine has and writes `ragsearch-eval-report.html`: hit rates and MRR per mode with a chart, the questions that went wrong with what came back instead, and the misses that came back without the weak-result flag. The page is one self-contained file with no scripts and no network requests. It makes no LLM request. The data path can be a folder of documents, and `--embedding-provider none` runs it keyword only with no key, on a folder or a CSV; `--include` and `--exclude` filter a folder as in `setup()`. On a folder index the report names the source files and the file each top result came from. `ragsearch.eval_report` has `build_retrieval_report`, `render_retrieval_report` and `write_retrieval_report` for use from Python. This revives the report first proposed in #177, adapted to embedding-free setup, the folder index and the hybrid fusion rewrite.
+- **Copy-paste MCP client configurations.** The MCP guide now gives verified
+  no-key and Cohere configurations for Claude Desktop, Claude Code, Cursor
+  and VS Code, all starting the registry install command
+  `uvx --from 'ragsearch[mcp]==0.4.0' ragsearch /absolute/path` (the Cohere
+  variant adds the `cohere` extra and the key). Each client's file location
+  and format follow its current official documentation, including VS Code's
+  portable `mcpServers` format in `~/.copilot/mcp-config.json` or a
+  workspace-root `.mcp.json`, with the deprecated `.vscode/mcp.json` `servers`
+  format called out as not for new setups.
 
 ### Changed
 
