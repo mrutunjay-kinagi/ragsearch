@@ -7,7 +7,7 @@ license = "MIT"
 readme = "README.md"
 homepage = "https://github.com/mrutunjay-kinagi/ragsearch"
 repository = "https://github.com/mrutunjay-kinagi/ragsearch"
-documentation = "https://github.com/mrutunjay-kinagi/ragsearch/tree/master/docs"
+documentation = "https://mrutunjay-kinagi.github.io/ragsearch/"
 keywords = ["rag", "retrieval-augmented-generation", "llm", "agents", "agent-tools", "tool-use", "mcp", "embeddings", "hybrid-search", "bm25", "faiss", "citations", "pdf", "csv"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -28,6 +28,7 @@ packages = [
 [tool.poetry.urls]
 "Changelog" = "https://github.com/mrutunjay-kinagi/ragsearch/blob/master/CHANGELOG.md"
 "Issues" = "https://github.com/mrutunjay-kinagi/ragsearch/issues"
+"MCP Registry" = "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.mrutunjay-kinagi/ragsearch"
 
 [tool.poetry.dependencies]
 # <4.0 is required by Poetry because cohere declares requires-python "<4.0,>=3.9"; that still

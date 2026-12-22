@@ -90,7 +90,7 @@ Answer response fields:
 
 **Context budget.** `answer()` adds sources in score order until the next one would exceed `max_context_tokens` estimated tokens (default 3000). If even the first source is too large, a truncated prefix of it is sent. Set it per engine with `setup(..., max_context_tokens=...)`, or per call with `answer(..., max_context_tokens=...)`. `None` on the engine disables the cap. The default suits Ollama's default 4096-token context window with room for the instructions and the answer. Raise it for large-context models such as Cohere's Command A (256K).
 
-**Whole-document questions.** Unstructured files are split into chunks (150 words, 30 overlap), and `answer()` sends only the top `top_k` chunks. A question that needs facts from across a whole document, such as "Who are the parties in this case?", may need a higher `top_k`, e.g. `answer(question, top_k=10)`. Sending whole documents that fit the budget is planned in [#120](https://github.com/mrutunjay-kinagi/ragsearch/issues/120).
+**Whole-document questions.** Unstructured files are split into chunks (150 words, 30 overlap) for search. Since 0.4.0, when a whole source document fits the context budget, `answer()` sends it once, marked as the whole document, instead of only the matched chunks, so facts elsewhere in the document reach the model ([#120](https://github.com/mrutunjay-kinagi/ragsearch/issues/120)). Opt out with `whole_document_context=False`. For a document too large for the budget, a higher `top_k`, e.g. `answer(question, top_k=10)`, still widens what the model sees.
 
 ### Unstructured files (PDF/DOCX/HTML/Markdown/text)
 

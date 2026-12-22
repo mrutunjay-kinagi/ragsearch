@@ -21,6 +21,8 @@ RAW_PREFIX = "https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/maste
 EXTERNAL_LINKS = {
     "https://github.com/mrutunjay-kinagi/ragsearch/issues",
     "https://pypi.org/project/ragsearch/",
+    "https://mrutunjay-kinagi.github.io/ragsearch/",
+    "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.mrutunjay-kinagi/ragsearch",
 }
 MAX_BYTES = 10_000
 

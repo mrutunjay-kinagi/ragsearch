@@ -12,6 +12,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **A retrieval evaluation report in one command.** `python -m ragsearch.evaluation report data.csv --cases cases.json` indexes the file, runs the cases in every search mode the engine has and writes `ragsearch-eval-report.html`: hit rates and MRR per mode with a chart, the questions that went wrong with what came back instead, and the misses that came back without the weak-result flag. The page is one self-contained file with no scripts and no network requests. It makes no LLM request. The data path can be a folder of documents, and `--embedding-provider none` runs it keyword only with no key, on a folder or a CSV; `--include` and `--exclude` filter a folder as in `setup()`. On a folder index the report names the source files and the file each top result came from. `ragsearch.eval_report` has `build_retrieval_report`, `render_retrieval_report` and `write_retrieval_report` for use from Python. This revives the report first proposed in #177, adapted to embedding-free setup, the folder index and the hybrid fusion rewrite.
 
+### Changed
+
+- **Post-release housekeeping: public links point at the live surfaces.**
+  0.4.0 shipped on 22 Dec 2026, the documentation site is live at
+  https://mrutunjay-kinagi.github.io/ragsearch/ and the official MCP
+  Registry listing `io.github.mrutunjay-kinagi/ragsearch` 0.4.0 is active,
+  so the README, docs index, docs landing page, MCP guide and `llms.txt`
+  now link to both, and `llms.txt` states the current release. The
+  `pyproject.toml` documentation URL moves from the GitHub `docs/` folder
+  to the site, with an MCP Registry project URL added; both reach PyPI at
+  the next release, because published metadata is frozen. `server.json`
+  `websiteUrl` now points at the site's MCP page and reaches the registry
+  with the next listing version. Stale wording swept in the same change:
+  the roadmap records 0.4.0 as shipped (0.5.0 is next, with the official
+  registry listing done), advanced usage no longer calls whole-document
+  context planned, and the maintainer checklists record the docs deploy
+  and registry publish as done, with the repository website field and
+  topics still maintainer clicks. No code or install command changed;
+  ChromaDB remains a supported optional extra.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

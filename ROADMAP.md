@@ -39,21 +39,14 @@ add them. How it compares with frameworks and vector databases, and when
 to use those instead, is in the
 [comparison page](./docs/comparison.md).
 
-## Shipped: 0.3.0
+## Shipped: 0.4.0
 
-**0.3.0** (December 2026, current release on PyPI): the agent toolkit
-(`engine.as_tools()` for Anthropic and OpenAI tool calling, with result
-caps, session budgets and usage tracking), the `ragsearch-mcp` server,
-semantic, keyword (BM25) and hybrid search, the weak-result signal,
-exact-match `grep`, opt-in read-only SQL over tables, cited
-`answer()`, retrieval and agent evaluation, numeric table columns and
-DOCX tables. Earlier releases (0.2.0 and before) are in the changelog.
-
-## Next: 0.4.0, more than one file, no key needed
-
-Theme: a folder of documents, an embedding-free first session, a
-slimmer install, and an honest surface. Everything in this section is
-merged and unreleased unless marked planned; the changelog's Unreleased
+**0.4.0** (22 December 2026, current release on PyPI): more than one
+file, no key needed. A folder of documents as one index, an
+embedding-free first session, a slimmer base install, and an honest
+surface. The [documentation site](https://mrutunjay-kinagi.github.io/ragsearch/)
+is live, and the MCP server is listed in the official MCP Registry as
+`io.github.mrutunjay-kinagi/ragsearch` (0.4.0). The changelog's 0.4.0
 section is the detailed record, including migration notes for the
 breaking changes.
 
@@ -95,24 +88,32 @@ breaking changes.
   ([#116](https://github.com/mrutunjay-kinagi/ragsearch/issues/116)).
   Numbers, including where results got worse, are in the changelog and
   ADR-0013.
-- **Trust and docs.** A deploy-ready documentation site
+- **Trust and docs.** A live documentation site
   ([#111](https://github.com/mrutunjay-kinagi/ragsearch/issues/111)),
   contributing, security and conduct files, issue templates, runnable
   [examples](./examples/README.md) that run offline with no key, a
   [comparison page](./docs/comparison.md), and a scanned PDF that says
   it has no text layer and what to do
   ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)).
-- Planned before or with the release: release readiness checks (clean
-  wheel and sdist, fresh-venv install, quickstarts run exactly as
-  written) and Trusted Publishing for PyPI
-  ([#110](https://github.com/mrutunjay-kinagi/ragsearch/issues/110)).
+- **0.3.0** (December 2026) shipped the agent toolkit
+  (`engine.as_tools()` for Anthropic and OpenAI tool calling, with result
+  caps, session budgets and usage tracking), the `ragsearch-mcp` server,
+  semantic, keyword (BM25) and hybrid search, the weak-result signal,
+  exact-match `grep`, opt-in read-only SQL over tables, cited
+  `answer()`, retrieval and agent evaluation, numeric table columns and
+  DOCX tables. Earlier releases are in the changelog. Trusted Publishing
+  for PyPI ([#110](https://github.com/mrutunjay-kinagi/ragsearch/issues/110))
+  is still to adopt; 0.4.0 shipped on the existing token.
 
-## Then: 0.5.0, the MCP front door
+## Next: 0.5.0, the MCP front door
 
 Theme: one command from any MCP client to cited search over a folder.
+The official MCP Registry listing is live (`io.github.mrutunjay-kinagi/ragsearch`,
+0.4.0, install verified from a clean environment); what remains is the
+rest of the front door.
 
-- MCP registry listings, with install commands verified from a clean
-  environment, and server metadata kept current in the repository.
+- Other MCP directories that ingest the official registry, and server
+  metadata kept current in the repository at each release.
 - Zero-config folder serving that starts fast, with cold-start time
   measured and published.
 - Client configuration examples for the main MCP clients (Claude Code,
