@@ -56,6 +56,8 @@ def test_rank_uses_the_library_fusions(bench):
 
     assert bench.rank("semantic", index, query, dense, lexical, 2) == [0, 2]
     assert bench.rank("keyword", index, query, dense, lexical, 2) == [1]
+    # Embedding-free search is the same BM25 ranking, with no vector index behind it.
+    assert bench.rank("embedding-free", index, query, dense, lexical, 2) == [1]
     assert bench.rank("rrf", index, query, dense, lexical, 1) == [1]  # the fusion used up to 0.3.0
     assert bench.rank("hybrid", index, query, dense, lexical, 1) == [0]
     with pytest.raises(ValueError, match="unknown method"):
@@ -69,7 +71,15 @@ def test_evaluate_skips_queries_without_a_relevant_record(bench):
 
     summary = bench.evaluate("semantic", index, ["camera", "camera"], [{3: 1}, {}], dense, lexical)
 
-    assert summary == {"queries": 1, "hit@1": 1.0, "hit@3": 1.0, "ndcg@10": pytest.approx(1.0)}
+    assert summary == {
+        "queries": 1,
+        "hit@1": 1.0,
+        "hit@3": 1.0,
+        "mrr@10": 1.0,
+        "ndcg@10": pytest.approx(1.0),
+        "hit@1_count": 1,
+        "hit@3_count": 1,
+    }
     assert bench.evaluate("semantic", index, ["x"], [{}], dense[:1], lexical[:1])["queries"] == 0
 
 
@@ -116,8 +126,12 @@ def test_rankings_and_table_with_a_fake_embedding(bench):
     assert results[0]["methods"]["semantic"]["hit@1"] == 0.5  # the identifier means nothing to the embedding
 
     table = bench.format_table(results)
-    assert "| Dataset | Records | Queries | semantic | keyword | rrf | hybrid |" in table
-    assert "| tiny | 6 | 2 | 0.500 | 1.000 | 1.000 | 1.000 |" in table
+    assert "| Dataset | Records | Queries | semantic | keyword | embedding-free | rrf | hybrid |" in table
+    assert "| tiny | 6 | 2 | 0.500 | 1.000 | 1.000 | 1.000 | 1.000 |" in table
+    # Keyword and embedding-free agree everywhere, because they are one ranking.
+    assert results[0]["methods"]["keyword"] == results[0]["methods"]["embedding-free"]
+    assert results[0]["methods"]["hybrid"]["mrr@10"] == 1.0
+    assert results[0]["methods"]["semantic"]["hit@1_count"] == 1
     assert "Mean" not in table  # one dataset: no mean row
 
 

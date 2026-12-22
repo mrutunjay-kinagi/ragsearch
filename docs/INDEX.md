@@ -39,6 +39,7 @@ as `io.github.mrutunjay-kinagi/ragsearch` (0.4.0).
 | Document | Purpose | Audience |
 |----------|---------|----------|
 | [Troubleshooting Guide](./troubleshooting.md) | Common issues and solutions | Users experiencing problems |
+| [Benchmarks](./benchmarks.md) | Retrieval quality by search mode, install size, first cited result and MCP start, with method and limits | Evaluators |
 | [Benchmark Interpretation Guide](./benchmark-interpretation.md) | Understanding test results and metrics | QA & maintainers |
 
 ## Architecture & Design
@@ -85,6 +86,7 @@ docs/
 ├── conf.py                               # Sphinx configuration
 ├── advanced-usage.md                     # Diagnostics, tuning, evaluation, web UI, providers
 ├── troubleshooting.md                    # Common issues & solutions
+├── benchmarks.md                         # Mode comparison, install and first-run numbers
 ├── benchmark-interpretation.md           # Metrics & test results
 ├── adr/                                  # Architecture decisions
 │   ├── README.md

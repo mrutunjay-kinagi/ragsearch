@@ -20,6 +20,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   portable `mcpServers` format in `~/.copilot/mcp-config.json` or a
   workspace-root `.mcp.json`, with the deprecated `.vscode/mcp.json` `servers`
   format called out as not for new setups.
+- **A benchmarks page with reproducible numbers.** `docs/benchmarks.md` compares the
+  four search modes (hybrid, keyword, semantic with a local `all-MiniLM-L6-v2` model,
+  and embedding-free keyword) on the cookbook tickets and the BEIR SciFact and
+  NFCorpus test sets plus a synthetic identifier set, with hit@1, hit@3, MRR@10,
+  nDCG@10 and the raw counts behind the rates, and records the measured install
+  size and package count, time to first cited result with no key, and MCP cold and
+  warm start for 0.4.0. `benchmarks/retrieval_benchmark.py` gains the
+  `embedding-free` method, `mrr@10` and raw hit counts, and the new
+  `benchmarks/first_run_benchmark.py` measures the install footprint, the
+  embedding-free first cited result and the MCP start in whatever environment it
+  runs in. The page compares ragsearch modes with each other only; it makes no
+  claim about other libraries, and it states its limits (one small local embedding
+  model, long-document public sets, a hand-written 10-case cookbook set).
 
 ### Changed
 
