@@ -78,45 +78,240 @@ or, with a running Ollama server, `--embedding-provider ollama --embedding-model
 
 ## Connect a client
 
-**Claude Code**
+Every configuration below starts the same server the
+official MCP Registry listing
+installs, pinned to the current release:
 
 ```bash
-claude mcp add claims --env COHERE_API_KEY=your-key -- \
-  ragsearch-mcp /data/claims.csv --name-prefix claims_ --embeddings-dir /data/.ragsearch-cache
+uvx --from 'ragsearch[mcp]==0.4.0' ragsearch /absolute/path
 ```
 
-**Claude Desktop and other clients that read an `mcpServers` configuration**
+Replace `/absolute/path` with the absolute path to your file or folder of
+documents. Absolute paths matter: a client starts the server in a working
+directory of its own choosing. `uvx` must be on the `PATH` the client sees;
+if the client cannot find it, use the full path to `uvx` as the command
+(`which uvx` on macOS or Linux, `where uvx` on Windows). The first start
+downloads the package and its dependencies, so it is slower than later
+starts.
 
-```json
-{
-  "mcpServers": {
-    "claims": {
-      "command": "ragsearch-mcp",
-      "args": ["/data/claims.csv", "--name-prefix", "claims_", "--embeddings-dir", "/data/.ragsearch-cache"],
-      "env": {"COHERE_API_KEY": "your-key"}
-    }
-  }
-}
-```
+Two variants are given per client:
 
-**Cursor** reads the same `mcpServers` shape from `.cursor/mcp.json` in the
-project (or `~/.cursor/mcp.json` for every project). The no-key form, with uv
-doing the install:
+- **No key.** Keyword and grep search only. Nothing is downloaded beyond the
+  package itself, no account is needed, and no data leaves the machine. The
+  `--embedding-provider none` flag makes this explicit, so a key that happens
+  to be in the environment is not picked up by accident.
+- **Cohere.** Search by meaning with Cohere embeddings. This needs the
+  `cohere` extra as well as the `mcp` extra, so the package spec becomes
+  `ragsearch[mcp,cohere]==0.4.0`, plus your key in `COHERE_API_KEY`. The
+  `--embeddings-dir` flag keeps the embedding cache in a known place;
+  without it the cache goes to `./embeddings` under whatever directory the
+  client starts the server in, and the file may be embedded again on each
+  start. Replace `/absolute/path/.ragsearch-cache` with a directory you own.
+
+To serve several unrelated files or tables as separate indexes, add one
+server entry per file, each with its own name and `--name-prefix`. A folder,
+or a list of documents, is one index and needs one entry. After connecting,
+check that the server lists the `search`, `get_record`, `describe_index`
+and `grep` tools, then ask the client to describe the index.
+
+### Claude Desktop
+
+Claude Desktop reads local servers from `claude_desktop_config.json`. Open it
+from the app (Claude menu, then Settings, then the Developer tab, then Edit
+Config, which creates the file if it does not exist), or edit it directly:
+
+- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+- Linux: `~/.config/Claude/claude_desktop_config.json`
+
+If the file already has an `mcpServers` object, add `ragsearch` inside it
+rather than replacing the file. On Windows, write paths with doubled
+backslashes (`C:\\Users\\you\\contracts`) or forward slashes. Save, then quit
+Claude Desktop completely and reopen it; a running app does not pick up an
+edited file. Format and locations per the
+[MCP guide to connecting local servers](https://modelcontextprotocol.io/docs/draft/develop/connect-local-servers).
+
+No key:
 
 ```json
 {
   "mcpServers": {
     "ragsearch": {
       "command": "uvx",
-      "args": ["--from", "ragsearch[mcp]", "ragsearch", "/data/contracts/"]
+      "args": [
+        "--from", "ragsearch[mcp]==0.4.0",
+        "ragsearch", "/absolute/path",
+        "--embedding-provider", "none"
+      ]
     }
   }
 }
 ```
 
-Use absolute paths: a client starts the server in a working directory of its own choosing. For the same reason pass `--embeddings-dir` when embeddings are on; without it the embedding cache goes to `./embeddings` under that directory, and the file may be embedded again on each start. An embedding-free server writes no cache. If `ragsearch-mcp` is installed in a virtual environment, give the full path to the command.
+Cohere (replace `your-key`; keep this file private, it now holds a secret):
 
-To serve several unrelated files or tables as separate indexes, add one server entry per file, each with its own `--name-prefix`. A folder, or a list of documents, is one index and needs one entry.
+```json
+{
+  "mcpServers": {
+    "ragsearch": {
+      "command": "uvx",
+      "args": [
+        "--from", "ragsearch[mcp,cohere]==0.4.0",
+        "ragsearch", "/absolute/path",
+        "--embedding-provider", "cohere",
+        "--embeddings-dir", "/absolute/path/.ragsearch-cache"
+      ],
+      "env": {"COHERE_API_KEY": "your-key"}
+    }
+  }
+}
+```
+
+### Claude Code
+
+Claude Code registers a local stdio server with `claude mcp add`. Everything
+after `--` is the server command, passed through untouched, so the server's
+own flags are not read as Claude Code options. `--env` accepts several
+`KEY=value` pairs, so another option (`--transport stdio`) sits between it
+and the server name; otherwise the CLI reads the name as one more pair and
+rejects it. The default scope is local (this project, private to you, stored
+in `~/.claude.json`); add `--scope user` for every project, or
+`--scope project` to write a `.mcp.json` at the project root that a team can
+share through version control. Do not commit a real key in a project file:
+in `.mcp.json`, write the value as `${COHERE_API_KEY}` and Claude Code
+expands it from your environment. Check the result with `claude mcp get
+ragsearch` or `/mcp` in a session. Command form and scopes per the
+[Claude Code MCP reference](https://code.claude.com/docs/en/mcp).
+
+No key:
+
+```bash
+claude mcp add ragsearch -- \
+  uvx --from 'ragsearch[mcp]==0.4.0' ragsearch /absolute/path \
+  --embedding-provider none
+```
+
+Cohere (replace `your-key`):
+
+```bash
+claude mcp add --env COHERE_API_KEY=your-key --transport stdio ragsearch -- \
+  uvx --from 'ragsearch[mcp,cohere]==0.4.0' ragsearch /absolute/path \
+  --embedding-provider cohere \
+  --embeddings-dir /absolute/path/.ragsearch-cache
+```
+
+### Cursor
+
+Cursor reads `mcp.json` in two places: `.cursor/mcp.json` in the project
+(that project only, shareable through version control) and
+`~/.cursor/mcp.json` in your home directory (every project). Save the file,
+then check the server under Customize, then MCPs. Cursor resolves
+`${env:NAME}` in `env` values, so the Cohere variant below reads the key
+from the environment Cursor was started with instead of storing it in the
+file; make sure `COHERE_API_KEY` is set there and restart Cursor after
+setting it. Format and locations per the
+[Cursor MCP documentation](https://cursor.com/docs/context/mcp).
+
+No key:
+
+```json
+{
+  "mcpServers": {
+    "ragsearch": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--from", "ragsearch[mcp]==0.4.0",
+        "ragsearch", "/absolute/path",
+        "--embedding-provider", "none"
+      ]
+    }
+  }
+}
+```
+
+Cohere:
+
+```json
+{
+  "mcpServers": {
+    "ragsearch": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--from", "ragsearch[mcp,cohere]==0.4.0",
+        "ragsearch", "/absolute/path",
+        "--embedding-provider", "cohere",
+        "--embeddings-dir", "/absolute/path/.ragsearch-cache"
+      ],
+      "env": {"COHERE_API_KEY": "${env:COHERE_API_KEY}"}
+    }
+  }
+}
+```
+
+### VS Code
+
+For new setups, VS Code's own MCP reference recommends the portable
+`mcpServers` format, read by the Copilot harness: `~/.copilot/mcp-config.json`
+for your user (or `$COPILOT_HOME/mcp-config.json` when `COPILOT_HOME` is
+set), or `.mcp.json` at the workspace root to share definitions with a team.
+The guided route is Chat: Open Customizations, then MCP Servers, then Add
+Server, choosing Copilot Global or the workspace-root file; editing the file
+directly with the entries below is equivalent. Note the `type` and `tools`
+fields, which the portable format carries and the Claude Desktop and Cursor
+entries do not need. Portable entries expand `${NAME}` environment
+references in `env` values, so the Cohere variant keeps the key out of the
+file; set `COHERE_API_KEY` in the environment VS Code runs with.
+
+The older editor-managed format, a top-level `servers` object in
+`.vscode/mcp.json` or the user profile `mcp.json`, belongs to the deprecated
+Local harness. VS Code says not to use it for new configurations; eligible
+existing entries are forwarded to Copilot sessions, but a `mcpServers` block
+pasted into `.vscode/mcp.json` (or a `servers` block in `.mcp.json`) is the
+wrong shape for that file. Format, locations and the deprecation per the
+[VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+
+No key:
+
+```json
+{
+  "mcpServers": {
+    "ragsearch": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--from", "ragsearch[mcp]==0.4.0",
+        "ragsearch", "/absolute/path",
+        "--embedding-provider", "none"
+      ],
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+Cohere:
+
+```json
+{
+  "mcpServers": {
+    "ragsearch": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--from", "ragsearch[mcp,cohere]==0.4.0",
+        "ragsearch", "/absolute/path",
+        "--embedding-provider", "cohere",
+        "--embeddings-dir", "/absolute/path/.ragsearch-cache"
+      ],
+      "env": {"COHERE_API_KEY": "${COHERE_API_KEY}"},
+      "tools": ["*"]
+    }
+  }
+}
+```
+
 
 ## Options
 
