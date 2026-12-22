@@ -66,6 +66,7 @@ as `io.github.mrutunjay-kinagi/ragsearch` (0.4.0).
 
 ## Support
 
+- **Consulting and support** → [Consulting and support](./consulting.md) (production RAG review, integration sprint, support retainer; the library stays MIT and complete)
 - **Report issues** → [GitHub Issues](https://github.com/mrutunjay-kinagi/ragsearch/issues)
 - **Suggest improvements** → Open a discussion or PR
 - **Questions?** → See [Troubleshooting](./troubleshooting.md) first
@@ -82,6 +83,7 @@ docs/
 ├── agent-tools.md                        # Search tools for LLM agents
 ├── mcp-server.md                         # The ragsearch-mcp command
 ├── comparison.md                         # Versus LangChain, LlamaIndex, vector databases
+├── consulting.md                         # Consulting and support offers from the maintainer
 ├── agent-evaluation.md                   # Agent evaluation and generated cases
 ├── reference-api-cheat-sheet.md          # API contracts + examples
 ├── api.rst                               # Generated API reference (site only)

@@ -89,6 +89,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   scopes, token storage and rate limits, with the maintainer decision that
   must precede any Drive code. No Drive code ships in this change.
 
+- **Consulting and support page.** `docs/consulting.md` describes fixed-scope
+  help from the maintainer for teams putting retrieval over their own tables
+  and documents into production, with insurance and document workflows first:
+  a production RAG review, an integration sprint and a support retainer, each
+  with deliverables and boundaries, plus how an engagement works and how to
+  make contact. It states plainly that the library stays MIT licensed and
+  complete, with nothing gated behind paid help. The page is in the docs site
+  navigation under Support, in the docs index and in `llms.txt` (which the
+  test suite requires for every published guide); it is not linked from the
+  README.
+
 ### Changed
 
 - **Post-release housekeeping: public links point at the live surfaces.**

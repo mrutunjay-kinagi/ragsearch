@@ -10,12 +10,12 @@ Links are Markdown sources on `master`, matching the latest release. Before writ
 
 - [Documentation site](https://mrutunjay-kinagi.github.io/ragsearch/): Rendered guides, with search
 - [MCP Registry listing](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.mrutunjay-kinagi/ragsearch): io.github.mrutunjay-kinagi/ragsearch 0.4.0, active
-- [Quickstart](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/quickstart.md): Install, index a small insurance-claims CSV, and get a cited answer; the script is tested as written
+- [Quickstart](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/quickstart.md): Install, index a claims CSV, get a cited answer
 - [API reference and cheat sheet](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/reference-api-cheat-sheet.md): Every `setup()` parameter, result shapes, `as_tools()` options and diagnostics
 - [Using ragsearch as an agent tool](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/agent-tools.md): `engine.as_tools()`: tool definitions, tool loops, budgets, usage and errors
 - [Serving an index over MCP](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/mcp-server.md): The `ragsearch-mcp` command, its options, and configuration for Claude Code, Claude Desktop and other MCP clients
-- [Comparison with LangChain, LlamaIndex and vector databases](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/comparison.md): When to use a framework or vector database instead, and honest limits
-- [Examples](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/examples/README.md): Three runnable offline, no-key examples: folder search, CSV agent tools, MCP client configuration
+- [Comparison with LangChain, LlamaIndex and vector databases](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/comparison.md): When to use those instead, honest limits
+- [Examples](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/examples/README.md): Three offline no-key examples
 - [Troubleshooting](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/troubleshooting.md): Empty results, setup and key errors, cache warnings, known limitations
 - [Advanced usage](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/advanced-usage.md): Diagnostics, incremental indexing, tuning, evaluation, web interface, providers, ChromaDB
 - [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, installation, no-key first run, guide links
@@ -32,9 +32,10 @@ Links are Markdown sources on `master`, matching the latest release. Before writ
 ## Project
 
 - [Changelog](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/CHANGELOG.md): Changes per release and unreleased
-- [Roadmap](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/ROADMAP.md): What is planned for the next releases, and what is not planned
+- [Roadmap](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/ROADMAP.md): Planned and not planned
 - [Issues](https://github.com/mrutunjay-kinagi/ragsearch/issues): Bugs and planned work
 - [Package on PyPI](https://pypi.org/project/ragsearch/): Releases
+- [Consulting and support](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/consulting.md): Maintainer consulting: RAG review, integration sprint, support retainer
 
 ## Optional
 
