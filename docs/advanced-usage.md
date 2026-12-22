@@ -130,6 +130,38 @@ How it behaves:
 - **Narrowing a search.** `engine.search(query, source="contracts/a.pdf")` searches one file; `source` also takes a glob such as `"*.pdf"`. An unknown source raises `ValueError` listing the files. The agent tools expose the same argument on `search` and `grep`, and `describe_index` lists the files with their passage counts.
 - **Scale.** The index is in memory. A folder of a few thousand files and a few hundred thousand passages is the intended range; ranking is not spread across files, so a long document has more passages and more chances to match.
 
+## Re-indexing a folder that changes
+
+`setup(folder)` reuses cached embeddings, but it re-parses every file on every call. `ragsearch.folder_reindex` is the change-detection layer above it: fingerprint the folder into a JSON manifest, diff the next scan against it, and build the new engine from reused records plus freshly parsed added or changed files.
+
+```python
+from ragsearch.folder_reindex import reindex_folder
+
+first = reindex_folder(
+    "contracts/", manifest_path="contracts.manifest.json",
+    llm_provider=None, embedding_provider=None,
+)
+# ... files are added, edited, renamed or removed ...
+second = reindex_folder(
+    "contracts/", manifest_path="contracts.manifest.json",
+    previous_engine=first.engine,
+    llm_provider=None, embedding_provider=None,
+)
+print(second.changes.changed, second.changes.renamed)
+print(second.diagnostics["parsed_files"], second.diagnostics["reused_files"])
+```
+
+How it behaves:
+
+- **The manifest is fingerprints, not text.** One JSON entry per file: SHA-256, size, modification time, index status and record count. Candidate files are hashed on every scan; files already known to be skipped (hidden, filtered, tables, unsupported types) are recorded by size and time only, so a large unsupported file is never read. A modification-time change with identical content is `touched`, not `changed`, so copying or touching a folder re-parses nothing.
+- **Renames and copies reuse records.** A removed path and an added path with identical content are reported as a rename and keep their parsed records under the new name; a copy of an indexed file does the same. Their embeddings are regenerated, because the embedding cache key includes the source path. A rename plus an edit is an addition and a removal.
+- **Detection needs only the manifest; reuse needs a record store.** Pass `previous_engine` for the in-process store, or any object with `load_records(source_path, fingerprint)` (a plain callable works). Without a store the change set is still exact, but every candidate is parsed and the diagnostics say so (`mode="full"`, `reason="no_record_store"`) rather than claiming an incremental run. That store is the seam a persistent index plugs into: it will supply records by fingerprint from disk, and the scan, diff and diagnostics here stay as they are.
+- **Diagnostics say exactly what happened.** `result.changes` lists added, changed, removed, renamed, unchanged, touched and skipped files; `result.diagnostics` (also `engine.ingestion_diagnostics["reindex"]`) lists the files actually parsed, reused and missed by the store, record counts, and scan, parse, build and total timings. Per-file entries in `ingestion_diagnostics["files"]` match `setup(folder)`.
+- **Failures are carried, not retried forever.** A file that fails to parse is recorded in the manifest and skipped without re-parsing while its content is unchanged; editing it retries the parse. A corrupt or wrong-version manifest raises a clear error and is never overwritten; a failed re-index leaves the previous manifest file untouched. Deleting the manifest forces a full re-index, which is also how a parser change (for example enabling LiteParse) takes effect, because parser changes are not detected.
+- **The win depends on parse cost.** Every candidate is hashed and the in-memory keyword index is rebuilt, so a folder of small text files gains little; PDFs, DOCX files and embedding providers are where skipping unchanged files pays. `benchmarks/folder_reindex_benchmark.py` measures a generated 200-document folder both ways. There is no file watching, and record ids still change when files are added or removed.
+
+`scan_folder(folder)` and `diff_folder_manifests(previous, current)` are the pure pieces underneath, for callers who only want the change set.
+
 ## Use it as an agent tool
 
 An agent is already an LLM, so it needs retrieval it can call rather than a second model writing the answer. `as_tools()` turns an engine into tools: `search`, `get_record` and `describe_index`, plus `grep` for exact substrings and patterns, such as part of an identifier or a quoted phrase.

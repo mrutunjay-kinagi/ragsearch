@@ -194,7 +194,11 @@ patterns (`include=["**/*.pdf"]`), `on_error="raise"` stops at the first bad
 file, and `max_embedding_tokens` refuses to index, before any embedding
 request, when the estimated tokens to embed exceed a limit you set. Adding a
 file to the folder and calling `setup()` again embeds only that file; the
-rest come from the embedding cache.
+rest come from the embedding cache. To also skip re-parsing unchanged files,
+`ragsearch.folder_reindex.reindex_folder()` diffs the folder against a JSON
+manifest of file fingerprints (added, changed, removed and renamed files)
+and re-parses only what changed, reusing the previous engine's records for
+the rest; see [advanced usage](./docs/advanced-usage.md#re-indexing-a-folder-that-changes).
 
 Pass `cache_dir=` to save the whole built index and reload it on the next
 `setup()` over unchanged sources, skipping parsing, chunking, tokenizing and
