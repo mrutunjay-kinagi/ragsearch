@@ -8,8 +8,8 @@ this file or keep it as the record.
 
 ## GitHub repository description
 
-Replace the current description (which still describes the 0.1 era and
-advertises ChromaDB as the headline feature) with exactly:
+Done 22 Dec 2026. The description (previously 0.1-era text advertising
+ChromaDB as the headline feature) was replaced with exactly:
 
 ```text
 Search tools for LLM agents over your own CSVs and documents: agent toolkit, MCP server, cited RAG answers, built-in evaluation.
@@ -35,11 +35,11 @@ too generic to help discovery.
 
 ## Repository settings that go with the trust pack
 
-- [ ] Enable private vulnerability reporting (Settings, Code security and
+- [x] Enable private vulnerability reporting (done 22 Dec 2026) (Settings, Code security and
       analysis). `SECURITY.md` already tells reporters to use it; the route
       must exist before that file is published.
-- [ ] Replace the enforcement-contact placeholder in `CODE_OF_CONDUCT.md`
-      with a real, checked contact address.
+- [x] Replace the enforcement-contact placeholder in `CODE_OF_CONDUCT.md`
+      with a real, checked contact address (done 22 Dec 2026).
 - [ ] Confirm issues are open to the public with the new templates (#115),
       and that the `bug` and `enhancement` labels the templates apply exist.
 - [ ] Add `good first issue` and `help wanted` labels, label a few starter
@@ -62,6 +62,5 @@ too generic to help discovery.
 - Change the documentation URL from the GitHub `docs/` folder to the
   deployed documentation site when #111 lands. Until then keep it: a raw
   folder beats a dead link.
-- Consider removing the public author email from `pyproject.toml` authors
-  and keeping contact through GitHub issues, once issues are open with
-  templates. This is a maintainer choice, not a bug; it is not changed here.
+- Author email: decided 22 Dec 2026 to keep the public author email in
+  `pyproject.toml` authors. No change.
