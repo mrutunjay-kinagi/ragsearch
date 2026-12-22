@@ -62,6 +62,7 @@ as `io.github.mrutunjay-kinagi/ragsearch` (0.4.0).
 - **Remove ChromaDB mode** (superseded by the #76 fix; ChromaDB mode works and stays) → [ADR-0015](./adr/ADR-0015-remove-chromadb-mode.md)
 - **A folder of documents as one index** (accepted, implemented) → [ADR-0016](./adr/ADR-0016-document-folders.md)
 - **Persistent index cache** (accepted) → [ADR-0017](./adr/ADR-0017-persistent-index-cache.md)
+- **Connectors, local folder watch first** (proposed, prototype implemented; Drive design note) → [ADR-0018](./adr/ADR-0018-connectors-local-watch-first.md)
 
 ## Support
 

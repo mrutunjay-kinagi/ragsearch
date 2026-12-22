@@ -20,6 +20,7 @@ This folder stores Architecture Decision Records (ADRs) for ragsearch.
 - ADR-0015: remove ChromaDB mode (superseded by the #76 fix; ChromaDB mode works and stays)
 - ADR-0016: a folder of documents as one index (accepted; implemented for 0.4.0)
 - ADR-0017: persistent index cache, opt-in save and reload (accepted)
+- ADR-0018: connectors, local folder watch first, Drive by design note (proposed; local-watch prototype implemented)
 
 ## Conventions
 

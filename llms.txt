@@ -16,9 +16,9 @@ Links are Markdown sources on `master`, matching the latest release. Before writ
 - [Serving an index over MCP](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/mcp-server.md): The `ragsearch-mcp` command, its options, and configuration for Claude Code, Claude Desktop and other MCP clients
 - [Comparison with LangChain, LlamaIndex and vector databases](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/comparison.md): When to use a framework or vector database instead, and honest limits
 - [Examples](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/examples/README.md): Three runnable offline, no-key examples: folder search, CSV agent tools, MCP client configuration
-- [Troubleshooting](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/troubleshooting.md): Empty results, setup and API-key errors, embedding-cache warnings, slow indexing, and the list of known limitations
+- [Troubleshooting](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/troubleshooting.md): Empty results, setup and key errors, cache warnings, known limitations
 - [Advanced usage](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/advanced-usage.md): Diagnostics, incremental indexing, tuning, evaluation, web interface, providers, ChromaDB
-- [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, installation, the no-API-key, embedding-free first run, and links to every guide
+- [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, installation, no-key first run, guide links
 
 ## Evaluation
 
@@ -31,17 +31,17 @@ Links are Markdown sources on `master`, matching the latest release. Before writ
 
 ## Project
 
-- [Changelog](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/CHANGELOG.md): What changed in each release, and what is unreleased
+- [Changelog](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/CHANGELOG.md): Changes per release and unreleased
 - [Roadmap](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/ROADMAP.md): What is planned for the next releases, and what is not planned
-- [Issues](https://github.com/mrutunjay-kinagi/ragsearch/issues): Known bugs and planned work
-- [Package on PyPI](https://pypi.org/project/ragsearch/): Released versions
+- [Issues](https://github.com/mrutunjay-kinagi/ragsearch/issues): Bugs and planned work
+- [Package on PyPI](https://pypi.org/project/ragsearch/): Releases
 
 ## Optional
 
 - [Dataset analytics cookbook](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/cookbook-dataset-analytics.md): Walkthrough: search modes, SQL, weak-result signal, evaluation
 - [Documentation index](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/INDEX.md): Table of contents for the docs folder
-- [Samples](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/README.md): The example scripts in the repository
-- [ADR overview](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/README.md): The list of architecture decision records and their status
+- [Samples](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/README.md): Example scripts
+- [ADR overview](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/README.md): Architecture decision records and status
 - [ADR-0002](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0002-document-parsing-pipeline.md): Document parsing pipeline for unstructured files
 - [ADR-0003](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0003-embedding-model-abstraction.md): Embedding model abstraction and providers
 - [ADR-0004](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0004-llm-provider-registry.md): LLM provider registry and factory
@@ -56,5 +56,6 @@ Links are Markdown sources on `master`, matching the latest release. Before writ
 - [ADR-0013](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0013-hybrid-search.md): Hybrid search: a keyword index beside the embeddings, and the weak-result signal
 - [ADR-0014](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0014-agent-evaluation.md): The agent evaluation harness and synthetic evaluation cases
 - [ADR-0015](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0015-remove-chromadb-mode.md): ChromaDB removal proposed, superseded by fixing it (#76); optional extra
-- [ADR-0016](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0016-document-folders.md): A folder of documents as one index, implemented in 0.4.0
+- [ADR-0016](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0016-document-folders.md): Folder of documents as one index, in 0.4.0
 - [ADR-0017](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0017-persistent-index-cache.md): Persistent index cache with fingerprint invalidation
+- [ADR-0018](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0018-connectors-local-watch-first.md): Connectors, local watch first

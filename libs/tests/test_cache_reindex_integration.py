@@ -8,6 +8,7 @@ changed file must be re-parsed.
 
 from libs.ragsearch.folder_reindex import reindex_folder, scan_folder
 from libs.ragsearch.setup import setup
+from libs.ragsearch.watch import watch_folder
 
 FREE = {"llm_provider": None, "embedding_provider": None}
 
@@ -43,3 +44,21 @@ def test_cached_engine_feeds_folder_reindex(tmp_path):
     assert hits and hits[0]["citation"]["source_path"] == "harbour.txt"
     hits = result.engine.search("tulips shade spring", mode="keyword")
     assert hits and hits[0]["citation"]["source_path"] == "garden.txt"
+
+
+def test_watch_folder_passes_cache_dir_through(tmp_path):
+    root = tmp_path / "contracts"
+    root.mkdir()
+    (root / "harbour.txt").write_text(
+        "The harbour bollard was cracked near pier seven.", encoding="utf-8"
+    )
+    cache_dir = tmp_path / "cache"
+    watcher = watch_folder(
+        root, background=False, cache_dir=cache_dir, **FREE
+    )
+    try:
+        assert watcher.engine.ingestion_diagnostics["index_cache"]["saved"] is True
+        hits = watcher.engine.search("harbour bollard", mode="keyword")
+        assert hits[0]["citation"]["source_path"] == "harbour.txt"
+    finally:
+        watcher.stop()
