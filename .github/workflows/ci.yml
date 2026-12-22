@@ -66,7 +66,9 @@ jobs:
         run: poetry run pytest -rsx
 
   tests-mcp:
-    name: Tests with the mcp extra
+    # The web and cohere extras ride along here so the Flask web interface and the Cohere
+    # provider paths are tested in CI; the base install no longer includes either.
+    name: Tests with the mcp, web and cohere extras
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -78,11 +80,13 @@ jobs:
           python-version: "3.12"
       - name: Install Poetry
         run: pipx install "poetry==${POETRY_VERSION}"
-      - name: Install dependencies with the mcp extra
+      - name: Install dependencies with the mcp, web and cohere extras
         run: |
           poetry env use "${{ steps.python.outputs.python-path }}"
-          poetry install --no-interaction --extras mcp
-      - name: Run tests (includes the MCP server tests, #145)
+          poetry install --no-interaction --extras "mcp web cohere"
+      - name: The extras are importable (so their tests are not skipped)
+        run: poetry run python -c "import cohere, flask, mcp; print('flask and cohere extras installed')"
+      - name: Run tests (includes the MCP server tests, #145, and the web interface tests)
         run: poetry run pytest -rsx
 
   tests-sql:
@@ -204,11 +208,13 @@ jobs:
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install --upgrade pip
           "$RUNNER_TEMP/venv/bin/python" -m pip install dist/*.whl
-      - name: chromadb is not installed by default
+      - name: chromadb, flask and cohere are not installed by default
         run: |
-          if "$RUNNER_TEMP/venv/bin/python" -m pip show chromadb; then
-            echo "chromadb must not be part of the base install (#125)"; exit 1
-          fi
+          for package in chromadb flask cohere; do
+            if "$RUNNER_TEMP/venv/bin/python" -m pip show "$package"; then
+              echo "$package must not be part of the base install (it is an optional extra)"; exit 1
+            fi
+          done
       - name: Offline quickstart on a CSV, a PDF and a DOCX
         working-directory: ${{ runner.temp }}
         run: |
