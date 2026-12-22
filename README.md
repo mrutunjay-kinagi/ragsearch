@@ -198,6 +198,24 @@ narrow to part of the folder. The MCP server takes a folder too:
 [advanced usage](./docs/advanced-usage.md#a-folder-of-documents) and
 [ADR-0016](./docs/adr/ADR-0016-document-folders.md).
 
+## A retrieval evaluation report
+
+One command indexes a file or a folder, runs your questions in every search mode the engine has, and writes one HTML page you can open or send to someone. With no key it measures keyword search only:
+
+```bash
+python -m ragsearch.evaluation report contracts/ --cases cases.json --embedding-provider none
+# keyword: hit_rate@1=... hit_rate@3=... hit_rate@5=... mrr=... missed=... unflagged_misses=...
+# report written to ragsearch-eval-report.html
+```
+
+The same works on a CSV. With an embedding provider (Cohere by default, so `COHERE_API_KEY` set and the `cohere` extra installed) it measures semantic, keyword and hybrid search side by side. The page shows, per search mode, how often the right record came first and in the top k, the questions that went wrong with what came back instead (on a folder index, the file it came from), and the **unflagged misses**: questions with no right record in the results and no weak-result flag, which is where an agent is wrong without a sign of it.
+
+- It calls `search()` only: no LLM request, and one embedding request per question for semantic and for hybrid mode. Keyword mode, and the whole `--embedding-provider none` run, make no embedding requests.
+- The cases are those of `run_retrieval_eval`: a `query` with `expected_text` or `expected_record_ids`. `python -m ragsearch.evaluation generate` can draft them with an LLM.
+- Options: `--out`, `--json` (the numbers as JSON), `--modes semantic,hybrid`, `--k 1,3,5`, `--title`, `--embedding-provider` and `--embedding-model`, `--include` and `--exclude` for a folder, `--engine-factory module.function` instead of a file or folder, and `--no-text` to leave the text and source file of the top results out of the page.
+- The page is one file with no scripts and no network requests. It contains your questions and, unless you pass `--no-text`, the start of the top result for each, so treat it like the data.
+- From Python: `ragsearch.eval_report.write_retrieval_report(engine, cases, "report.html")` returns the numbers as a dict. See [advanced usage](./docs/advanced-usage.md#evaluation).
+
 ## What makes ragsearch different
 
 - **Built for agents.** Tool results are plain JSON and capped in size, so one

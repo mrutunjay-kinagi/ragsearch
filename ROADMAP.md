@@ -118,7 +118,10 @@ Theme: one command from any MCP client to cited search over a folder.
 - Client configuration examples for the main MCP clients (Claude Code,
   Claude Desktop, Cursor), verified rather than copied.
 - An evaluation report as a shareable page: retrieval scores, weak
-  results and the worst questions on your own data.
+  results and the worst questions on your own data. Done, unreleased:
+  `python -m ragsearch.evaluation report` writes one self-contained HTML
+  page, keyword only with no key on a folder or a CSV
+  (`--embedding-provider none`), or in every search mode with embeddings.
 - A public benchmark page, updated each release, including numbers that
   got worse.
 - Several tables, or tables and documents together, behind one tool set,
