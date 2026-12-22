@@ -39,7 +39,7 @@ The `search` tool takes an optional `mode`. The model chooses it per call; the t
 
 | `mode` | How it matches | Use it for | Embedding request |
 | --- | --- | --- | --- |
-| `hybrid` (default) | Meaning and exact words, fused by rank | Most queries | 1 |
+| `hybrid` (default) | Meaning and exact words, combined in one score | Most queries | 1 |
 | `keyword` | Exact words only (BM25) | An identifier, code, number or name, such as `CLM-1003` | none |
 | `semantic` | Meaning only (embeddings) | A question or description whose wording may differ from the data | 1 |
 
@@ -56,12 +56,15 @@ A search result looks like this:
 ```
 
 - `matched_by` says how each hit was found: `semantic` (close in meaning), `keyword` (it contains query words), or both.
-- `score` is the value that ordered the results, and it depends on the mode: the cosine similarity in `semantic` mode, the BM25 score in `keyword` mode, and in `hybrid` mode the fused rank score, scaled so that 1.0 means "first in both rankings" and 0.5 "first in one of them only". Compare scores only within one result list.
+- `score` is the value that ordered the results, and it depends on the mode: the cosine similarity in `semantic` mode, the BM25 score in `keyword` mode, and in `hybrid` mode the fused score: half is the similarity, rescaled so that the closest candidate has 1, and half is the share of the query's words that the record contains. 1.0 means "the closest record, and it holds the whole query"; 0.5 means one of the two. Compare scores only within one result list.
+- In `hybrid` mode a record that holds an identifier from the query comes first, whatever its similarity. An identifier is a query word with a digit in it that is found in at most three records (or 0.1% of them, if that is more): `CLM-1003`, `4.2.1`, an order number. So "What is the status of CLM-1003?" returns that claim first.
 - Keyword mode returns only records that contain a query word, so it can return fewer than `top_k` results, or none.
 
 Keyword matching works on whole words, lower-cased. English function words in the query (`the`, `in`, `of`, `was`, ...) are ignored unless the query holds nothing else. `CLM-1003`, `v0.2.0` and `a_b` are each one word and are also found by their parts, so `1003` finds `CLM-1003` (and `INV-1003`). There is no stemming and no prefix matching: `claim` does not find `claims`, and `CLM-10` does not find `CLM-1003`. A word found in more than half of the records is ignored, because it cannot tell records apart.
 
 Set the tool's default with `as_tools(search_mode="semantic")`. It is separate from the engine's own `search_mode`, which `engine.search()` and the `answer` tool use and which defaults to `semantic` (see the [API cheat sheet](./reference-api-cheat-sheet.md)).
+
+On an embedding-free engine (`setup(..., embedding_provider=None)`, keyword and grep only) the tool defaults to `keyword`, its description says the index is keyword-only, and a `semantic` or `hybrid` call returns an `embeddings_not_configured` error object explaining how to enable embeddings. `describe_index` reports `"embedding_free": true` and `"search_modes": ["keyword"]`.
 
 ## Weak results
 
@@ -89,6 +92,7 @@ The check makes no LLM or embedding request. The results are still returned; the
 
 Know its limits before you rely on it:
 
+- **Similarities are lower for Cohere after 0.3.0.** Queries are now embedded as `search_query` instead of `search_document`. On the cookbook's support tickets with `embed-v4.0`, the right ticket's similarity fell from 0.45 to 0.39 on average. The default threshold of 0.3 still separated the two kinds there: the ten on-topic questions scored 0.31 or more and two off-topic ones 0.08 and 0.26. That is twelve questions on one table, and 0.31 is close to the threshold; look at your own scores.
 - **The thresholds depend on the embedding model.** Cosine similarity ranges differ between models. The default of 0.3 is a starting point, not a measured value. Some models rarely score below 0.7; for them the threshold rule never fires and only the spread rule can. Look at the `score` values your model gives for good and bad queries (use `mode="semantic"`), then set the threshold between them.
 - **It can flag good results.** A correct record found by paraphrase alone, with no word in common with the query and a low similarity, is flagged. So are several equally relevant records that share no word with the query (they look "flat").
 - **It can miss bad results.** A wrong record that shares one uncommon word with the query is not flagged.
@@ -243,6 +247,7 @@ print(round(cost["total"], 6))
 | `unknown_tool` | No tool with that name; the hint lists the tools |
 | `not_found` | No record with that id; the hint gives the valid range |
 | `budget_exhausted` | A session budget is used up |
+| `embeddings_not_configured` | `semantic` or `hybrid` search on an embedding-free index; the hint says to retry with `mode="keyword"` or rebuild with an embedding provider |
 | `tool_failed` | The embedding provider, the LLM or the index raised an error |
 
 Bad options to `as_tools()` itself raise `ValueError`.
@@ -327,5 +332,5 @@ To run a query from your own code with the same protections, use `ragsearch.sql.
 - Exact identifiers and names are found in `keyword` and `hybrid` mode ([ADR-0013](./adr/ADR-0013-hybrid-search.md)), by whole words only: no stemming, prefix or fuzzy matching.
 - `grep` finds any exact substring or pattern, including part of an identifier or a quoted phrase, but it scans every record and does not rank by relevance. In a document it searches each passage on its own, so a phrase that runs from one passage into the next is not found.
 - Filters, counts and aggregates over table columns ("how many claims were denied") need the SQL tool described above (`include_sql=True`, tables only). Without it they are not reliable.
-- One engine covers one file.
-- ChromaDB mode is not supported ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)); `as_tools()` raises `ValueError` for such an engine.
+- One engine covers one file, or one folder of documents. For a folder, `describe_index` lists the files with their passage counts, and `search` and `grep` take an optional `source` (a file path as reported in results, or a glob such as `*.pdf`) to narrow to part of the folder; an unknown `source` is a structured error listing the files. Tables cannot join a folder index yet.
+- The toolkit works the same on a ChromaDB-backed engine (`setup(..., use_chromadb=True)`) as on the default FAISS backend.

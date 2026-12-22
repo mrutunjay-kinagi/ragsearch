@@ -2,7 +2,8 @@
 Clean-install packaging check (#106), run by .github/workflows/ci.yml against the built wheel.
 
 Runs outside the repository with only the installed wheel on the path, and:
-1. checks that ragsearch comes from site-packages and that chromadb is NOT installed (#125);
+1. checks that ragsearch comes from site-packages and that the optional extras (chromadb,
+   flask, cohere) are NOT installed by default;
 2. runs the documented quickstart script (docs/quickstart.md) exactly as written, on its CSV;
 3. runs setup() -> search() -> answer() on a generated multi-page PDF and a generated DOCX.
 
@@ -96,6 +97,8 @@ def main(quickstart_md):
 
     check("site-packages" in ragsearch.__file__, f"ragsearch is the installed wheel ({ragsearch.__file__})")
     check(importlib.util.find_spec("chromadb") is None, "chromadb is not installed by default")
+    check(importlib.util.find_spec("flask") is None, "flask is not installed by default (web extra)")
+    check(importlib.util.find_spec("cohere") is None, "cohere is not installed by default (cohere extra)")
 
     _block_network()
     setup_module = importlib.import_module("ragsearch.setup")

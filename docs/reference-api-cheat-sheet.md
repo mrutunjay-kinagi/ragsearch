@@ -12,7 +12,7 @@ Factory function to initialize a RAG engine with data and providers.
 from ragsearch import setup
 
 setup(
-  data_path: Path,
+  data_path: Path | str | list[Path | str],
   llm_api_key: str = None,
   use_chromadb: bool = False,
   chromadb_sqlite_path: str = None,
@@ -20,8 +20,9 @@ setup(
   embeddings_dir: str = None,
   chunking_strategy: ChunkingStrategy = None,
   reranker: Reranker = None,
+  candidate_k: int = None,
   observability_max_events: int = 1000,
-  embedding_provider: str = "cohere",
+  embedding_provider: str | None = "cohere",
   embedding_model_name: str = None,
   embedding_api_key: str = None,
   embedding_base_url: str = None,
@@ -35,16 +36,23 @@ setup(
 
 | Parameter | Type | Default | Notes |
 |-----------|------|---------|-------|
-| `data_path` | Path | required | Structured (CSV/JSON/Parquet) or supported unstructured file path |
+| `data_path` | Path, str or list | required | One structured (CSV/JSON/Parquet) or unstructured file, a folder of documents, or a list of document paths (ADR-0016) |
+| `include` / `exclude` | str or list[str] | None | Folder only: glob patterns a file must match, or must not match, against its path relative to the folder |
+| `on_error` | str | "skip" | Folder or list: "skip" indexes the rest when a file fails and reports it in `ingestion_diagnostics["files"]`; "raise" stops at the first bad file |
+| `max_embedding_tokens` | int | None | Refuse to index, before any embedding request, when the estimated tokens to embed exceed this |
 | `llm_api_key` | str | None | LLM provider API key. Required for `cohere` and `openai`; not needed for `ollama` or when `llm_provider` is `None` |
-| `embedding_provider` | str | "cohere" | Options: "cohere", "sentence_transformers", "openai", "ollama" |
-| `llm_provider` | str or None | "cohere" | Options: "cohere", "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
-| `use_chromadb` | bool | False | Use ChromaDB instead of FAISS; needs `pip install 'ragsearch[chromadb]'` (`search()`/`answer()` currently fail in this mode, [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)) |
+| `embedding_provider` | str or None | "cohere" | Options: "cohere" (needs `pip install 'ragsearch[cohere]'`), "sentence_transformers", "openai", "ollama". `None` (or "none") builds an embedding-free engine: keyword and grep only, no key, no model download, no vector index or cache; `search()` defaults to keyword and semantic or hybrid raises `EmbeddingsNotConfiguredError` |
+| `llm_provider` | str or None | "cohere" | Options: "cohere" (needs `pip install 'ragsearch[cohere]'`), "openai", "ollama". `None` builds a retrieval-only engine: `search()` works, `answer()` raises `LLMNotConfiguredError`, and no LLM key is needed |
+| `use_chromadb` | bool | False | Use ChromaDB instead of FAISS; needs `pip install 'ragsearch[chromadb]'`. The file is indexed into the named collection and `search()`/`answer()` work as with FAISS |
+| `chromadb_sqlite_path` | str | None | ChromaDB persistence directory (required when `use_chromadb=True`) |
+| `chromadb_collection_name` | str | None | ChromaDB collection name (required when `use_chromadb=True`). The collection is replaced with a fresh index of `data_path` on every `setup()` call |
 | `embeddings_dir` | str | None | Directory for embedding manifests and cache files |
 | `chunking_strategy` | ChunkingStrategy | None | Chunking strategy. Default: 150-word windows with 30-word overlap for unstructured files, one chunk per row for structured files |
 | `max_context_tokens` | int or None | 3000 | Cap on the estimated tokens of the sources `answer()` sends to the LLM; `None` disables it |
-| `reranker` | Reranker | None | Optional result reranker |
-| `search_mode` | str | "semantic" | Default mode of `search()` and `answer()`: "semantic", "keyword" or "hybrid". See `engine.search` |
+| `reranker` | Reranker | None | Optional result reranker. It receives `candidate_k` results and the first `top_k` of its answer are returned |
+| `candidate_k` | int | None | How many results the reranker is given per search. Default: `top_k` without a reranker, `max(4 * top_k, 20)` with one. Never fewer than `top_k` |
+| `search_mode` | str or None | None | Default mode of `search()` and `answer()`: "semantic", "keyword" or "hybrid". `None` means "semantic", or "keyword" for an embedding-free engine. See `engine.search` |
+| `whole_document_context` | bool | True | `answer()` sends the whole source document for a chunked result when it fits the remaining context budget, instead of the matched chunk only; a document that does not fit falls back to its chunk. Pass False for chunk-only context |
 | `observability_max_events` | int | 1000 | Max retained in-memory observability events |
 | `embedding_model_name` | str | None | Provider-specific embedding model name (Cohere default: `embed-v4.0`) |
 | `embedding_api_key` | str | None | Embedding-provider API key. Defaults to `llm_api_key` only when the providers match; required when they differ (except keyless `ollama` / `sentence_transformers`) |
@@ -55,7 +63,7 @@ setup(
 **Returns:** Initialized `RagSearchEngine` ready for queries.
 
 **Notes:**
-- `setup()` currently enforces `data_path` as a `Path` object.
+- `data_path` may be a `Path`, a string path, a folder of documents, or a list of document paths. A folder is read recursively; every result's citation names its file relative to the folder, and skipped files are reported in `engine.ingestion_diagnostics["files"]`.
 - The parameter names above match the live public contract (`embedding_model_name`, `llm_model_name`, `embeddings_dir`).
 
 **Example – Cohere (default):**
@@ -95,22 +103,23 @@ engine = setup(
 
 ## Core Methods
 
-### `engine.search(query, top_k=5, mode=None)`
+### `engine.search(query, top_k=5, mode=None, source=None)`
 
 Retrieve the top-k most relevant records for a query.
 
 **Parameters:**
 - `query` (str): Search query
 - `top_k` (int): Number of results to return [default: 5]
-- `mode` (str): `"semantic"`, `"keyword"` or `"hybrid"` [default: the engine's `search_mode`, which is `"semantic"` unless set in `setup()`]
+- `mode` (str): `"semantic"`, `"keyword"` or `"hybrid"` [default: the engine's `search_mode`, which is `"semantic"` unless set in `setup()`, and `"keyword"` on an embedding-free engine, where `"semantic"` and `"hybrid"` raise `EmbeddingsNotConfiguredError`]
+- `source` (str): only search this file, a source path as reported in citations or a glob such as `"*.pdf"` [default: every file]. An unknown source raises `ValueError` listing the files. `engine.source_paths()` lists the files in the index
 
 | `mode` | Ranking | Embedding request | Score fields of a result |
 |--------|---------|-------------------|--------------------------|
 | `"semantic"` | Nearest embeddings | 1 | `similarity` |
 | `"keyword"` | BM25 over the indexed text; only records containing a query word, so possibly fewer than `top_k` | none | `keyword_score`, `matched_by` (`["keyword"]`) |
-| `"hybrid"` | Reciprocal rank fusion (k=60) of both rankings | 1 | `fusion_score`, `matched_by`, plus `similarity` and/or `keyword_score` for the rankings the record appeared in |
+| `"hybrid"` | Half similarity (rescaled over the candidates), half the share of the query the record contains; a record holding an identifier from the query comes first | 1 | `fusion_score`, `matched_by`, plus `similarity` and/or `keyword_score` for the rankings the record appeared in |
 
-`similarity` is always the cosine similarity; a keyword-only hit has none. `keyword_score` is a BM25 score, unbounded and comparable only within one query. `fusion_score` is the RRF score (at most 2/61). `matched_by` lists `"semantic"`, `"keyword"` or both. A reranker runs on the fused results. Use keyword or hybrid mode for exact identifiers and names (`"CLM-1003"`); the tokenizer and its limits are described in `ragsearch.lexical` and [ADR-0013](./adr/ADR-0013-hybrid-search.md).
+`similarity` is always the cosine similarity; a keyword-only hit has none. `keyword_score` is a BM25 score, unbounded and comparable only within one query. `fusion_score` runs from 0 to 1, and is above 1 only for a record that holds an identifier from the query. `matched_by` lists `"semantic"`, `"keyword"` or both. A reranker runs on the fused results. Use keyword or hybrid mode for exact identifiers and names (`"CLM-1003"`); the tokenizer and its limits are described in `ragsearch.lexical` and [ADR-0013](./adr/ADR-0013-hybrid-search.md).
 
 ```python
 engine.search("CLM-1003", top_k=3, mode="hybrid")
@@ -167,13 +176,15 @@ Generate a grounded answer to a question using retrieved sources.
     # ... citation objects only (see citation structure above)
   ],
   "context": "[1] source_path: public:titanic.csv...\\n\\n[2]...",  # Numbered sources sent to the LLM
-  "context_sources": 5,          # How many results were sent to the LLM
+  "context_sources": 5,          # How many source blocks were sent to the LLM
+  "context_whole_documents": 0,  # How many blocks are a whole document, not a chunk
+  "whole_document_context": True,
   "context_truncated": False,    # True when sources were dropped or cut to fit max_context_tokens
   "context_tokens_estimate": 1840
 }
 ```
 
-`context` contains the **full text** of each retrieved chunk, not the 200-char `excerpt`. For unstructured files (chunked by default) that is the matched chunk rather than the whole source document. Sources are added in score order up to `max_context_tokens` (default 3000; override per call with `answer(query, max_context_tokens=...)`), and `citations` lists only the sources that were sent.
+`context` contains the **full text** of each retrieved chunk, not the 200-char `excerpt`. For unstructured files (chunked by default), a result whose whole source document fits the remaining budget is sent as that document, once per document, marked `scope: full document`; a document that does not fit falls back to the matched chunk. Pass `whole_document_context=False` to `setup()` or to `answer()` for chunk-only context. Sources are added in score order up to `max_context_tokens` (default 3000; override per call with `answer(query, max_context_tokens=...)`), and `citations` lists only the sources that were sent.
 
 **Example:**
 ```python

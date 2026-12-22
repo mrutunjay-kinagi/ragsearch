@@ -43,12 +43,23 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 SEARCH_MODES = ("semantic", "keyword", "hybrid")
 
 # Rank constant of reciprocal rank fusion (Cormack, Clarke and Buettcher, 2009).
 RRF_K = 60
+
+# Hybrid search (#169): the share of the fused score that comes from the similarity; the rest comes
+# from the keyword evidence. A record that holds an identifier from the query gets a bonus that puts
+# it before every record that does not.
+HYBRID_SEMANTIC_WEIGHT = 0.5
+HYBRID_IDENTIFIER_BONUS = 1.0
+# A query term that contains a digit and is found in at most max(IDENTIFIER_MAX_RECORDS,
+# IDENTIFIER_MAX_SHARE of the records) is treated as an identifier: a record that contains it has
+# full keyword evidence, however many other words the query holds.
+IDENTIFIER_MAX_RECORDS = 3
+IDENTIFIER_MAX_SHARE = 0.001
 
 # English function words ignored in queries. Kept short on purpose: words that carry no topic.
 QUERY_STOPWORDS = frozenset(
@@ -167,7 +178,7 @@ class BM25Index:
         scores: Dict[int, float] = {}
         for term in self.query_terms(query):
             postings = self._postings[term]
-            idf = math.log(1.0 + (self.size - len(postings) + 0.5) / (len(postings) + 0.5))
+            idf = self._idf(len(postings))
             for doc_id, frequency in postings:
                 norm = 1.0 - self.b
                 if self._average_length:
@@ -176,6 +187,66 @@ class BM25Index:
                 scores[doc_id] = scores.get(doc_id, 0.0) + gain
         ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
         return ranked[:top_k]
+
+    def _idf(self, frequency: int) -> float:
+        return math.log(1.0 + (self.size - frequency + 0.5) / (frequency + 0.5))
+
+    def query_evidence(self, query: object, doc_ids: Iterable[int]) -> Dict[int, float]:
+        """How strongly each of ``doc_ids`` matches ``query`` by its words, from 0 to 1.
+
+        The value is the share of the query that the record contains: the summed IDF of the query's
+        terms found in the record, divided by the summed IDF of all the query's terms. A term that
+        is in no record counts in the total with the IDF of an unseen term, so a record that shares
+        one everyday word with a question about something else scores low. Function words and terms
+        found in too many records are left out, as in ``search()``.
+
+        A record that contains an identifier from the query scores 1.0 (see ``identifier_matches``).
+        So ``What is the status of CLM-1003?`` gives the record ``CLM-1003`` full evidence.
+
+        Unlike a BM25 score, the value is comparable between queries. Hybrid search uses it to
+        weigh the keyword ranking.
+        """
+        wanted = set(int(doc_id) for doc_id in doc_ids)
+        evidence = {doc_id: 0.0 for doc_id in wanted}
+        if not wanted or not self.size:
+            return evidence
+        total = 0.0
+        for term in self._evidence_terms(query):
+            weight = self._idf(self.document_frequency(term))
+            total += weight
+            for doc_id, _ in self._postings.get(term, ()):
+                if doc_id in wanted:
+                    evidence[doc_id] += weight
+        identified = self.identifier_matches(query, wanted)
+        for doc_id in evidence:
+            evidence[doc_id] = 1.0 if doc_id in identified else (min(evidence[doc_id] / total, 1.0) if total else 0.0)
+        return evidence
+
+    def identifier_matches(self, query: object, doc_ids: Iterable[int]) -> Set[int]:
+        """The subset of ``doc_ids`` that contain an identifier from ``query``.
+
+        An identifier is a query term that holds a digit and is found in at most
+        ``max(IDENTIFIER_MAX_RECORDS, IDENTIFIER_MAX_SHARE * records)`` records: ``CLM-1003``,
+        ``4.2.1``, an order number. A year that is in many records is not one.
+        """
+        wanted = set(int(doc_id) for doc_id in doc_ids)
+        found: Set[int] = set()
+        if not wanted or not self.size:
+            return found
+        limit = max(IDENTIFIER_MAX_RECORDS, int(self.size * IDENTIFIER_MAX_SHARE))
+        for term in self._evidence_terms(query):
+            postings = self._postings.get(term, ())
+            if 0 < len(postings) <= limit and any(character.isdigit() for character in term):
+                found.update(doc_id for doc_id, _ in postings if doc_id in wanted)
+        return found
+
+    def _evidence_terms(self, query: object) -> List[str]:
+        """The query's distinct content terms, including those that are in no record, without the too-common ones."""
+        tokens = list(dict.fromkeys(tokenize(query)))
+        content = [term for term in tokens if term not in self.stopwords] or tokens
+        if self.max_df_ratio is None or self.size < 3:
+            return content
+        return [term for term in content if self.document_frequency(term) <= self.size * self.max_df_ratio]
 
     def matching(self, query: object, doc_ids: Iterable[int], include_common: bool = False) -> Set[int]:
         """The subset of ``doc_ids`` that contain at least one of the query's matching terms.
@@ -206,5 +277,52 @@ def reciprocal_rank_fusion(rankings: Sequence[Sequence[int]], k: int = RRF_K) ->
     for ranking in rankings:
         for rank, doc_id in enumerate(ranking, start=1):
             scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank)
+    order = {doc_id: position for position, doc_id in enumerate(scores)}
+    return sorted(scores.items(), key=lambda item: (-item[1], order[item[0]]))
+
+
+def evidence_weighted_fusion(
+    keyword: Sequence[int],
+    semantic: Sequence[Tuple[int, float]],
+    evidence: Mapping[int, float],
+    identified: Iterable[int] = (),
+    semantic_weight: float = HYBRID_SEMANTIC_WEIGHT,
+) -> List[Tuple[int, float]]:
+    """Fuse keyword hits and a semantic ranking into ``(doc_id, score)``, best first (#169).
+
+    ``score = semantic_weight * similarity + (1 - semantic_weight) * evidence``, where
+
+    - ``similarity`` is the record's similarity rescaled over the semantic candidates, so the best
+      is 1 and the last is 0 (a record that is not a semantic candidate has 0). Rescaling makes the
+      score independent of the range an embedding model uses;
+    - ``evidence`` (0 to 1, see ``BM25Index.query_evidence``) is how much of the query the record
+      contains (a record that is not a keyword hit has 0).
+
+    A record in ``identified`` (it holds an identifier from the query) also gets
+    ``HYBRID_IDENTIFIER_BONUS``, which puts it before every record that is not. Scores above 1 mean
+    exactly that.
+
+    Reciprocal rank fusion, used before, gave a record a full share for each ranking it was in,
+    whatever its similarity and however little of the query it contained: a record that shared one
+    everyday word with a question outranked the record that answered it in other words.
+
+    ``keyword`` is document ids and ``semantic`` ``(doc_id, similarity)`` pairs, both best first. On
+    equal scores a keyword hit comes first, then the earlier rank.
+    """
+    if not 0.0 <= semantic_weight <= 1.0:
+        raise ValueError("semantic_weight must be between 0 and 1")
+    pinned = set(identified)
+    scores: Dict[int, float] = {}
+    for doc_id in keyword:
+        scores[doc_id] = (1.0 - semantic_weight) * float(evidence.get(doc_id, 0.0))
+        if doc_id in pinned:
+            scores[doc_id] += HYBRID_IDENTIFIER_BONUS
+    if semantic:
+        high = max(float(similarity) for _, similarity in semantic)
+        low = min(float(similarity) for _, similarity in semantic)
+        span = high - low
+        for doc_id, similarity in semantic:
+            rescaled = (float(similarity) - low) / span if span > 0 else 1.0
+            scores[doc_id] = scores.get(doc_id, 0.0) + semantic_weight * rescaled
     order = {doc_id: position for position, doc_id in enumerate(scores)}
     return sorted(scores.items(), key=lambda item: (-item[1], order[item[0]]))

@@ -5,18 +5,24 @@ which is responsible for initializing the RAG Search Engine
 import logging
 import hashlib
 import copy
+import fnmatch
 import ipaddress
 import json
 import math
 from time import perf_counter
 from typing import Any, Dict, List, Optional
 import pandas as pd
-from .errors import LLMNotConfiguredError, NoDataFoundError
-from .embedding_models import EmbeddingModel, describe_embedding_model, extract_embeddings
+from .errors import (
+    EmbeddingsNotConfiguredError,
+    LLMNotConfiguredError,
+    NoDataFoundError,
+    embeddings_not_configured_message,
+)
+from .embedding_models import EmbeddingModel, describe_embedding_model, embed_queries, extract_embeddings
 from .llm_clients import LLMClient
 from .chunking import ChunkingStrategy, RowChunkingStrategy, describe_chunking_strategy
 from .reranking import NoOpReranker, Reranker
-from .lexical import BM25Index, reciprocal_rank_fusion, validate_search_mode
+from .lexical import BM25Index, evidence_weighted_fusion, validate_search_mode
 from .utils import (extract_textual_columns,
                     extract_numeric_columns,
                     preprocess_search_text,
@@ -25,9 +31,9 @@ from .utils import (extract_textual_columns,
                     search_vector_db,
                     log_data_summary)
 from .vector_backends import VectorBackend
-from flask import Flask, request, jsonify, render_template
+from ._optional import import_flask
 import threading
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 # v2 adds the embedding model identity and dimension the cached vectors were produced with;
 # v3 adds the chunking strategy and its settings.
@@ -44,6 +50,43 @@ CHARS_PER_TOKEN = 3.5
 # them, and at least HYBRID_MIN_CANDIDATES, so a record ranked low by one side can still surface.
 HYBRID_CANDIDATE_MULTIPLIER = 4
 HYBRID_MIN_CANDIDATES = 20
+# With a reranker, search() hands it RERANK_CANDIDATE_MULTIPLIER * top_k results, and at least
+# RERANK_MIN_CANDIDATES, then returns the first top_k of what it gives back (#116). A reranker that
+# only sees top_k results can reorder them but never bring in a better one.
+RERANK_CANDIDATE_MULTIPLIER = 4
+RERANK_MIN_CANDIDATES = 20
+
+
+def source_glob_matches(path: str, pattern: str) -> bool:
+    """True when a POSIX-style path matches a glob pattern, segment by segment.
+
+    ``*`` stays inside one segment, ``**`` matches any number of segments
+    (including none, so ``**/*.pdf`` matches a top-level PDF), and a pattern
+    with no slash matches a file name at any depth. ``pathlib`` matching
+    differs between Python versions for ``**``, so this is spelled out.
+    """
+    pattern = pattern.replace("\\", "/").lstrip("./")
+    path = path.replace("\\", "/")
+    if "/" not in pattern:
+        return fnmatch.fnmatchcase(PurePosixPath(path).name, pattern)
+    pattern_parts = pattern.split("/")
+    path_parts = path.split("/")
+
+    def match(pattern_index: int, path_index: int) -> bool:
+        if pattern_index == len(pattern_parts):
+            return path_index == len(path_parts)
+        part = pattern_parts[pattern_index]
+        if part == "**":
+            return any(
+                match(pattern_index + 1, skip) for skip in range(path_index, len(path_parts) + 1)
+            )
+        if path_index >= len(path_parts):
+            return False
+        return fnmatch.fnmatchcase(path_parts[path_index], part) and match(
+            pattern_index + 1, path_index + 1
+        )
+
+    return match(0, 0)
 
 
 def estimate_tokens(text: str) -> int:
@@ -80,7 +123,7 @@ class RagSearchEngine:
 
     def __init__(self,
                  data: pd.DataFrame,
-                 embedding_model: EmbeddingModel,
+                 embedding_model: Optional[EmbeddingModel],
                  llm_client: Optional[LLMClient],
                  vector_db: VectorBackend = None,
                  batch_size: int = 100,
@@ -93,13 +136,18 @@ class RagSearchEngine:
                  chromadb_collection_name: str = None,
                  max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS,
                  text_columns: Optional[List[str]] = None,
-                 search_mode: str = "semantic"):
+                 search_mode: Optional[str] = None,
+                 candidate_k: Optional[int] = None,
+                 whole_document_context: bool = True):
         """
         Initializes the RAG Search Engine with data, an LLM client, and a vector database.
 
         Args:
             data (pd.DataFrame): The input data containing structured information.
-            embedding_model (EmbeddingModel): Embedding provider implementing the embedding contract.
+            embedding_model (EmbeddingModel): Embedding provider implementing the embedding contract,
+                or None for an embedding-free engine (#182): the data is indexed for keyword (BM25)
+                search and grep only, with no embedding model, no vector index and no embedding
+                cache. Semantic and hybrid search then raise EmbeddingsNotConfiguredError.
             llm_client (LLMClient): Baseline generation client implementing the LLM contract, or None
                 for a retrieval-only engine: search() works, answer() raises
                 LLMNotConfiguredError.
@@ -110,8 +158,16 @@ class RagSearchEngine:
                 text (object dtype) column. setup() passes ["text"] for parsed documents, so their
                 metadata, source path and parser name stay out of the indexed text (#119).
             search_mode (str): What search() and answer() do when no mode is passed: "semantic"
-                (default, embeddings only), "keyword" (BM25 only, no embedding request) or "hybrid"
-                (both, fused by reciprocal rank). See search().
+                (embeddings only), "keyword" (BM25 only, no embedding request) or "hybrid"
+                (both, fused; see search()). None (default) means "semantic", or "keyword" for an
+                embedding-free engine. Asking an embedding-free engine for "semantic" or "hybrid"
+                as its default raises EmbeddingsNotConfiguredError here, at construction.
+            candidate_k (int): How many results the reranker is given per search (#116).
+                Default: top_k without a reranker, max(4 * top_k, 20) with one.
+            whole_document_context (bool): When True (default), answer() sends the whole source
+                document for a chunked result when it fits the remaining context budget, instead
+                of the matched chunk only (#120). When it does not fit, the chunk is sent as
+                before. answer(whole_document_context=...) overrides this per call.
         """
         logging.info("Initializing RAG Search Engine...")
         self.data = data
@@ -127,13 +183,34 @@ class RagSearchEngine:
             raise ValueError("max_context_tokens must be > 0 when provided")
         self.max_context_tokens = max_context_tokens
         self.reranker = reranker or NoOpReranker()
-        self.search_mode = validate_search_mode(search_mode)
-        # BM25 index over index_data["combined_text"]; built below, FAISS backend only.
-        self.lexical_index: Optional[BM25Index] = None
-        if vector_db is None and self.search_mode != "semantic":
+        if candidate_k is not None and (isinstance(candidate_k, bool) or not isinstance(candidate_k, int) or candidate_k < 1):
+            raise ValueError("candidate_k must be a positive integer when provided")
+        self.candidate_k = candidate_k
+        # Embedding-free (#182): no model and no vector backend, but the keyword index below is
+        # still built, so keyword search, grep and the agent tools work with no key and no model.
+        self.embedding_free = embedding_model is None
+        if self.embedding_free and vector_db is not None:
             raise ValueError(
-                f"search_mode={self.search_mode!r} needs the default FAISS backend; "
-                "ChromaDB mode does not index data yet (issue #76)."
+                "An embedding-free engine (embedding_model=None) has no vector index, so vector_db "
+                "must be None too. Pass an embedding model to use a vector backend, or drop the "
+                "backend for keyword and grep search only."
+            )
+        self.search_mode = validate_search_mode(
+            ("keyword" if self.embedding_free else "semantic") if search_mode is None else search_mode
+        )
+        if self.embedding_free and self.search_mode != "keyword":
+            raise EmbeddingsNotConfiguredError(embeddings_not_configured_message(self.search_mode))
+        if not isinstance(whole_document_context, bool):
+            raise ValueError("whole_document_context must be a bool")
+        self.whole_document_context = whole_document_context
+        # BM25 index over index_data["combined_text"]; built below when a backend indexes the data.
+        self.lexical_index: Optional[BM25Index] = None
+        if vector_db is None and not self.embedding_free and self.search_mode != "semantic":
+            raise ValueError(
+                f"search_mode={self.search_mode!r} needs an indexed vector backend; "
+                "this engine was built without one (vector_db=None), so no keyword index exists. "
+                "Build the engine with setup() (FAISS by default, or ChromaDB with use_chromadb=True), "
+                "or with embedding_provider=None for keyword and grep search only."
             )
         if observability_max_events is not None and observability_max_events <= 0:
             raise ValueError("observability_max_events must be > 0 when provided")
@@ -142,7 +219,7 @@ class RagSearchEngine:
         self.chromadb_collection_name = chromadb_collection_name
         self.index_data = data
         self.observability_events: List[Dict[str, Any]] = []
-        self.embedding_model_id = describe_embedding_model(embedding_model)
+        self.embedding_model_id = "none" if self.embedding_free else describe_embedding_model(embedding_model)
         self.indexing_diagnostics = {
             "manifest_version": EMBEDDING_MANIFEST_VERSION,
             "manifest_path": "",
@@ -157,8 +234,10 @@ class RagSearchEngine:
         if self.data.empty:
             raise NoDataFoundError("No data found in the provided DataFrame.")
 
-        # Ensure the embeddings directory exists
-        self.save_dir.mkdir(parents=True, exist_ok=True)
+        # Ensure the embeddings directory exists. An embedding-free engine writes no cache, so it
+        # creates no directory: a first run leaves nothing behind.
+        if not self.embedding_free:
+            self.save_dir.mkdir(parents=True, exist_ok=True)
 
         # Log data summary
         log_data_summary(self.data)
@@ -177,26 +256,63 @@ class RagSearchEngine:
         # Numeric columns are indexed as 'column: value' pairs (#78), unless the caller chose the columns.
         numeric_columns = extract_numeric_columns(data) if text_columns is None else []
 
-        # Build index rows before embedding so chunking strategy can expand records.
-        if self.vector_db is not None:
+        # Build index rows before embedding so chunking strategy can expand records. An
+        # embedding-free engine builds the same rows: they are what keyword search, grep,
+        # get_record and describe_index read, so record ids match an embedded engine over the
+        # same file and chunking.
+        if self.vector_db is not None or self.embedding_free:
             self.index_data = self._build_index_data(textual_columns, numeric_columns)
 
-        # Only process embeddings if using FAISS
+        # Index the data into whichever backend was provided (FAISS or ChromaDB).
         if self.vector_db is not None:
             self._process_and_store_embeddings()
+        if self.vector_db is not None or self.embedding_free:
             # Same rows, same order as the vectors: position i here is record_id i in FAISS. It is
             # built from index_data, not from the embedding cache, so cached runs index the same text.
             self.lexical_index = BM25Index(self.index_data["combined_text"].astype(str))
+        if self.embedding_free:
+            self.indexing_diagnostics = {
+                **self.indexing_diagnostics,
+                "total_records": int(len(self.index_data)),
+                "embedding_free": True,
+            }
+            self._emit_observability_event(
+                stage="indexing",
+                event="indexing_completed",
+                payload=self.indexing_diagnostics,
+            )
 
         logging.info("RAG Search Engine initialized successfully.")
     def chromadb_search(self, query: str, top_k: int = 5):
         """
-        Query the ChromaDB collection for similar documents to the query text.
+        Query the ChromaDB collection directly and return ChromaDB's raw result dict.
+
+        The query is embedded with this engine's configured embedding model,
+        the same provider that indexed the collection, so the vectors are
+        comparable and no ChromaDB embedding function (or model download) is
+        involved. Prefer search() for ragsearch results with citations; this
+        is the raw-collection escape hatch. It only works for collections
+        indexed by ragsearch: a collection created outside ragsearch with
+        its own embedding function should be queried with chromadb directly
+        (or ragsearch.vector_db.query_chromadb with query_text).
         """
         from .vector_db import query_chromadb
+
+        if self.embedding_free:
+            raise EmbeddingsNotConfiguredError(embeddings_not_configured_message("semantic"))
         if not self.chromadb_sqlite_path or not self.chromadb_collection_name:
             raise ValueError("ChromaDB path and collection name must be set for chromadb_search.")
-        return query_chromadb(self.chromadb_sqlite_path, self.chromadb_collection_name, query, n_results=top_k)
+        query_response = embed_queries(self.embedding_model, [preprocess_search_text(query)])
+        query_embedding = extract_embeddings(query_response)[0]
+        query_raw = getattr(self.vector_db, "query_raw", None)
+        if callable(query_raw):
+            return query_raw(query_embedding, top_k=top_k)
+        return query_chromadb(
+            self.chromadb_sqlite_path,
+            self.chromadb_collection_name,
+            n_results=top_k,
+            query_embedding=query_embedding,
+        )
 
     def _process_and_store_embeddings(self):
         """
@@ -224,17 +340,38 @@ class RagSearchEngine:
         manifest["chunking"] = self.chunking_id
 
         total_records = len(self.index_data)
+        # Cache keys count records within their source file, not across the whole
+        # index, so adding a file to a folder does not shift every later file's
+        # keys and re-embed it (ADR-0016). A new record of a file starts at
+        # chunk 0; row-chunked documents have no chunk_index and count per row.
+        cache_keys = []
+        source_ordinals: Dict[str, int] = {}
+        for _, row in self.index_data.iterrows():
+            source_path = str(row.get("source_path", "")).strip()
+            if source_path:
+                chunk_index = int(row.get("chunk_index", 0))
+                if chunk_index == 0:
+                    source_ordinals[source_path] = source_ordinals.get(source_path, -1) + 1
+                cache_keys.append(
+                    self._record_cache_key(row, source_ordinal=source_ordinals.get(source_path, 0))
+                )
+            else:
+                cache_keys.append(self._record_cache_key(row))
+
         embedded_records = 0
         reused_records = 0
         new_records = 0
         changed_records = 0
 
         # Split data into batches
-        batches = [self.index_data.iloc[i:i + self.batch_size] for i in range(0, len(self.index_data), self.batch_size)]
+        batches = [
+            (self.index_data.iloc[i:i + self.batch_size], cache_keys[i:i + self.batch_size])
+            for i in range(0, len(self.index_data), self.batch_size)
+        ]
         logging.info(f"Data split into {len(batches)} batches (batch size: {self.batch_size})")
 
         batch_errors = []
-        for batch_idx, batch in enumerate(batches):
+        for batch_idx, (batch, batch_keys) in enumerate(batches):
             try:
                 logging.info(f"Processing batch {batch_idx + 1} with {len(batch)} records...")
 
@@ -244,8 +381,7 @@ class RagSearchEngine:
                 pending_keys = []
                 pending_hashes = []
 
-                for _, row in batch.iterrows():
-                    record_key = self._record_cache_key(row)
+                for (_, row), record_key in zip(batch.iterrows(), batch_keys):
                     content_hash = self._content_hash(str(row.get("combined_text", "")))
                     cached = manifest["records"].get(record_key)
 
@@ -364,13 +500,18 @@ class RagSearchEngine:
         return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
     @staticmethod
-    def _record_cache_key(row: pd.Series) -> str:
+    def _record_cache_key(row: pd.Series, source_ordinal: Optional[int] = None) -> str:
         source_path = str(row.get("source_path", "")).strip()
         parser_name = str(row.get("parser_name", "")).strip()
-        source_record_id = int(row.get("source_record_id", row.name))
         chunk_index = int(row.get("chunk_index", 0))
         if source_path:
-            return f"{source_path}::{parser_name}::{source_record_id}::{chunk_index}"
+            # Position within the source file when known, so a folder cache
+            # survives files being added or removed around this one.
+            record_id = source_ordinal if source_ordinal is not None else int(
+                row.get("source_record_id", row.name)
+            )
+            return f"{source_path}::{parser_name}::{record_id}::{chunk_index}"
+        source_record_id = int(row.get("source_record_id", row.name))
         return f"row::{source_record_id}::{chunk_index}"
 
     def _embedding_cache_mismatch(self, manifest: Dict[str, Any], expected_dim: Optional[int]) -> str:
@@ -442,23 +583,105 @@ class RagSearchEngine:
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
 
-    def _dense_candidates(self, query: str, top_k: int) -> List[tuple]:
-        """Embed the query and return ``(record_id, cosine similarity)`` pairs, best first."""
-        query_response = self.embedding_model.embed(texts=[preprocess_search_text(query)])
-        query_embedding = extract_embeddings(query_response)[0]
-        results = search_vector_db(self.vector_db, query_embedding, top_k=top_k)
-        return [(int(result["index"]), float(result.get("similarity", 0.0))) for result in results]
+    def source_paths(self) -> List[str]:
+        """The distinct source files in the index, in indexing order (ADR-0016).
 
-    def _keyword_candidates(self, query: str, top_k: int) -> List[tuple]:
+        For a folder these are paths relative to the folder; for a list of
+        paths, the paths as given; for one document, that document. A table
+        has no per-record source, so the list is empty.
+        """
+        frame = self.index_data if (self.vector_db is not None or self.embedding_free) else self.data
+        if "source_path" not in frame.columns:
+            return []
+        seen = []
+        for value in frame["source_path"].tolist():
+            source = self._normalize_optional_text(value)
+            if source and source not in seen:
+                seen.append(source)
+        return seen
+
+    def _source_record_ids(self, source: Optional[str]) -> Optional[set]:
+        """Record ids whose source matches ``source`` (a path or a glob), or None for all.
+
+        An unknown source is an error naming the files there are, so a typo
+        cannot read as "nothing matched" (ADR-0016).
+        """
+        if source is None:
+            return None
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("source must be a non-empty string: a file path or a glob such as 'contracts/*.pdf'")
+        source = source.strip()
+        sources = self.source_paths()
+        if not sources:
+            raise ValueError(
+                "source= narrows a document index to one file; this index has no per-record "
+                "source files (it is a table, or was built without source paths)."
+            )
+        def matches(candidate: str) -> bool:
+            return candidate == source or source_glob_matches(candidate, source)
+        matched = [candidate for candidate in sources if matches(candidate)]
+        if not matched:
+            shown = ", ".join(sources[:10]) + (f", and {len(sources) - 10} more" if len(sources) > 10 else "")
+            raise ValueError(f"No source file matches {source!r}. Files in this index: {shown}.")
+        frame = self.index_data if (self.vector_db is not None or self.embedding_free) else self.data
+        wanted = set(matched)
+        return {
+            index
+            for index, value in enumerate(frame["source_path"].tolist())
+            if self._normalize_optional_text(value) in wanted
+        }
+
+    def _dense_candidates(self, query: str, top_k: int, allowed: Optional[set] = None) -> List[tuple]:
+        """Embed the query and return ``(record_id, cosine similarity)`` pairs, best first.
+
+        With ``allowed`` (a source filter), the whole index is ranked and then
+        narrowed, so the best matches inside the chosen files are returned
+        however low they rank overall.
+        """
+        if self.embedding_free:
+            raise EmbeddingsNotConfiguredError(embeddings_not_configured_message("semantic"))
+        if self.vector_db is None:
+            raise ValueError(
+                "This engine has no vector index, so semantic and hybrid search are not available. "
+                "It was built without a vector backend (vector_db=None); build it with setup() "
+                "(FAISS by default, or ChromaDB with use_chromadb=True), or with "
+                "embedding_provider=None for keyword and grep search only."
+            )
+        # A model that embeds queries differently from records (Cohere) defines embed_query (#92).
+        query_response = embed_queries(self.embedding_model, [preprocess_search_text(query)])
+        query_embedding = extract_embeddings(query_response)[0]
+        depth = len(self.index_data) if allowed is not None else top_k
+        results = search_vector_db(self.vector_db, query_embedding, top_k=depth)
+        pairs = [(int(result["index"]), float(result.get("similarity", 0.0))) for result in results]
+        if allowed is not None:
+            pairs = [pair for pair in pairs if pair[0] in allowed][:top_k]
+        return pairs
+
+    def _keyword_candidates(self, query: str, top_k: int, allowed: Optional[set] = None) -> List[tuple]:
         """Return ``(record_id, BM25 score)`` pairs for records that contain a query term, best first."""
         if self.lexical_index is None:
             raise ValueError(
                 "This engine has no keyword index, so mode='keyword' and mode='hybrid' are not available. "
-                "ChromaDB mode does not index data yet (issue #76); use the default FAISS backend."
+                "It was built without a vector backend (vector_db=None), so nothing was indexed; "
+                "build the engine with setup() (FAISS by default, ChromaDB with use_chromadb=True, or "
+                "embedding_provider=None for keyword and grep search only)."
             )
-        return self.lexical_index.search(query, top_k=top_k)
+        if allowed is None:
+            return self.lexical_index.search(query, top_k=top_k)
+        pairs = self.lexical_index.search(query, top_k=len(self.index_data))
+        return [pair for pair in pairs if pair[0] in allowed][:top_k]
 
-    def search(self, query: str, top_k: int = 5, mode: Optional[str] = None) -> List[Dict]:
+    def _candidate_pool(self, top_k: int) -> int:
+        """How many results the reranker is given for a ``top_k`` search. Never fewer than ``top_k``."""
+        top_k = max(int(top_k), 0)
+        if self.candidate_k is not None:
+            return max(self.candidate_k, top_k)
+        if top_k == 0 or isinstance(self.reranker, NoOpReranker):
+            return top_k
+        return max(top_k * RERANK_CANDIDATE_MULTIPLIER, RERANK_MIN_CANDIDATES)
+
+    def search(self, query: str, top_k: int = 5, mode: Optional[str] = None,
+               source: Optional[str] = None) -> List[Dict]:
         """
         Searches the index for the top-k most relevant results for a given query.
 
@@ -466,14 +689,23 @@ class RagSearchEngine:
             query (str): The search query.
             top_k (int): The number of top results to return.
             mode (str): "semantic", "keyword" or "hybrid". None (default) uses the engine's
-                ``search_mode``, which is "semantic" unless set at construction.
+                ``search_mode``, which is "semantic" unless set at construction, and "keyword" for
+                an embedding-free engine. On an embedding-free engine, "semantic" and "hybrid"
+                raise EmbeddingsNotConfiguredError, which says how to enable embeddings; they never
+                fall back to keyword silently.
+            source (str): Only search this file: a source path as reported in citations
+                (relative to the folder for a folder index), or a glob such as
+                ``"contracts/*.pdf"``. None (default) searches every file. An unknown
+                source raises ValueError listing the files in the index (ADR-0016).
 
         Modes:
             - "semantic": nearest embeddings (one embedding request). Best for questions about meaning.
             - "keyword": BM25 over the indexed text (``ragsearch.lexical``). No embedding request.
               Best for exact identifiers and names. Returns only records that contain a query term,
               so it can return fewer than ``top_k`` results, or none.
-            - "hybrid": both rankings, fused by reciprocal rank (k=60). One embedding request.
+            - "hybrid": both. Half of the score is the similarity (rescaled over the candidates), half
+              is how much of the query the record contains; a record that holds an identifier from
+              the query comes first. One embedding request.
 
         Returns:
             List[Dict]: Results, best first, each with ``metadata`` (the row, without the embedding)
@@ -483,47 +715,61 @@ class RagSearchEngine:
               modes existed.
             - keyword: ``keyword_score`` (BM25, unbounded, comparable only within one query) and
               ``matched_by == ["keyword"]``. No ``similarity``.
-            - hybrid: ``fusion_score`` (the RRF score that orders the results), ``matched_by`` (a
+            - hybrid: ``fusion_score`` (the fused score that orders the results), ``matched_by`` (a
               list holding "semantic", "keyword" or both), ``similarity`` when the record was among
               the semantic candidates and ``keyword_score`` when it was among the keyword candidates.
 
             ``similarity`` always means cosine similarity; it is absent when none was computed.
-            The reranker, if any, runs on these results after fusion.
+            The reranker, if any, runs on these results after fusion. It is given a wider pool than
+            ``top_k`` (``candidate_k``, or ``max(4 * top_k, 20)`` by default), so that it can bring in
+            a result the first ranking placed lower; the first ``top_k`` of its answer are returned.
+            Without a reranker exactly ``top_k`` results are retrieved, as before.
         """
         search_started = perf_counter()
         try:
             mode = validate_search_mode(self.search_mode if mode is None else mode)
+            if self.embedding_free and mode != "keyword":
+                raise EmbeddingsNotConfiguredError(embeddings_not_configured_message(mode))
+            # Checked before embedding, so an unknown source spends nothing.
+            allowed = self._source_record_ids(source)
             logging.info(f"Processing search query: '{query}' (mode: {mode})")
 
             similarities: Dict[int, float] = {}
             keyword_scores: Dict[int, float] = {}
             fusion_scores: Dict[int, float] = {}
+            # The reranker may be given more than top_k results; the first top_k of its answer are returned.
+            pool = self._candidate_pool(top_k)
             if mode == "semantic":
-                dense = self._dense_candidates(query, top_k)
+                dense = self._dense_candidates(query, pool) if allowed is None else self._dense_candidates(query, pool, allowed)
                 similarities = dict(dense)
                 ranked_ids = [record_id for record_id, _ in dense]
             elif mode == "keyword":
-                lexical = self._keyword_candidates(query, top_k)
+                lexical = self._keyword_candidates(query, pool) if allowed is None else self._keyword_candidates(query, pool, allowed)
                 keyword_scores = dict(lexical)
                 ranked_ids = [record_id for record_id, _ in lexical]
             else:
-                depth = max(int(top_k) * HYBRID_CANDIDATE_MULTIPLIER, HYBRID_MIN_CANDIDATES)
+                depth = max(int(top_k) * HYBRID_CANDIDATE_MULTIPLIER, HYBRID_MIN_CANDIDATES, pool)
                 # Checked before embedding, so an engine without a keyword index spends nothing.
-                lexical = self._keyword_candidates(query, depth)
-                dense = self._dense_candidates(query, depth)
+                lexical = self._keyword_candidates(query, depth) if allowed is None else self._keyword_candidates(query, depth, allowed)
+                dense = self._dense_candidates(query, depth) if allowed is None else self._dense_candidates(query, depth, allowed)
                 similarities = dict(dense)
                 keyword_scores = dict(lexical)
-                # Keyword ranking first: on equal fused scores the exact-term match wins.
-                fused = reciprocal_rank_fusion(
-                    [[record_id for record_id, _ in lexical], [record_id for record_id, _ in dense]]
+                # A keyword hit counts by how much of the query the record contains (#169). On equal
+                # fused scores the keyword hit comes first.
+                keyword_ids = [record_id for record_id, _ in lexical]
+                fused = evidence_weighted_fusion(
+                    keyword_ids,
+                    dense,
+                    self.lexical_index.query_evidence(query, keyword_ids),
+                    self.lexical_index.identifier_matches(query, keyword_ids),
                 )
                 fusion_scores = dict(fused)
-                ranked_ids = [record_id for record_id, _ in fused][: max(int(top_k), 0)]
+                ranked_ids = [record_id for record_id, _ in fused][:pool]
             logging.info(f"Search completed. Found {len(ranked_ids)} results.")
 
             # Map indices to metadata and include the scores, excluding 'embedding'
             enriched_results = []
-            index_frame = self.index_data if self.vector_db is not None else self.data
+            index_frame = self.index_data if (self.vector_db is not None or self.embedding_free) else self.data
 
             for index in ranked_ids:
                 metadata = index_frame.iloc[index].to_dict()
@@ -573,6 +819,7 @@ class RagSearchEngine:
                     "top_k": int(top_k),
                     "mode": mode,
                     "results_count": int(len(reranked[:top_k])),
+                    "candidates_count": int(len(enriched_results)),
                     "latency_ms": latency_ms,
                 },
             )
@@ -614,66 +861,144 @@ class RagSearchEngine:
         return ""
 
     @staticmethod
-    def _build_answer_context(results: List[Dict]) -> str:
-        """Build a numbered retrieval context block for answer generation."""
+    def _whole_document_text(metadata: Dict) -> str:
+        """Return the whole source document behind a chunked result, or "".
+
+        Only chunked document rows qualify: they carry ``chunk_index``, the chunk in
+        ``combined_text`` and the full document in ``text``. The chunk must appear in the
+        document (whitespace aside), which keeps a chunked table row, whose combined text
+        joins several columns, from being mistaken for a document.
+        """
+        if "chunk_index" not in metadata:
+            return ""
+        whole = RagSearchEngine._normalize_optional_text(metadata.get("text"))
+        chunk = RagSearchEngine._normalize_optional_text(metadata.get("combined_text"))
+        if not whole or not chunk or len(whole) <= len(chunk):
+            return ""
+        if " ".join(chunk.split()) not in " ".join(whole.split()):
+            return ""
+        return whole
+
+    @staticmethod
+    def _whole_document_key(result: Dict, whole_text: str) -> tuple:
+        """Identity of a result's source document, so its chunks expand only once."""
+        metadata = result.get("metadata", {})
+        citation = result.get("citation", {})
+        return (
+            str(citation.get("source_path", "")),
+            str(metadata.get("source_record_id", "")),
+            hashlib.sha256(whole_text.encode("utf-8")).hexdigest(),
+        )
+
+    @staticmethod
+    def _answer_context_block(result: Dict, position: int, text: str = None,
+                              whole_document: bool = False) -> str:
+        citation = result.get("citation", {})
+        metadata = result.get("metadata", {})
+        excerpt = text if text is not None else (
+            RagSearchEngine._result_text(metadata) or citation.get("excerpt") or ""
+        )
+        # Semantic results (and results of custom engines without score fields) keep the
+        # 'similarity' line; a keyword-only hit has no similarity, so it shows its BM25 score.
+        if "similarity" in result or "keyword_score" not in result:
+            score_line = f"similarity: {result.get('similarity', 0.0):.4f}"
+        else:
+            score_line = f"keyword_score: {result['keyword_score']:.4f}"
+        lines = [
+            f"[{position}] source_path: {citation.get('source_path', '')}",
+            f"parser_name: {citation.get('parser_name', '')}",
+            score_line,
+        ]
+        if whole_document:
+            lines.append("scope: full document")
+        lines.append(f"excerpt: {excerpt}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _build_answer_context(results: List[Dict], whole_document_context: bool = False) -> str:
+        """Build a numbered retrieval context block for answer generation.
+
+        With ``whole_document_context``, a chunked result whose whole document is known is
+        shown as that document, once per source document. The default keeps the historical
+        chunk-only block for direct callers; answer() passes its resolved setting.
+        """
         if not results:
             return ""
-
         blocks = []
-        for position, result in enumerate(results, start=1):
-            citation = result.get("citation", {})
-            metadata = result.get("metadata", {})
-            excerpt = RagSearchEngine._result_text(metadata) or citation.get("excerpt") or ""
-            source_path = citation.get("source_path", "")
-            parser_name = citation.get("parser_name", "")
-            # Semantic results (and results of custom engines without score fields) keep the
-            # 'similarity' line; a keyword-only hit has no similarity, so it shows its BM25 score.
-            if "similarity" in result or "keyword_score" not in result:
-                score_line = f"similarity: {result.get('similarity', 0.0):.4f}"
-            else:
-                score_line = f"keyword_score: {result['keyword_score']:.4f}"
-
-            blocks.append(
-                "\n".join(
-                    [
-                        f"[{position}] source_path: {source_path}",
-                        f"parser_name: {parser_name}",
-                        score_line,
-                        f"excerpt: {excerpt}",
-                    ]
-                )
+        seen_documents = set()
+        for result in results:
+            whole_text = (
+                RagSearchEngine._whole_document_text(result.get("metadata", {}))
+                if whole_document_context else ""
             )
-
+            if whole_text:
+                key = RagSearchEngine._whole_document_key(result, whole_text)
+                if key in seen_documents:
+                    continue
+                seen_documents.add(key)
+                blocks.append(RagSearchEngine._answer_context_block(
+                    result, len(blocks) + 1, text=whole_text, whole_document=True))
+            else:
+                blocks.append(RagSearchEngine._answer_context_block(result, len(blocks) + 1))
         return "\n\n".join(blocks)
 
     @staticmethod
-    def _assemble_budgeted_context(results: List[Dict], max_context_tokens: Optional[int]) -> tuple:
+    def _assemble_budgeted_context(results: List[Dict], max_context_tokens: Optional[int],
+                                   whole_document_context: bool = True) -> tuple:
         """Build the numbered sources block within a token budget.
 
-        Sources are added in score order until the next one would exceed the budget. If even the
-        first source does not fit, a prefix of its text is used so the model still gets context.
-        Returns ``(context, sources_used, truncated)``.
+        Sources are added in score order until the next one would exceed the budget. With
+        ``whole_document_context``, a chunked source is first tried as its whole document
+        (#120): if that fits the remaining budget it is sent, once per source document, and
+        later chunks of the same document add nothing. If the whole document does not fit,
+        the matched chunk is tried instead, so a long document behaves exactly as before.
+        If even the first chunk does not fit, a prefix of it is used so the model still gets
+        context. Returns ``(context, citations, truncated, whole_documents)`` where citations
+        are the sources actually sent, in block order.
         """
-        if max_context_tokens is None:
-            return RagSearchEngine._build_answer_context(results), len(results), False
-
-        max_chars = int(max_context_tokens * CHARS_PER_TOKEN)
+        max_chars = None if max_context_tokens is None else int(max_context_tokens * CHARS_PER_TOKEN)
         context = ""
-        used = 0
+        citations = []
+        seen_documents = set()
+        whole_documents = 0
+        truncated = False
         for result in results:
-            block = RagSearchEngine._build_answer_context([result]).replace("[1]", f"[{used + 1}]", 1)
-            candidate = f"{context}\n\n{block}" if context else block
-            if len(candidate) <= max_chars:
-                context, used = candidate, used + 1
+            whole_text = (
+                RagSearchEngine._whole_document_text(result.get("metadata", {}))
+                if whole_document_context else ""
+            )
+            whole_key = RagSearchEngine._whole_document_key(result, whole_text) if whole_text else None
+            if whole_key is not None and whole_key in seen_documents:
                 continue
-            if used == 0:
+            position = len(citations) + 1
+            candidates = []
+            if whole_text:
+                candidates.append((RagSearchEngine._answer_context_block(
+                    result, position, text=whole_text, whole_document=True), True))
+            candidates.append((RagSearchEngine._answer_context_block(result, position), False))
+            placed = False
+            for block, is_whole in candidates:
+                candidate = f"{context}\n\n{block}" if context else block
+                if max_chars is None or len(candidate) <= max_chars:
+                    context = candidate
+                    citations.append(result.get("citation", {}))
+                    if is_whole:
+                        seen_documents.add(whole_key)
+                        whole_documents += 1
+                    placed = True
+                    break
+            if placed:
+                continue
+            if not citations:
+                # First source alone is too big: send a truncated prefix of its chunk.
                 marker = " [truncated]"
+                block = candidates[-1][0]
                 context = block[: max(0, max_chars - len(marker))] + marker
                 context = context[:max_chars]
-                used = 1
+                citations.append(result.get("citation", {}))
+            truncated = True
             break
-        truncated = used < len(results) or (used == 1 and context.endswith("[truncated]"))
-        return context, used, truncated
+        return context, citations, truncated, whole_documents
 
     @staticmethod
     def _build_answer_prompt(query: str, results: List[Dict], context: Optional[str] = None) -> str:
@@ -695,7 +1020,8 @@ class RagSearchEngine:
             ]
         )
 
-    def answer(self, query: str, top_k: int = 5, max_context_tokens: Optional[int] = None) -> Dict[str, Any]:
+    def answer(self, query: str, top_k: int = 5, max_context_tokens: Optional[int] = None,
+               whole_document_context: Optional[bool] = None) -> Dict[str, Any]:
         """Generate a grounded answer with preserved retrieval citations.
 
         The numbered sources sent to the LLM are capped at ``max_context_tokens`` estimated tokens
@@ -703,7 +1029,15 @@ class RagSearchEngine:
         are added in score order; ``context_truncated`` reports whether any were left out or cut,
         and ``citations`` lists only the sources the LLM actually received.
 
-        Retrieval uses the engine's ``search_mode`` (see ``search()``).
+        ``whole_document_context`` (default: the engine's setting, itself True unless changed)
+        sends the whole source document for a chunked result when it fits the remaining budget,
+        once per document, instead of the matched chunk only (#120). A document that does not
+        fit falls back to its matched chunk. ``context_whole_documents`` in the result counts
+        how many sources were expanded, and ``context_sources`` counts the blocks sent, which
+        can be fewer than the results when several chunks share one expanded document.
+
+        Retrieval uses the engine's ``search_mode`` (see ``search()``). An embedding-free engine
+        with an LLM answers from keyword results; without an LLM it raises LLMNotConfiguredError.
         """
         if self.llm_client is None:
             # Checked before searching, so a retrieval-only engine spends nothing on a call that cannot finish.
@@ -717,7 +1051,13 @@ class RagSearchEngine:
         budget = self.max_context_tokens if max_context_tokens is None else max_context_tokens
         if budget is not None and budget <= 0:
             raise ValueError("max_context_tokens must be > 0 when provided")
-        context, sources_used, truncated = self._assemble_budgeted_context(results, budget)
+        whole = self.whole_document_context if whole_document_context is None else whole_document_context
+        if not isinstance(whole, bool):
+            raise ValueError("whole_document_context must be a bool")
+        context, citations, truncated, whole_documents = self._assemble_budgeted_context(
+            results, budget, whole_document_context=whole
+        )
+        sources_used = len(citations)
         prompt = self._build_answer_prompt(query, results, context=context)
         answer_text = self.llm_client.generate(prompt)
         latency_ms = round((perf_counter() - generation_started) * 1000.0, 3)
@@ -731,6 +1071,7 @@ class RagSearchEngine:
                 "results_count": int(len(results)),
                 "citations_count": int(sources_used),
                 "context_truncated": bool(truncated),
+                "context_whole_documents": int(whole_documents),
                 "latency_ms": latency_ms,
             },
         )
@@ -739,10 +1080,12 @@ class RagSearchEngine:
             "question": query,
             "answer": answer_text,
             "results": results,
-            "citations": [result.get("citation", {}) for result in results[:sources_used]],
+            "citations": citations,
             "context": context,
             "context_sources": int(sources_used),
             "context_truncated": bool(truncated),
+            "context_whole_documents": int(whole_documents),
+            "whole_document_context": bool(whole),
             "context_tokens_estimate": estimate_tokens(context),
         }
 
@@ -768,9 +1111,13 @@ class RagSearchEngine:
             port: TCP port (default 8080).
 
         This uses Flask's development server, which is meant for local use, not production.
+        Flask is an optional extra: pip install 'ragsearch[web]'. Without it, run() raises
+        MissingOptionalDependencyError naming that command; nothing else in ragsearch needs it.
         """
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise ValueError(f"port must be an integer between 1 and 65535, got {port!r}")
+        # Imported here, not at module level, so importing ragsearch never needs Flask.
+        Flask, jsonify, render_template, request = import_flask()
         if not _is_loopback_host(host):
             logging.warning(
                 "Serving on %s:%s with no authentication: anyone who can reach this port can spend "
@@ -781,7 +1128,6 @@ class RagSearchEngine:
             )
         logging.info("Launching browser-based search interface on http://%s:%s/ ...", host, port)
 
-        # Initialize Flask app
         app = Flask(__name__, template_folder="templates")
 
         # Route for the index page

@@ -12,6 +12,10 @@ Answer:   The windshield claim was denied because the policy has no glass covera
 Sources:  [1] record 2: CLM-1003 | auto | denied | Windshield cracked by road debris on the highway; ...
 ```
 
+## No API key?
+
+This quickstart uses Cohere. To try ragsearch with no account, no key and no model download, use the embedding-free example in the [README](https://github.com/mrutunjay-kinagi/ragsearch#no-api-key-first-run): `pip install ragsearch`, then `setup(path, llm_provider=None, embedding_provider=None)` for keyword and grep search only. Add local embeddings later with `pip install sentence-transformers` and `embedding_provider="sentence_transformers"`; that first run downloads the embedding model.
+
 ## Prerequisites
 
 - Python 3.10+
@@ -23,9 +27,16 @@ export COHERE_API_KEY="your-cohere-api-key"
 
 ## Step 1: Install ragsearch
 
+This quickstart uses the default Cohere providers, and the Cohere SDK is an
+optional extra, so install it with ragsearch:
+
 ```bash
-pip install ragsearch
+pip install 'ragsearch[cohere]'
 ```
+
+A plain `pip install ragsearch` gives you the core library without any
+provider SDK; a default `setup()` call then raises
+`MissingOptionalDependencyError` naming the command above.
 
 ## Step 2: Run the quickstart script
 
@@ -102,22 +113,25 @@ The first run also creates an `embeddings/` folder: a cache that lets later runs
 
 ## Troubleshooting
 
+**`MissingOptionalDependencyError: The Cohere provider needs the optional 'cohere' extra`**
+- The Cohere SDK is not installed. Run `pip install 'ragsearch[cohere]'` (Step 1).
+
 **`KeyError: 'COHERE_API_KEY'`**
 - Export your key first: `export COHERE_API_KEY="your-cohere-api-key"`.
 
 **`TypeError: 'module' object is not callable`**
-- You have ragsearch 0.1.x. Upgrade: `pip install --upgrade ragsearch` (this quickstart needs 0.2.0 or newer).
+- You have ragsearch 0.1.x. Upgrade: `pip install --upgrade 'ragsearch[cohere]'` (this quickstart needs 0.2.0 or newer, and the Cohere extra).
 
 **`ModelNotFoundError`**
 - The configured model name is unknown to your provider or has been retired. The message says which parameter to change; see [troubleshooting](./troubleshooting.md).
 
 **Using another provider (OpenAI, Ollama, or an OpenAI-compatible server)**
-- See the README sections [Changing the LLM provider](https://github.com/mrutunjay-kinagi/ragsearch#changing-the-llm-provider) and [OpenAI-compatible endpoints](https://github.com/mrutunjay-kinagi/ragsearch#openai-compatible-endpoints).
+- See [Changing the LLM provider](./advanced-usage.md#changing-the-llm-provider) and [OpenAI-compatible endpoints](./advanced-usage.md#openai-compatible-endpoints) in the advanced usage guide.
 
 ## Next Steps
 
 - **Your own data**: pass any CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text file to `setup()`.
-- **Deeper learning**: read [cookbook-dataset-analytics.md](./cookbook-dataset-analytics.md).
-- **Run examples interactively**: open [notebook-dataset-analytics.ipynb](./notebook-dataset-analytics.ipynb).
+- **A longer walkthrough**: the [cookbook](./cookbook-dataset-analytics.md) covers keyword search, SQL over a table, weak results and evaluation, without an API key.
+- **Run it interactively**: open [notebook-dataset-analytics.ipynb](./notebook-dataset-analytics.ipynb).
 - **API reference**: see [reference-api-cheat-sheet.md](./reference-api-cheat-sheet.md).
 - **Troubleshooting**: see [troubleshooting.md](./troubleshooting.md).

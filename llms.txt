@@ -1,10 +1,10 @@
 # ragsearch
 
-> ragsearch is a Python library for retrieval-augmented generation over one file: a table (CSV, JSON, Parquet) or a document (PDF, DOCX, HTML, Markdown, text). `setup()` embeds and indexes the file (FAISS by default), `search()` returns the most relevant records with citations, and `answer()` has an LLM write a cited answer. `engine.as_tools()` exposes the same index as tools for an LLM agent, and `ragsearch-mcp` serves those tools over the Model Context Protocol.
+> ragsearch is a Python library for retrieval-augmented generation over one file, a table (CSV, JSON, Parquet) or a document (PDF, DOCX, HTML, Markdown, text), or over a folder of documents as one index. `setup()` indexes the file (FAISS by default, or keyword-only with no embeddings), `search()` returns the most relevant records with citations, and `answer()` has an LLM write a cited answer. `engine.as_tools()` exposes the same index as tools for an LLM agent, and `ragsearch-mcp` serves those tools over the Model Context Protocol.
 
-Install with `pip install ragsearch`; the MCP server needs `pip install 'ragsearch[mcp]'`. Python 3.10 or newer. Embedding and LLM providers: Cohere (the default), OpenAI and OpenAI-compatible servers, Ollama, and local sentence-transformers for embeddings. `setup(path, llm_provider=None, ...)` builds a retrieval-only engine that needs no LLM key.
+Install with `pip install ragsearch` for the core library (no provider SDK, no web server). The default Cohere provider needs `pip install 'ragsearch[cohere]'`, the web interface (`engine.run()`) needs `pip install 'ragsearch[web]'`, and the MCP server needs `pip install 'ragsearch[mcp]'` (plus `cohere` for the default Cohere embeddings: `pip install 'ragsearch[mcp,cohere]'`). Python 3.10 or newer. Embedding and LLM providers: Cohere (the default), OpenAI and OpenAI-compatible servers, Ollama, and local sentence-transformers for embeddings. `setup(path, llm_provider=None, ...)` builds a retrieval-only engine that needs no LLM key, and `setup(path, llm_provider=None, embedding_provider=None)` builds an embedding-free engine (keyword and grep only, no key and no model download); `ragsearch-mcp file.csv` with no key in the environment serves that mode.
 
-The links below are the Markdown sources on the `master` branch, which matches the latest release. Things to know before writing code against ragsearch: one engine covers one file; `search()` is semantic by default, with `keyword` and `hybrid` modes for exact words; filters and aggregates over table columns need the opt-in SQL tool (`as_tools(include_sql=True)`); ChromaDB mode cannot search yet, so use the default FAISS backend.
+The links below are the Markdown sources on the `master` branch, which matches the latest release. Things to know before writing code against ragsearch: one engine covers one file, or one folder of documents (`setup("contracts/")` or a list of document paths; recursive, documents only, every result names its file relative to the folder, skipped files are reported in `ingestion_diagnostics["files"]`, and `search`/`grep` take an optional `source`); `search()` is semantic by default (keyword on an embedding-free engine, where semantic and hybrid raise `EmbeddingsNotConfiguredError`), with `keyword` and `hybrid` modes for exact words; filters and aggregates over table columns need the opt-in SQL tool (`as_tools(include_sql=True)`); ChromaDB is an optional extra (`pip install 'ragsearch[chromadb]'`) that stores the index in a persistent collection instead of in-memory FAISS; `setup()` replaces the named collection with a fresh index of the file on every call.
 
 ## Docs
 
@@ -12,8 +12,11 @@ The links below are the Markdown sources on the `master` branch, which matches t
 - [API reference and cheat sheet](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/reference-api-cheat-sheet.md): Every `setup()` parameter, the result shapes of `search()` and `answer()`, `as_tools()` options, the evaluation functions and the engine's diagnostics
 - [Using ragsearch as an agent tool](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/agent-tools.md): `engine.as_tools()`: tool definitions for the Anthropic and OpenAI APIs, complete tool loops, token budgets, usage tracking and the error format
 - [Serving an index over MCP](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/mcp-server.md): The `ragsearch-mcp` command, its options, and configuration for Claude Code, Claude Desktop and other MCP clients
+- [Comparison with LangChain, LlamaIndex and vector databases](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/comparison.md): What ragsearch is and is not, when to use a framework or a vector database instead, and its honest limits
+- [Examples](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/examples/README.md): Three runnable offline, no-key examples: cited search over a folder of documents, agent tools over a CSV with a scripted model, and MCP client configuration for Claude Code and Claude Desktop
 - [Troubleshooting](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/troubleshooting.md): Empty results, setup and API-key errors, embedding-cache warnings, slow indexing, and the list of known limitations
-- [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, feature list, provider configuration, the built-in web UI and the evaluation command line
+- [Advanced usage](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/advanced-usage.md): Basic usage in full, diagnostics and incremental indexing, retrieval tuning, evaluation, the web interface, provider configuration and the ChromaDB backend
+- [README](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/README.md): Overview, installation, the no-API-key, embedding-free first run, and links to every guide
 
 ## Evaluation
 
@@ -25,12 +28,13 @@ The links below are the Markdown sources on the `master` branch, which matches t
 ## Project
 
 - [Changelog](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/CHANGELOG.md): What changed in each release, and what is unreleased
+- [Roadmap](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/ROADMAP.md): What is planned for the next releases, and what is not planned
 - [Issues](https://github.com/mrutunjay-kinagi/ragsearch/issues): Known bugs and planned work
 - [Package on PyPI](https://pypi.org/project/ragsearch/): Released versions
 
 ## Optional
 
-- [Dataset analytics cookbook](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/cookbook-dataset-analytics.md): A longer walkthrough that predates 0.2.0; read its opening note first, because parts are illustrative only
+- [Dataset analytics cookbook](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/cookbook-dataset-analytics.md): A tested walkthrough on one table: semantic and keyword search, SQL with query_table, the weak-result signal, and a retrieval evaluation that compares the search modes
 - [Documentation index](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/INDEX.md): The human-oriented table of contents for the docs folder
 - [Samples](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/samples/README.md): The example scripts in the repository
 - [ADR overview](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/README.md): The list of architecture decision records and their status
@@ -47,3 +51,5 @@ The links below are the Markdown sources on the `master` branch, which matches t
 - [ADR-0012](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0012-mcp-server.md): The MCP server over the agent toolkit
 - [ADR-0013](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0013-hybrid-search.md): Hybrid search: a keyword index beside the embeddings, and the weak-result signal
 - [ADR-0014](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0014-agent-evaluation.md): The agent evaluation harness and synthetic evaluation cases
+- [ADR-0015](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0015-remove-chromadb-mode.md): Removing ChromaDB mode was proposed, then superseded by fixing it (#76); the mode works and stays, as an optional extra
+- [ADR-0016](https://raw.githubusercontent.com/mrutunjay-kinagi/ragsearch/master/docs/adr/ADR-0016-document-folders.md): A folder of documents as one index, implemented for 0.4.0

@@ -51,6 +51,15 @@ def test_client_lists_the_toolkit_tools_with_descriptions_and_schemas():
     listed, info, instructions = _run(scenario)
 
     assert info.name == "ragsearch"
+    # serverInfo carries the installed package version, not an empty string.
+    from importlib.metadata import version as package_version
+
+    assert info.version == package_version("ragsearch")
+    for tool in listed.tools:
+        assert tool.title
+        assert tool.annotations is not None
+        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.destructive_hint is False
     assert "the table 'claims.csv'" in instructions
     assert [tool.name for tool in listed.tools] == ["search", "get_record", "describe_index", "grep"]
     for tool, spec in zip(listed.tools, toolkit.specs):
@@ -247,7 +256,7 @@ def test_command_serves_an_engine_from_a_factory(setup_calls):
 @pytest.mark.parametrize(
     "argv, message",
     [
-        ([], "pass the file to index, or --engine-factory"),
+        ([], "pass the file or folder to index, or --engine-factory"),
         (["missing.csv"], "Data path does not exist"),
         (["x.csv", "--engine-factory", "a.b"], "either data_path or --engine-factory"),
         (["--engine-factory", "nodots"], "must be a dotted path"),
@@ -269,7 +278,9 @@ def test_startup_failures_exit_2_with_one_line_on_stderr(setup_calls, tmp_path, 
 
 
 def test_missing_cohere_key_is_reported_before_serving(setup_calls, csv_path, capsys):
-    code = mcp_server.main([str(csv_path)])
+    # An explicit provider without its key still fails. With no provider and no key the server is
+    # embedding-free instead (#182); that path is covered in test_embedding_free_setup.py.
+    code = mcp_server.main([str(csv_path), "--embedding-provider", "cohere"])
 
     assert code == 2
     error = capsys.readouterr().err

@@ -7,16 +7,32 @@ Example usage (FAISS, default):
     from ragsearch import setup
     engine = setup(data_path, llm_api_key)
 
+Example usage (embedding-free, keyword and grep only, no key and no model):
+    engine = setup(data_path, llm_provider=None, embedding_provider=None)
+
+The default embedding and LLM provider is Cohere, whose SDK is an optional
+extra: pip install 'ragsearch[cohere]'. Without it, a default setup() call
+raises MissingOptionalDependencyError naming that command; the embedding-free
+mode above and the other providers (openai, ollama, sentence_transformers
+embeddings) do not need it.
+
 Example usage (ChromaDB):
     engine = setup(
         data_path,
         llm_api_key,
         use_chromadb=True,
-        chromadb_sqlite_path="/path/to/chroma.sqlite3",
+        chromadb_sqlite_path="chroma_data",
         chromadb_collection_name="your_collection_name"
     )
 
+A folder of documents, or a list of document paths, builds one engine over
+all of them (ADR-0016): ``setup("contracts/")`` or
+``setup(["a.pdf", "b.docx"])``. Documents only in this version; tables are
+indexed on their own.
+
 The returned RagSearchEngine instance will use the selected backend for queries.
+In ChromaDB mode the named collection is replaced with a fresh index of
+data_path on every setup() call; see ChromaVectorDB in vector_db.py.
 """
 import os
 import logging
@@ -24,19 +40,19 @@ import re
 import warnings
 from pathlib import Path
 from time import perf_counter
-from typing import Optional
+from typing import Optional, Sequence, Union
 import pandas as pd
+from .engine import DEFAULT_MAX_CONTEXT_TOKENS, RagSearchEngine, estimate_tokens, source_glob_matches
 from .lexical import validate_search_mode
-try:
-    from cohere import Client as CohereClient
-except ImportError:
-    CohereClient = None  # type: ignore[assignment,misc]
+from ._optional import import_cohere_client
 from .errors import (
     EmbeddingProbeError,
+    EmbeddingsNotConfiguredError,
     ModelNotFoundError,
     NoDataFoundError,
     ParsingError,
     RagSearchError,
+    embeddings_not_configured_message,
     provider_error_message,
 )
 from .embedding_models import create_embedding_model, infer_embedding_dimension
@@ -44,12 +60,20 @@ from .llm_clients import create_llm_client
 from .parsers import FallbackParser, LiteParseAdapter, get_parser
 from .chunking import ChunkingStrategy, default_unstructured_chunking_strategy
 from .reranking import Reranker
-from .vector_db import VectorDB, import_chromadb
-from .engine import DEFAULT_MAX_CONTEXT_TOKENS, RagSearchEngine
+from .vector_db import ChromaVectorDB, VectorDB, import_chromadb
+
+# Injection point for tests and the offline packaging check, which replace this
+# with a fake client class. None (the normal case) means: import the real Cohere
+# SDK lazily, only when a Cohere provider is actually selected, so importing
+# ragsearch never needs the optional 'cohere' extra.
+CohereClient = None
 
 
 # File types loaded directly via pandas (no parser dispatch needed)
 STRUCTURED_EXTENSIONS = {".csv", ".json", ".parquet", ".pq"}
+# Document types a folder or a list of paths may hold (ADR-0016): what the
+# built-in parser reads, plus the extra types a configured LiteParse CLI reads.
+DOCUMENT_EXTENSIONS = frozenset(FallbackParser.SUPPORTED_SUFFIXES | LiteParseAdapter.SUPPORTED_SUFFIXES)
 SUPPORTED_EMBEDDING_PROVIDERS = {"cohere", "openai", "ollama", "sentence_transformers"}
 SUPPORTED_LLM_PROVIDERS = {"cohere", "openai", "ollama"}
 # Providers that do not authenticate with an API key.
@@ -109,8 +133,16 @@ def _resolve_embedding_api_key(
     )
 
 
-def build_vector_backend(*, embedding_dim: int):
-    """Build the default vector backend while preserving legacy setup behavior."""
+def build_vector_backend(*, embedding_dim: int, use_chromadb: bool = False,
+                         chromadb_sqlite_path: str = None,
+                         chromadb_collection_name: str = None):
+    """Build the vector backend setup() selected: FAISS by default, ChromaDB on request."""
+    if use_chromadb:
+        return ChromaVectorDB(
+            sqlite_path=chromadb_sqlite_path,
+            collection_name=chromadb_collection_name,
+            embedding_dim=embedding_dim,
+        )
     return VectorDB(embedding_dim=embedding_dim)
 
 
@@ -143,6 +175,18 @@ def _clean_parsed_text(text: str) -> str:
     Vertical tabs and form feeds separate lines or pages, so they become newlines.
     """
     return _OTHER_CONTROLS.sub("", _LINE_BREAK_CONTROLS.sub("\n", text))
+
+
+def _no_data_message(data_path: Path) -> str:
+    """Why a parsed file gave no text, with what to do about it where that is known."""
+    message = f"No data found in parsed input file: {data_path}"
+    if Path(data_path).suffix.lower() == ".pdf":
+        message += (
+            ". The PDF has no extractable text. If it is a scan or photos of pages, it has no text layer, and "
+            "ragsearch does no OCR: run OCR on it first (for example `ocrmypdf scan.pdf scan-ocr.pdf`) and "
+            "index the result."
+        )
+    return message
 
 
 def _load_unstructured_data(data_path: Path, diagnostics: Optional[dict] = None) -> pd.DataFrame:
@@ -185,7 +229,7 @@ def _load_unstructured_data(data_path: Path, diagnostics: Optional[dict] = None)
         else:
             raise
     if not documents:
-        raise NoDataFoundError(f"No data found in parsed input file: {data_path}")
+        raise NoDataFoundError(_no_data_message(data_path))
 
     rows = []
     for document in documents:
@@ -215,10 +259,247 @@ def _load_unstructured_data(data_path: Path, diagnostics: Optional[dict] = None)
         })
 
     if not rows:
-        raise NoDataFoundError(f"No data found in parsed input file: {data_path}")
+        raise NoDataFoundError(_no_data_message(data_path))
     return pd.DataFrame(rows)
 
-def setup(data_path: Path,
+
+# --- A folder of documents, or a list of paths, as one index (ADR-0016) -----------------------------
+
+PathInput = Union[str, os.PathLike]
+
+
+def _validate_glob_patterns(patterns, name: str) -> list:
+    """``include``/``exclude`` as a list of glob pattern strings (one string is one pattern)."""
+    if patterns is None:
+        return []
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    try:
+        patterns = list(patterns)
+    except TypeError:
+        raise TypeError(f"{name} must be a glob pattern or a list of glob patterns") from None
+    for pattern in patterns:
+        if not isinstance(pattern, str) or not pattern.strip():
+            raise ValueError(f"{name} patterns must be non-empty strings, got {pattern!r}")
+    return patterns
+
+
+def _glob_matches(relative_path: str, pattern: str) -> bool:
+    """True when a folder-relative POSIX path matches a glob pattern.
+
+    ``**/*.pdf`` matches at any depth, ``*.pdf`` at the top level only, and a
+    pattern with no slash also matches a file name at any depth, so
+    ``include=["*.pdf"]`` reads as "the PDFs" rather than "the top-level PDFs".
+    Matching is case-insensitive on the suffix, like the parser dispatch.
+    """
+    return source_glob_matches(relative_path.lower(), pattern.lower())
+
+
+def _is_hidden(relative_path: Path) -> bool:
+    return any(part.startswith(".") for part in relative_path.parts)
+
+
+def _discover_folder_files(folder: Path, include: list, exclude: list) -> tuple:
+    """Every file under ``folder``, recursively, in a deterministic order.
+
+    Returns ``(candidates, skipped)``: candidate ``(path, relative_path)``
+    pairs to try to index, and diagnostics entries for files already known
+    to be skipped (hidden, filtered out, a table, or an unsupported type).
+    Symlinked directories are not followed, so a link cannot pull in a tree
+    outside the folder or loop forever.
+    """
+    candidates = []
+    skipped = []
+    found = []
+    for root, dir_names, file_names in os.walk(folder, followlinks=False):
+        dir_names.sort()
+        for file_name in sorted(file_names):
+            found.append(Path(root) / file_name)
+    # Deterministic ordering by relative path, whatever the filesystem gave.
+    found.sort(key=lambda path: path.relative_to(folder).as_posix())
+    for path in found:
+        relative = path.relative_to(folder)
+        relative_posix = relative.as_posix()
+        reason = ""
+        if _is_hidden(relative):
+            reason = "hidden file or directory"
+        elif include and not any(_glob_matches(relative_posix, pattern) for pattern in include):
+            reason = "does not match include"
+        elif any(_glob_matches(relative_posix, pattern) for pattern in exclude):
+            reason = "matches exclude"
+        elif path.suffix.lower() in STRUCTURED_EXTENSIONS:
+            reason = (
+                "table file: a folder index holds documents only; "
+                "index a table on its own with setup(path)"
+            )
+        elif path.suffix.lower() not in DOCUMENT_EXTENSIONS:
+            reason = f"unsupported file type: {path.suffix or '(no extension)'}"
+        if reason:
+            skipped.append({
+                "source_path": relative_posix,
+                "status": "skipped",
+                "selected_parser": "",
+                "records": 0,
+                "failure_reason": reason,
+            })
+        else:
+            candidates.append((path, relative_posix))
+    return candidates, skipped
+
+
+def _resolve_document_inputs(data_path, include: list, exclude: list) -> Optional[dict]:
+    """Classify ``data_path``: None for a single file, else the multi-file plan.
+
+    A directory, or a list/tuple of paths, is a document collection
+    (ADR-0016). The plan carries the candidate ``(path, display_path)``
+    pairs in indexing order, the files already known to be skipped, and
+    the label the engine and its embedding cache are named after. A single
+    file keeps the historical path through setup() untouched.
+    """
+    if isinstance(data_path, (list, tuple)):
+        if include or exclude:
+            raise ValueError(
+                "include and exclude filter a folder; with a list of paths, list the files you want"
+            )
+        if not data_path:
+            raise ValueError(
+                "data_path is an empty list: pass a folder, a list of document paths, or one file"
+            )
+        candidates = []
+        seen = {}
+        for entry in data_path:
+            if isinstance(entry, (str, os.PathLike)) and not isinstance(entry, Path):
+                entry = Path(entry)
+            if not isinstance(entry, Path):
+                raise TypeError(
+                    "every path in data_path must be a path (str or pathlib.Path), "
+                    f"got {type(entry).__name__}"
+                )
+            if not entry.exists():
+                raise FileNotFoundError(f"Data path does not exist: {entry}")
+            if entry.is_dir():
+                raise ValueError(
+                    f"{entry} is a folder: pass the folder itself to setup(), "
+                    "not inside a list of paths"
+                )
+            if entry.suffix.lower() in STRUCTURED_EXTENSIONS:
+                raise ValueError(
+                    f"{entry} is a table: a list of paths holds documents only. "
+                    "Index a table on its own with setup(path); several tables, and tables "
+                    "with documents, are not supported yet (ADR-0016)."
+                )
+            if entry.suffix.lower() not in DOCUMENT_EXTENSIONS:
+                raise ValueError(
+                    f"Unsupported file type: {entry.suffix or '(no extension)'} for {entry}. "
+                    "A list of paths holds documents: "
+                    + ", ".join(sorted(DOCUMENT_EXTENSIONS))
+                    + "."
+                )
+            key = str(entry.resolve())
+            if key in seen:
+                raise ValueError(f"{entry} is listed twice in data_path; list each file once")
+            seen[key] = entry
+            candidates.append((entry, str(entry)))
+        return {
+            "kind": "list",
+            "source_path": ", ".join(str(path) for path, _ in candidates),
+            "label": _collection_label([path for path, _ in candidates]),
+            "candidates": candidates,
+            "skipped": [],
+        }
+    if isinstance(data_path, Path) and data_path.is_dir():
+        candidates, skipped = _discover_folder_files(data_path, include, exclude)
+        return {
+            "kind": "folder",
+            "source_path": str(data_path),
+            "label": data_path.resolve().name or "folder",
+            "candidates": candidates,
+            "skipped": skipped,
+        }
+    if include or exclude:
+        raise ValueError(
+            "include and exclude filter a folder; they do not apply to a single file"
+        )
+    return None
+
+
+def _collection_label(paths: Sequence[Path]) -> str:
+    """A short name for a list of documents: the common parent folder, or the first file."""
+    try:
+        common = Path(os.path.commonpath([str(path.resolve().parent) for path in paths]))
+        if common.name:
+            return common.name
+    except ValueError:
+        pass
+    return paths[0].stem if paths else "documents"
+
+
+def _load_document_collection(plan: dict, on_error: str) -> tuple:
+    """Parse every candidate file; one bad file does not stop the rest.
+
+    Returns ``(data, file_diagnostics)``. ``data`` is the concatenated
+    document frame in candidate order, with ``source_path`` rewritten to
+    the display path (relative to the folder, so duplicate names in
+    different subfolders stay distinct). Raises NoDataFoundError when no
+    file gave any text, and re-raises the first failure when
+    ``on_error="raise"``.
+    """
+    frames = []
+    diagnostics = list(plan["skipped"])
+    for path, display_path in plan["candidates"]:
+        entry = {
+            "source_path": display_path,
+            "status": "success",
+            "selected_parser": "",
+            "records": 0,
+            "failure_reason": "",
+        }
+        per_file = {"selected_parser": "", "status": "success", "failure_reason": ""}
+        try:
+            frame = _load_unstructured_data(path, diagnostics=per_file)
+        except Exception as exc:
+            if on_error == "raise":
+                raise
+            entry["status"] = "skipped"
+            entry["selected_parser"] = per_file.get("selected_parser", "")
+            entry["failure_reason"] = f"{type(exc).__name__}: {exc}".replace(str(path), display_path)
+            diagnostics.append(entry)
+            logger.warning("Skipping %s: %s", display_path, entry["failure_reason"])
+            continue
+        frame = frame.copy()
+        frame["source_path"] = display_path
+        entry["status"] = per_file.get("status", "success")
+        entry["selected_parser"] = per_file.get("selected_parser", "")
+        entry["failure_reason"] = per_file.get("failure_reason", "")
+        entry["records"] = int(len(frame))
+        diagnostics.append(entry)
+        frames.append(frame)
+    # One report in indexing order, whatever order skips were discovered in.
+    diagnostics.sort(key=lambda item: item["source_path"])
+    if not frames:
+        if plan["kind"] == "folder" and not plan["candidates"] and not plan["skipped"]:
+            raise NoDataFoundError(
+                f"No documents found in folder: {plan['source_path']} (the folder is empty). "
+                "Pass a folder holding documents ("
+                + ", ".join(sorted(DOCUMENT_EXTENSIONS))
+                + "), or one file."
+            )
+        skipped = [item for item in diagnostics if item["status"] == "skipped"]
+        shown = "; ".join(
+            f"{item['source_path']} ({item['failure_reason']})" for item in skipped[:5]
+        )
+        if len(skipped) > 5:
+            shown += f"; and {len(skipped) - 5} more"
+        raise NoDataFoundError(
+            f"No documents could be indexed from {plan['source_path']}: "
+            f"every file was skipped. {shown}. "
+            "See ADR-0016: a folder index holds documents only, and hidden files are skipped."
+        )
+    data = pd.concat(frames, ignore_index=True)
+    return data, diagnostics
+
+
+def setup(data_path: Union[PathInput, Sequence[PathInput]],
           llm_api_key: Optional[str] = None,
           use_chromadb: bool = False,
           chromadb_sqlite_path: str = None,
@@ -226,8 +507,9 @@ def setup(data_path: Path,
           embeddings_dir: Optional[str] = None,
           chunking_strategy: Optional[ChunkingStrategy] = None,
           reranker: Optional[Reranker] = None,
+          candidate_k: Optional[int] = None,
           observability_max_events: Optional[int] = 1000,
-          embedding_provider: str = "cohere",
+          embedding_provider: Optional[str] = "cohere",
           embedding_model_name: Optional[str] = None,
           embedding_api_key: Optional[str] = None,
           embedding_base_url: Optional[str] = None,
@@ -235,34 +517,63 @@ def setup(data_path: Path,
           llm_model_name: Optional[str] = None,
           llm_base_url: Optional[str] = None,
           max_context_tokens: Optional[int] = DEFAULT_MAX_CONTEXT_TOKENS,
-          search_mode: str = "semantic"):
+          search_mode: Optional[str] = None,
+          whole_document_context: bool = True,
+          include: Optional[Union[str, Sequence[str]]] = None,
+          exclude: Optional[Union[str, Sequence[str]]] = None,
+          on_error: str = "skip",
+          max_embedding_tokens: Optional[int] = None):
     """
     Initializes the RAG search engine from structured or unstructured data.
 
     Data loading strategy:
     - Structured (CSV, JSON, Parquet): Loaded directly via pandas, bypassing parser.
     - Unstructured (.txt, .pdf, .docx, etc.): Parsed with LiteParse, or the fallback parsers.
+    - A folder, or a list of document paths: one engine over all the documents in it
+      (ADR-0016). The folder is read recursively, hidden files are skipped, files are
+      ordered by path, and every result names its file by a path relative to the folder.
+      Tables and unsupported files in the folder are skipped and reported in
+      ``engine.ingestion_diagnostics["files"]``; a list that names a table raises instead.
 
     Args:
-        data_path (Path): The path to the data file (structured or unstructured).
+        data_path: The path to one data file (structured or unstructured), a folder of
+            documents, or a list of document paths. A single path behaves exactly as before.
         llm_api_key (str): API key for the LLM provider (Cohere by default). Required for cohere and
             openai; not needed for ollama or when llm_provider is None.
-        use_chromadb (bool): Whether to use ChromaDB instead of FAISS (default: False).
-        chromadb_sqlite_path (str): Path to ChromaDB SQLite database (required if use_chromadb=True).
+        use_chromadb (bool): Whether to use ChromaDB instead of FAISS (default: False). Needs the
+            optional extra: pip install 'ragsearch[chromadb]'. The data is indexed into the named
+            collection with the configured embedding provider, and search(), answer(), the agent
+            tools and keyword/hybrid modes work as they do with FAISS.
+        chromadb_sqlite_path (str): ChromaDB persistence directory, passed to
+            chromadb.PersistentClient(path=...) (required if use_chromadb=True).
         chromadb_collection_name (str): ChromaDB collection name (required if use_chromadb=True).
+            The collection is replaced with a fresh index of data_path on every setup() call, so
+            do not point it at a collection whose contents you want to keep.
         embeddings_dir (str): Optional directory for local embedding manifest/cache files.
         chunking_strategy: Optional text chunking strategy for retrieval indexing. Defaults to
             overlapping word windows for unstructured files (PDF, DOCX, HTML, text) and to one chunk
             per row for structured files (CSV, JSON, Parquet).
         reranker: Optional result reranker applied after retrieval.
+        candidate_k (Optional[int]): How many results the reranker is given per search. Default: ``top_k``
+            without a reranker, ``max(4 * top_k, 20)`` with one. Never fewer than ``top_k``.
         observability_max_events (Optional[int]): Maximum in-memory observability events retained by engine.
-        embedding_provider (str): Embedding provider identifier (default: "cohere").
+        embedding_provider (str): Embedding provider identifier (default: "cohere", which needs
+            the optional extra: pip install 'ragsearch[cohere]'). Pass None (or
+            "none") for an embedding-free engine (#182): no embedding model, no API key, no model
+            download and no vector index. The file is indexed for keyword (BM25) search and grep
+            only, so search() defaults to mode="keyword", the agent tools and the MCP server work,
+            and semantic or hybrid search raises EmbeddingsNotConfiguredError. With an LLM provider
+            configured, answer() answers from keyword results; with llm_provider=None as well, the
+            setup needs no key at all. To add embeddings later, call setup() again on the same file
+            with an embedding provider: nothing was cached, so there is no stale index to clear, and
+            record ids are unchanged while the file and chunking are.
         embedding_model_name (str): Optional provider-specific model name.
         embedding_api_key (str): Optional API key for the embedding provider. Defaults to llm_api_key only
             when embedding_provider and llm_provider are the same; required when they differ, unless the
             embedding provider needs no key (ollama, sentence_transformers).
         embedding_base_url (str): Optional base URL for provider endpoints (for OpenAI-compatible or Ollama hosts).
-        llm_provider (str): LLM provider identifier (default: "cohere"). Pass None (or "none") for a
+        llm_provider (str): LLM provider identifier (default: "cohere", which needs the optional
+            extra: pip install 'ragsearch[cohere]'). Pass None (or "none") for a
             retrieval-only engine with no LLM: search() works, and answer() raises
             LLMNotConfiguredError. No LLM key is needed then; the embedding provider's key, if it
             needs one, goes in embedding_api_key.
@@ -270,9 +581,28 @@ def setup(data_path: Path,
         llm_base_url (str): Optional base URL for provider endpoints (for OpenAI-compatible or Ollama hosts).
         max_context_tokens (Optional[int]): Cap on the estimated tokens of the sources answer() sends to
             the LLM (default 3000); None disables the cap.
-        search_mode (str): What search() and answer() do when no mode is passed: "semantic" (default),
+        search_mode (str): What search() and answer() do when no mode is passed: "semantic",
             "keyword" (BM25 over the indexed text, no embedding request per query) or "hybrid" (both,
-            fused by reciprocal rank). search(query, mode=...) overrides it per call. FAISS backend only.
+            fused into one score). None (default) means "semantic", or "keyword" for an
+            embedding-free engine. search(query, mode=...) overrides it per call.
+        whole_document_context (bool): When True (default), answer() sends the whole source document
+            for a chunked result when it fits the remaining context budget, instead of the matched
+            chunk only (#120); a document that does not fit falls back to its chunk. Pass False for
+            chunk-only context. answer(whole_document_context=...) overrides it per call.
+        include: Glob pattern(s) a file in a folder must match to be indexed, matched
+            against its path relative to the folder (``include=["**/*.pdf"]``; a pattern
+            with no slash matches a file name at any depth). Folder only.
+        exclude: Glob pattern(s) that remove files from a folder index, matched the same
+            way. Folder only.
+        on_error (str): For a folder or a list, what a file that fails to parse does:
+            "skip" (default) indexes the rest and reports the file in
+            ``ingestion_diagnostics["files"]``; "raise" stops setup() with that error.
+            setup() raises either way when no file gave any text.
+        max_embedding_tokens (Optional[int]): Refuse to index when the estimated tokens
+            of the text to embed exceed this, checked before any embedding request, so a
+            folder cannot spend more than intended. None (default) sets no limit. The
+            estimate counts the whole text, so a warm embedding cache can make the real
+            spend lower.
     Returns:
         RagSearchEngine: The initialized RAG search engine.
     Raises:
@@ -282,8 +612,15 @@ def setup(data_path: Path,
             - Structured: Empty file
             - Unstructured: Parser returns no documents or all content is empty
         ValueError: If CSV/JSON/Parquet file format is invalid (structured path only), if llm_api_key
-            is missing for a provider that needs it, or if the embedding provider needs a key and
-            embedding_api_key is missing (providers differ, or there is no LLM).
+            is missing for a provider that needs it, if the embedding provider needs a key and
+            embedding_api_key is missing (providers differ, or there is no LLM), or if embedding-free
+            setup is combined with options that need embeddings (use_chromadb, embedding_model_name,
+            embedding_api_key, embedding_base_url).
+        EmbeddingsNotConfiguredError: If search_mode is "semantic" or "hybrid" with
+            embedding_provider=None.
+        MissingOptionalDependencyError: If a selected provider or backend needs an optional
+            extra that is not installed (Cohere: pip install 'ragsearch[cohere]'; ChromaDB:
+            pip install 'ragsearch[chromadb]'). The message names the exact command.
         EmbeddingProbeError: If the embedding dimension cannot be determined from a probe embedding.
         RagSearchError: If unstructured parser fails (UnsupportedFileTypeError, ParsingError, etc.).
         RuntimeError: For other data loading, Cohere client, or vector database errors.
@@ -291,59 +628,151 @@ def setup(data_path: Path,
     logger.info("Starting setup of the RAG Search Engine...")
     setup_started = perf_counter()
 
+    # Fail on wrong options before any parsing or provider calls. None means
+    # the default for the engine being built (semantic, or keyword when
+    # embedding-free), resolved below and in the engine.
+    if search_mode is not None:
+        validate_search_mode(search_mode)
+    if on_error not in ("skip", "raise"):
+        raise ValueError(f'on_error must be "skip" or "raise", got {on_error!r}')
+    if max_embedding_tokens is not None and (
+        isinstance(max_embedding_tokens, bool)
+        or not isinstance(max_embedding_tokens, int)
+        or max_embedding_tokens < 1
+    ):
+        raise ValueError("max_embedding_tokens must be a positive integer when provided")
+    include_patterns = _validate_glob_patterns(include, "include")
+    exclude_patterns = _validate_glob_patterns(exclude, "exclude")
+
     # A path given as text (or any os.PathLike) is accepted as well as a Path.
+    # A list or tuple of paths, and a folder, are a document collection (ADR-0016).
     if isinstance(data_path, (str, os.PathLike)) and not isinstance(data_path, Path):
         data_path = Path(data_path)
-    if not isinstance(data_path, Path):
-        raise TypeError(f"data_path must be a path (str or pathlib.Path), got {type(data_path).__name__}")
-    
-    # Validate data path exists
-    if not data_path.exists():
+    if not isinstance(data_path, (Path, list, tuple)):
+        raise TypeError(
+            "data_path must be a path (str or pathlib.Path), a folder, or a list of document "
+            f"paths, got {type(data_path).__name__}"
+        )
+    if isinstance(data_path, Path) and not data_path.exists():
         raise FileNotFoundError(f"Data path does not exist: {data_path}")
 
     # Fail on a wrong mode before any parsing or provider calls.
-    validate_search_mode(search_mode)
+    if search_mode is not None:
+        validate_search_mode(search_mode)
+
+    # embedding_provider=None (or "none") builds an embedding-free engine (#182), mirroring
+    # llm_provider=None. Conflicts fail here, before parsing or any provider call, and are never
+    # silently ignored.
+    if embedding_provider is not None and not isinstance(embedding_provider, str):
+        raise ValueError(
+            "embedding_provider must be a provider name ('cohere', 'openai', 'ollama', "
+            f"'sentence_transformers') or None for embedding-free setup, got {type(embedding_provider).__name__}."
+        )
+    embedding_free = embedding_provider is None or _normalize_provider_name(embedding_provider) == "none"
+    if embedding_free:
+        if search_mode is not None and validate_search_mode(search_mode) != "keyword":
+            raise EmbeddingsNotConfiguredError(embeddings_not_configured_message(validate_search_mode(search_mode)))
+        conflicting = [
+            name
+            for name, value in (
+                ("embedding_model_name", embedding_model_name),
+                ("embedding_api_key", embedding_api_key),
+                ("embedding_base_url", embedding_base_url),
+            )
+            if value
+        ]
+        if use_chromadb:
+            conflicting.append("use_chromadb")
+        if conflicting:
+            raise ValueError(
+                "embedding_provider=None builds an embedding-free engine (keyword and grep only), "
+                f"so {', '.join(conflicting)} cannot be used with it. Drop the option, or pass an "
+                "embedding provider such as 'cohere' or 'sentence_transformers'."
+            )
+    collection = _resolve_document_inputs(data_path, include_patterns, exclude_patterns)
 
     if use_chromadb:
         # chromadb is an optional extra (#125); fail before any parsing or provider calls.
         import_chromadb()
+        if not chromadb_sqlite_path or not chromadb_collection_name:
+            raise ValueError("ChromaDB path and collection name must be provided when use_chromadb is True.")
 
-    ingestion_diagnostics = {
-        "source_path": str(data_path),
-        "selected_parser": "",
-        "status": "success",
-        "failure_reason": "",
-    }
+    if collection is not None:
+        ingestion_diagnostics = {
+            "source_path": collection["source_path"],
+            "selected_parser": "",
+            "status": "success",
+            "failure_reason": "",
+            "kind": collection["kind"],
+            "files": [],
+        }
+        data, file_diagnostics = _load_document_collection(collection, on_error)
+        ingestion_diagnostics["files"] = file_diagnostics
+        parsers = sorted({item["selected_parser"] for item in file_diagnostics if item["selected_parser"]})
+        ingestion_diagnostics["selected_parser"] = ", ".join(parsers)
+        skipped = [item for item in file_diagnostics if item["status"] == "skipped"]
+        if skipped:
+            ingestion_diagnostics["status"] = "success_with_skips"
+            ingestion_diagnostics["failure_reason"] = (
+                f"{len(skipped)} file(s) skipped; see ingestion_diagnostics['files']"
+            )
+        is_structured = False
+        file_name = collection["label"]
+    else:
+        ingestion_diagnostics = {
+            "source_path": str(data_path),
+            "selected_parser": "",
+            "status": "success",
+            "failure_reason": "",
+        }
+        # Load data with specific error handling
+        try:
+            if data_path.suffix in STRUCTURED_EXTENSIONS:
+                ingestion_diagnostics["selected_parser"] = "structured/pandas"
+                data = _load_structured_data(data_path)
+            else:
+                data = _load_unstructured_data(data_path, diagnostics=ingestion_diagnostics)
+        except RagSearchError:
+            # Preserve RagSearchError from parser (NoDataFoundError, ParsingError, etc.)
+            raise
+        except ValueError as e:
+            # ValueError from _load_structured_data or invalid document structure
+            raise ValueError(f"Failed to load data: {e}") from e
+        except Exception as e:
+            raise RuntimeError(f"Failed to load data: {e}") from e
+        if data.empty:
+            raise NoDataFoundError(f"No data found in input file: {data_path}")
+        is_structured = data_path.suffix in STRUCTURED_EXTENSIONS
+        file_name = data_path.name
 
-    # Load data with specific error handling
-    try:
-        if data_path.suffix in STRUCTURED_EXTENSIONS:
-            ingestion_diagnostics["selected_parser"] = "structured/pandas"
-            data = _load_structured_data(data_path)
+    if max_embedding_tokens is not None:
+        # A limit before spending (ADR-0016): estimate from the text that will be
+        # embedded and refuse before the first provider request. Chunk overlap can
+        # embed a little more than the source text, so the estimate is a floor.
+        if "text" in data.columns and not is_structured:
+            estimated = sum(estimate_tokens(str(text)) for text in data["text"])
         else:
-            data = _load_unstructured_data(data_path, diagnostics=ingestion_diagnostics)
-    except RagSearchError:
-        # Preserve RagSearchError from parser (NoDataFoundError, ParsingError, etc.)
-        raise
-    except ValueError as e:
-        # ValueError from _load_structured_data or invalid document structure
-        raise ValueError(f"Failed to load data: {e}") from e
-    except Exception as e:
-        raise RuntimeError(f"Failed to load data: {e}") from e
+            estimated = sum(
+                estimate_tokens(str(value))
+                for column in data.columns
+                for value in data[column]
+                if isinstance(value, str)
+            )
+        ingestion_diagnostics["estimated_embedding_tokens"] = int(estimated)
+        if estimated > max_embedding_tokens:
+            raise ValueError(
+                f"Indexing would embed an estimated {estimated} tokens, above "
+                f"max_embedding_tokens={max_embedding_tokens}. Nothing was embedded. "
+                "Raise the limit, or index fewer files (include/exclude for a folder)."
+            )
 
-    if data.empty:
-        raise NoDataFoundError(f"No data found in input file: {data_path}")
-
-    if chunking_strategy is None and data_path.suffix not in STRUCTURED_EXTENSIONS:
+    if chunking_strategy is None and not is_structured:
         # One chunk per document would send whole documents to the LLM (#77).
         chunking_strategy = default_unstructured_chunking_strategy()
 
     # Parsed documents are indexed by their text only: the metadata, source path and parser name
     # columns are bookkeeping and are reported in citations, not embedded (#119).
-    text_columns = None if data_path.suffix in STRUCTURED_EXTENSIONS else ["text"]
-
-    # Get file name for logging/engine initialization
-    file_name = data_path.name
+    text_columns = None if is_structured else ["text"]
 
     # llm_provider=None (or "none") builds a retrieval-only engine: no LLM client and no LLM key.
     if llm_provider is None or _normalize_provider_name(llm_provider) == "none":
@@ -359,24 +788,33 @@ def setup(data_path: Path,
                 "llm_provider=None for a retrieval-only engine (search() works without an LLM)."
             )
 
-    try:
-        embedding_provider_name = _validate_provider(embedding_provider, SUPPORTED_EMBEDDING_PROVIDERS, "embedding")
-    except ValueError as e:
-        raise RuntimeError(f"Failed to initialize embedding model: {e}") from e
+    if embedding_free:
+        embedding_provider_name = None
+        resolved_embedding_api_key = None
+    else:
+        try:
+            embedding_provider_name = _validate_provider(
+                embedding_provider, SUPPORTED_EMBEDDING_PROVIDERS, "embedding"
+            )
+        except ValueError as e:
+            raise RuntimeError(f"Failed to initialize embedding model: {e}") from e
 
-    resolved_embedding_api_key = _resolve_embedding_api_key(
-        embedding_provider_name, llm_provider_name, embedding_api_key, llm_api_key
-    )
+        resolved_embedding_api_key = _resolve_embedding_api_key(
+            embedding_provider_name, llm_provider_name, embedding_api_key, llm_api_key
+        )
 
     # One Cohere client per distinct key, so the LLM and embeddings each use their own key.
     cohere_clients = {}
 
     def cohere_client_for(api_key):
         if api_key not in cohere_clients:
-            if CohereClient is None:
-                raise RuntimeError("Cohere SDK is not installed. Install package 'cohere'.")
+            # Raises MissingOptionalDependencyError (naming pip install 'ragsearch[cohere]')
+            # when the extra is absent; that must not be wrapped as a generic RuntimeError.
+            # CohereClient is None normally (see its definition below); tests inject a fake.
+            # An embedding-free setup never reaches here, so it loads no provider SDK.
+            client_class = CohereClient if CohereClient is not None else import_cohere_client()
             try:
-                cohere_clients[api_key] = CohereClient(api_key=api_key)
+                cohere_clients[api_key] = client_class(api_key=api_key)
             except Exception as e:
                 raise RuntimeError(f"Failed to initialize Cohere client: {e}") from e
         return cohere_clients[api_key]
@@ -399,38 +837,24 @@ def setup(data_path: Path,
         except Exception as e:
             raise RuntimeError(f"Failed to initialize LLM client: {e}") from e
 
-    try:
-        embedding_model = create_embedding_model(
-            provider=embedding_provider_name,
-            api_key=resolved_embedding_api_key,
-            model=embedding_model_name,
-            base_url=embedding_base_url,
-            cohere_client=embedding_cohere_client,
-        )
-    except Exception as e:
-        raise RuntimeError(f"Failed to initialize embedding model: {e}") from e
-
-    # Connect to vector database or ChromaDB
-    if use_chromadb:
-        if not chromadb_sqlite_path or not chromadb_collection_name:
-            raise ValueError("ChromaDB path and collection name must be provided when use_chromadb is True.")
-        engine = RagSearchEngine(
-            data=data,
-            embedding_model=embedding_model,
-            llm_client=llm_client,
-            vector_db=None,
-            file_name=file_name,
-            save_dir=embeddings_dir or "embeddings",
-            chunking_strategy=chunking_strategy,
-            reranker=reranker,
-            observability_max_events=observability_max_events,
-            max_context_tokens=max_context_tokens,
-            text_columns=text_columns,
-            search_mode=search_mode,
-            chromadb_sqlite_path=chromadb_sqlite_path,
-            chromadb_collection_name=chromadb_collection_name
-        )
+    if embedding_free:
+        # No model, no probe, no vector backend and no cache directory (#182). The engine still
+        # builds the keyword index, so search, grep and the agent tools work.
+        embedding_model = None
+        vector_db = None
     else:
+        try:
+            embedding_model = create_embedding_model(
+                provider=embedding_provider_name,
+                api_key=resolved_embedding_api_key,
+                model=embedding_model_name,
+                base_url=embedding_base_url,
+                cohere_client=embedding_cohere_client,
+            )
+        except Exception as e:
+            raise RuntimeError(f"Failed to initialize embedding model: {e}") from e
+
+        # Both backends index the data the same way; only the storage differs (#76).
         try:
             embedding_dim = infer_embedding_dimension(embedding_model)
         except ModelNotFoundError:
@@ -446,23 +870,32 @@ def setup(data_path: Path,
                 cause=exc,
             ) from exc
         try:
-            vector_db = build_vector_backend(embedding_dim=embedding_dim)
+            vector_db = build_vector_backend(
+                embedding_dim=embedding_dim,
+                use_chromadb=use_chromadb,
+                chromadb_sqlite_path=chromadb_sqlite_path,
+                chromadb_collection_name=chromadb_collection_name,
+            )
         except Exception as e:
             raise RuntimeError(f"Failed to connect to vector database: {e}")
-        engine = RagSearchEngine(
-            data=data,
-            embedding_model=embedding_model,
-            llm_client=llm_client,
-            vector_db=vector_db,
-            save_dir=embeddings_dir or "embeddings",
-            chunking_strategy=chunking_strategy,
-            reranker=reranker,
-            observability_max_events=observability_max_events,
-            max_context_tokens=max_context_tokens,
-            text_columns=text_columns,
-            search_mode=search_mode,
-            file_name=file_name
-        )
+    engine = RagSearchEngine(
+        data=data,
+        embedding_model=embedding_model,
+        llm_client=llm_client,
+        vector_db=vector_db,
+        save_dir=embeddings_dir or "embeddings",
+        chunking_strategy=chunking_strategy,
+        reranker=reranker,
+        candidate_k=candidate_k,
+        observability_max_events=observability_max_events,
+        max_context_tokens=max_context_tokens,
+        text_columns=text_columns,
+        search_mode=search_mode,
+        whole_document_context=whole_document_context,
+        file_name=file_name,
+        chromadb_sqlite_path=chromadb_sqlite_path if use_chromadb else None,
+        chromadb_collection_name=chromadb_collection_name if use_chromadb else None,
+    )
 
     logger.info("Setup complete.")
     setup_latency_ms = round((perf_counter() - setup_started) * 1000.0, 3)

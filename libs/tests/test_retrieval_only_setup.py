@@ -93,6 +93,9 @@ def test_retrieval_only_with_a_keyed_embedding_provider_and_no_key_is_rejected(d
 
 
 def test_web_answer_route_reports_a_retrieval_only_engine(data_path, tmp_path, providers, monkeypatch):
+    # engine.run() is the optional 'web' extra; without Flask this test skips, and
+    # test_optional_web_cohere.py covers the missing-extra error.
+    pytest.importorskip("flask", reason="the web extra is not installed")
     started = []
 
     class RecordingThread:

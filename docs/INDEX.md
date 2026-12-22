@@ -1,6 +1,12 @@
-# RAGSearch Documentation
+---
+orphan: true
+---
 
-Complete guide to retrieval-augmented generation with ragsearch.
+# ragsearch documentation
+
+The map of this folder, for browsing on GitHub. The same pages are built into
+the documentation site (Sphinx, see `conf.py` and `index.rst`); this file is
+kept out of the site navigation because the site has its own.
 
 ## Quick Start
 
@@ -15,11 +21,15 @@ Complete guide to retrieval-augmented generation with ragsearch.
 | Document | Purpose | Audience |
 |----------|---------|----------|
 | [Quickstart Guide](./quickstart.md) | Get up and running in 5 minutes | New users |
-| [Cookbook: Dataset Analytics](./cookbook-dataset-analytics.md) | Real-world example with Titanic data | All users |
+| [Cookbook: Dataset Analytics](./cookbook-dataset-analytics.md) | One table of support tickets: semantic and keyword search, SQL, weak results, evaluation | All users |
 | [Using ragsearch as an agent tool](./agent-tools.md) | Tool definitions, agent loops, budgets, usage and errors | Agent builders |
 | [Serving an index over MCP](./mcp-server.md) | The `ragsearch-mcp` command and client configuration | Users of MCP clients |
+| [Comparison with LangChain, LlamaIndex and vector databases](./comparison.md) | What ragsearch is and is not, and when to use the others instead | Evaluators |
+| [Examples](https://github.com/mrutunjay-kinagi/ragsearch/blob/master/examples/README.md) | Three runnable offline examples: folder search, CSV agent tools, MCP client configuration | New users |
 | [Evaluating an agent that uses ragsearch](./agent-evaluation.md) | Agent tasks, spending limits, the report, and generating cases with an LLM | Agent builders, QA |
 | [API Reference & Cheat Sheet](./reference-api-cheat-sheet.md) | Complete API contract and schemas | Developers |
+| [API reference (generated)](./api.rst) | `setup()` and `RagSearchEngine` signatures from the docstrings, built into the site | Developers |
+| [Advanced Usage](./advanced-usage.md) | Diagnostics, retrieval tuning, evaluation, web interface, providers and backends | Developers |
 
 ### Troubleshooting & Quality
 
@@ -40,10 +50,12 @@ Complete guide to retrieval-augmented generation with ragsearch.
 - **Observability & evaluation baseline** → [ADR-0008](./adr/ADR-0008-observability-evaluation-baseline.md)
 - **Structured-data aggregation via read-only SQL** (accepted; implemented for the agent toolkit) → [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md)
 - **Default chunking and answer context budget** (accepted) → [ADR-0010](./adr/ADR-0010-default-chunking-and-context-budget.md)
-- **Agent toolkit** (proposed) → [ADR-0011](./adr/ADR-0011-agent-toolkit.md)
-- **MCP server** (proposed) → [ADR-0012](./adr/ADR-0012-mcp-server.md)
-- **Hybrid search and weak-result signal** (proposed) → [ADR-0013](./adr/ADR-0013-hybrid-search.md)
-- **Agent evaluation** (proposed) → [ADR-0014](./adr/ADR-0014-agent-evaluation.md)
+- **Agent toolkit** (accepted) → [ADR-0011](./adr/ADR-0011-agent-toolkit.md)
+- **MCP server** (accepted) → [ADR-0012](./adr/ADR-0012-mcp-server.md)
+- **Hybrid search and weak-result signal** (accepted) → [ADR-0013](./adr/ADR-0013-hybrid-search.md)
+- **Agent evaluation** (accepted) → [ADR-0014](./adr/ADR-0014-agent-evaluation.md)
+- **Remove ChromaDB mode** (superseded by the #76 fix; ChromaDB mode works and stays) → [ADR-0015](./adr/ADR-0015-remove-chromadb-mode.md)
+- **A folder of documents as one index** (accepted, implemented) → [ADR-0016](./adr/ADR-0016-document-folders.md)
 
 ## Support
 
@@ -59,11 +71,16 @@ Complete guide to retrieval-augmented generation with ragsearch.
 docs/
 ├── INDEX.md                              # This file
 ├── quickstart.md                         # Getting started (5 min)
-├── cookbook-dataset-analytics.md         # End-to-end example
+├── cookbook-dataset-analytics.md         # Walkthrough on one table: search, SQL, evaluation
 ├── agent-tools.md                        # Search tools for LLM agents
 ├── mcp-server.md                         # The ragsearch-mcp command
+├── comparison.md                         # Versus LangChain, LlamaIndex, vector databases
 ├── agent-evaluation.md                   # Agent evaluation and generated cases
 ├── reference-api-cheat-sheet.md          # API contracts + examples
+├── api.rst                               # Generated API reference (site only)
+├── index.rst                             # Site landing page and navigation
+├── conf.py                               # Sphinx configuration
+├── advanced-usage.md                     # Diagnostics, tuning, evaluation, web UI, providers
 ├── troubleshooting.md                    # Common issues & solutions
 ├── benchmark-interpretation.md           # Metrics & test results
 ├── adr/                                  # Architecture decisions
@@ -80,10 +97,12 @@ docs/
 │   ├── ADR-0011-agent-toolkit.md
 │   ├── ADR-0012-mcp-server.md
 │   ├── ADR-0013-hybrid-search.md
-│   └── ADR-0014-agent-evaluation.md
-└── _build/                               # Generated Sphinx docs (HTML)
+│   ├── ADR-0014-agent-evaluation.md
+│   ├── ADR-0015-remove-chromadb-mode.md
+│   └── ADR-0016-document-folders.md
+└── build/                                # Generated Sphinx docs (HTML, not committed)
 ```
 
 ---
 
-*Last updated: Slice C (2026-Q1) — Comprehensive API docs, troubleshooting, and benchmarking guides.*
+*Comprehensive API docs, troubleshooting, and benchmarking guides.*

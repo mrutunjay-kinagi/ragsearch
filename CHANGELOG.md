@@ -8,6 +8,141 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- **MCP registry listing assets and a `ragsearch` command alias.** `server.json`
+  in the repository root describes the server for the official MCP Registry
+  (`io.github.mrutunjay-kinagi/ragsearch`): the PyPI package run as
+  `uvx --from 'ragsearch[mcp]==<version>' ragsearch <path>`, the no-key
+  keyword-and-grep install, with one required argument for the file or folder
+  to index. Registry clients launch a PyPI package by an executable named
+  after the package, so `ragsearch` is now installed as an alias of
+  `ragsearch-mcp` (same entry point); without it a registry install could not
+  start. The README carries the `mcp-name:` ownership marker the registry
+  checks against the PyPI description, so the listing can be published once
+  the version in `server.json` is on PyPI; the maintainer steps are in
+  `.github/maintainer-mcp-registry.md`. Tools now report a title and a
+  read-only annotation, and the server reports its package version, so
+  clients can show what the tools do and that none of them writes. The MCP
+  guide now leads with the no-key install, shows the uvx form and a Cursor
+  configuration, and the README MCP snippet shows the no-key and with-key
+  installs separately.
+- **Examples and a comparison page.** `examples/` has three runnable examples that work offline
+  with no API key: cited search over a folder of documents (embedding-free), `engine.as_tools()`
+  over a CSV driven by a scripted fake model, and MCP client configuration for Claude Code and
+  Claude Desktop with verification steps. Each is smoke-tested as a subprocess with provider keys
+  removed from the environment. `docs/comparison.md` compares ragsearch with LangChain,
+  LlamaIndex and vector databases, including when to use those instead and ragsearch's honest
+  limits; it is in the docs site navigation, the docs index, the README and `llms.txt`.
+  `ROADMAP.md` is rewritten for the current state: 0.3.0 shipped, the unreleased 0.4.0 contents
+  (folder index, embedding-free setup, slim base extras, whole-document context, ChromaDB,
+  measured hybrid ranking), 0.5.0 as the MCP front door, 0.6.0 as teams and connectors, and an
+  honest not-planned section. The library stays MIT and local-first; a hosted endpoint is a
+  possible separate service, not a promise, and nothing has a date.
+
+- **The documentation site is deploy-ready** (#111). The Sphinx site now has a
+  curated API page generated from docstrings (`setup()`, `RagSearchEngine`,
+  errors) in the navigation, a landing page grouped as Getting started,
+  Guides, Reference and Architecture decisions, and the package version read
+  from `pyproject.toml` instead of a stale hardcoded one. It builds with zero
+  warnings using only the docs dependency group (`docs/conf.py` mocks runtime
+  imports that are not installed). Deployment is GitHub Pages from `master`;
+  the workflow file and the Pages setting need maintainer clicks, spelled out
+  in `.github/maintainer-docs-site.md`. The site URL, the README link and the
+  PyPI documentation URL follow once the first deploy is live.
+- **Embedding-free setup mode** (#182). `setup(path, llm_provider=None, embedding_provider=None)`
+  builds an engine with no embedding model, no API key, no model download and no vector index:
+  the file is indexed for keyword (BM25) search and grep only, `search()` defaults to keyword
+  mode, and the agent tools work as usual. Semantic and hybrid search raise the new
+  `EmbeddingsNotConfiguredError` (a structured `embeddings_not_configured` error object from the
+  tools), which says how to enable embeddings; they never fall back to keyword results silently.
+  With an LLM configured, `answer()` answers from the keyword results. Nothing is cached and no
+  embeddings directory is created, so upgrading later is just `setup()` again with an embedding
+  provider. FAISS, the Cohere SDK and Flask are now imported only when used, so the
+  embedding-free path loads none of them (and never PyTorch). **Changed behaviour:**
+  `ragsearch-mcp file.csv` with no `COHERE_API_KEY` in the environment now serves keyword and
+  grep search instead of exiting with a missing-key error, and logs a warning on stderr saying
+  so; with the key set it uses Cohere as before, `--embedding-provider` picks a provider
+  explicitly, and an explicit provider without its key still fails. The README no-key first run
+  now uses this mode instead of local sentence-transformers embeddings.
+- **A folder of documents as one index** (ADR-0016). `setup("contracts/")` or `setup(["a.pdf", "b.docx"])` builds one engine over all the documents: the folder is read recursively in path order, hidden files are skipped, and every result names its file by a path relative to the folder, so two files with the same name in different subfolders stay distinct. Documents only (PDF, DOCX, HTML, Markdown, text): a table or unsupported file in the folder is skipped and reported, a list that names a table raises and says to index it on its own, and one corrupt, empty or scanned file does not stop the rest. `engine.ingestion_diagnostics["files"]` lists every file with its status, parser, record count and skip reason; `setup()` raises only when no file gave any text, or with `on_error="raise"`. `include` and `exclude` filter a folder by glob, and `max_embedding_tokens` refuses to index, before any embedding request, when the estimated tokens to embed exceed the limit. The embedding cache is named after the folder and keyed per file, so adding a file embeds only that file. `engine.search(query, source=...)` and the agent tools' `search` and `grep` take an optional `source` (a file path or a glob), `describe_index` lists the files with their passage counts, grep matches name their file, and `ragsearch-mcp` accepts a folder or several document paths, with `--include`, `--exclude` and `--max-embedding-tokens`. A single file behaves exactly as before. **Changed results:** an engine holding several source files is now described to agents as that many documents, and tool results report a relative source path in full instead of only the file name, which is what tells duplicate names apart; absolute paths still collapse to the file name unless `full_source_paths=True`. Record ids are positions in the whole index and change when a file is added or removed, and ranking is not spread across files.
+
+- **A roadmap and issue templates** (#113, #115). `ROADMAP.md` lists what is planned for the next releases and what is not planned. `.github/ISSUE_TEMPLATE/` has a bug report form (version, Python, providers, a script that reproduces it, the full error) and a feature request form.
+- **The rest of the trust pack** (#115, #113). `CONTRIBUTING.md`,
+  `SECURITY.md`, `CODE_OF_CONDUCT.md` and a pull request template, so a
+  stranger can contribute, report a vulnerability privately, and find the
+  project rules. The roadmap and issue templates landed separately, above.
+- **A reranker can now bring in a result from outside `top_k`** (#116). With a reranker, `search()` retrieves a pool of `max(4 * top_k, 20)` results, gives the reranker all of them and returns the first `top_k` of its answer. Before, the reranker got only `top_k` results and could only reorder them. `setup(..., candidate_k=...)` sets the pool size. Without a reranker nothing changes: exactly `top_k` results are retrieved. The pool costs no extra embedding request. **Changed results:** an engine with a custom reranker now passes it more results, so what it returns can change. Measured with a small cross-encoder on three datasets, the wider pool helped on one and made no clear difference on two; see the amendment to ADR-0007.
+- **A retrieval benchmark script** (#169). `benchmarks/retrieval_benchmark.py` measures the search modes on public BEIR datasets, on identifier lookups built from them and on the cookbook's tickets, with a local embedding model, and prints hit rates and nDCG per mode. It reproduces the table in ADR-0013. It is a development tool: it is not in the installed package and not run by the tests, which cover its ranking and metric code offline.
+
+### Changed
+
+- **Breaking: Flask and Cohere are optional extras, not base dependencies.** The web interface
+  (`engine.run()`) now needs `pip install 'ragsearch[web]'`, and the Cohere provider needs
+  `pip install 'ragsearch[cohere]'`. Cohere is still the default embedding and LLM provider, so
+  this changes the install command for the default path: `pip install ragsearch` followed by
+  `setup(path, key)` now raises `MissingOptionalDependencyError` naming
+  `pip install 'ragsearch[cohere]'`, instead of working. Migration: add the extra you use
+  (`ragsearch[cohere]` for the default providers, `ragsearch[web]` for `engine.run()`,
+  `ragsearch[mcp,cohere]` for the MCP server with its default Cohere embeddings). Nothing else
+  changes: provider names, defaults, model ids and results are the same, and the other providers
+  (openai, ollama, sentence_transformers) never needed either package. Importing ragsearch no
+  longer imports Flask or Cohere at all; both are imported lazily, only when the feature is used,
+  and the missing-extra error replaces the old `RuntimeError: Cohere SDK is not installed`.
+  Measured on Python 3.12 with a clean venv and no pip cache, base install before and after:
+  48 packages down to 16 (including pip itself), 74.4 MB down to 59.4 MB downloaded, and 325 MB
+  down to 261 MB installed in site-packages. Install time (162s to 88s, no pip cache) and import
+  time (median 4.5s to 1.9s) also fell in the same measurement, on a shared machine, so those
+  two numbers are indicative only. The remaining base dependencies are the core path itself
+  (FAISS, pandas, numpy)
+  and the built-in document parsers (pypdf, python-docx, beautifulsoup4).
+
+- **`answer()` sends the whole source document when it fits** (#120). For a chunked result, the context sent to the LLM was the matched chunk only, so a fact elsewhere in the same document (the parties named in a contract, say) never reached the model. Now, when the whole document fits the remaining `max_context_tokens` budget, it is sent once per document, marked `scope: full document`; a document that does not fit falls back to its matched chunk, so long documents behave as before. Score order, the budget cap and citation order are preserved, and citations still point at the matched chunk. The result gains `context_whole_documents` and `whole_document_context`; `context_sources` now counts the blocks sent, which can be fewer than the results when several chunks share one expanded document. **Changed results:** answers over chunked documents can change, and a whole document can use budget that would have held other sources (reported via `context_truncated`). For the old chunk-only context, pass `whole_document_context=False` to `setup()` or to a single `answer()` call.
+- **Cohere search queries are embedded as queries** (#92). Cohere's embedding models expect `input_type="search_query"` for a query and `"search_document"` for a record; ragsearch sent `search_document` for both. The Cohere adapter now has `embed_query()`, and the engine uses a model's `embed_query(texts)` for search queries when it defines one, and `embed(texts)` otherwise, so the other providers and custom models are unchanged. Indexed records are embedded as before: no cache is invalidated and nothing is re-embedded. **Changed results for Cohere:** similarity values are lower, and the order of semantic and hybrid results can change. Measured with `embed-v4.0` on the cookbook's support tickets: the right ticket was first for 9 of 10 questions both before and after (a different one missed), so this set shows no gain in ranking; the right ticket's mean similarity fell from 0.45 to 0.39. The weak-result threshold of 0.3 separated on-topic from off-topic questions better after the change (0.31 or more against 0.26 or less; before, one off-topic question scored 0.32). To keep the old behaviour, build the model with `CohereEmbeddingAdapter(client, query_input_type="search_document")`.
+- **Hybrid search ranks a paraphrased answer above a record that only shares a common word** (#169). Hybrid mode used reciprocal rank fusion, which gave a record a full share for each ranking it was in: a ticket that shared the word "night" with a question outranked the ticket that answered it in other words. The fused score is now half the similarity (rescaled over the candidates) and half the share of the query that the record contains, and a record that holds an identifier from the query (a rare word with a digit, such as `CLM-1003`) comes first, also when the identifier is inside a sentence. On nine datasets the right record is first in 0.586 of cases (0.491 before) and nDCG@10 is 0.617 (0.570); it is a trade, slightly worse where keyword search is the stronger side (TREC-COVID nDCG@10 0.563, was 0.609). See the amendment to ADR-0013. **Changed results:** the order of `mode="hybrid"` results, which is the default of the agent tools and the MCP server; `fusion_score` now runs from 0 to 1 (above 1 for an identifier match) instead of at most 2/61. `semantic` and `keyword` modes, and so `search()` and `answer()` by default, are unchanged. New in `ragsearch.lexical`: `BM25Index.query_evidence()`, `BM25Index.identifier_matches()` and `evidence_weighted_fusion()`; `reciprocal_rank_fusion()` stays.
+- **The dataset analytics cookbook is rewritten and tested** (#112). `docs/cookbook-dataset-analytics.md` now walks through one table of support tickets (`samples/cookbook/`): questions by meaning, by exact value and by counting (the `query_table` SQL tool), the weak-result signal, and a retrieval evaluation that compares the three search modes. Its examples run without an API key, except `answer()`, and run in the test suite. The notebook is generated from the page by `.github/ci/build_cookbook_notebook.py`, and a test fails when the two differ. The old page used examples that plain retrieval could not answer.
+
+- **README slimmed for a 60-second decision** (36 KB to about 9 KB): one-line
+  description, installation, the three ways to use ragsearch, and a no-API-key first run,
+  verified end to end. (That first run originally used local sentence-transformers
+  embeddings; it now uses the embedding-free mode above.) Advanced
+  usage, the web interface and parser troubleshooting moved to
+  `docs/advanced-usage.md` and `docs/troubleshooting.md`; `llms.txt` and the
+  docs index updated, with the hybrid fusion, reranker candidate pool,
+  Cohere query embedding and scanned PDF wording from this release carried
+  into the moved pages.
+- **Package keywords.** Added `agent-tools`, `hybrid-search` and `bm25`,
+  which describe shipped features. No version change; takes effect on the
+  next release.
+
+
+### Fixed
+
+- **The MCP server reports its version.** The `initialize` handshake's `serverInfo.version`
+  was an empty string; it now carries the installed ragsearch version from package metadata,
+  so MCP clients and registries can tell which release they are talking to.
+- **Stale ChromaDB wording removed.** `SECURITY.md`, `CONTRIBUTING.md` and the maintainer
+  metadata checklist still described ChromaDB mode as deprecated and removed in 0.4.0, after
+  the #76 fix reversed that. They now say the mode works, the named collection is replaced on
+  every `setup()`, and the extra stays optional because of the upstream server advisories.
+- **A scanned PDF says what is wrong** (#83). A PDF with no text layer raised `NoDataFoundError: No data found in parsed input file`. The message now adds that the PDF has no extractable text, that ragsearch does no OCR, and how to run OCR first. A PDF in which only some pages have no text is still indexed, and now logs a warning that names those pages; before, they were dropped without a sign. There is still no OCR in ragsearch.
+
+- **ChromaDB mode works (#76).** `setup(..., use_chromadb=True)` used to pass no vector backend to
+  the engine, so `data_path` was never indexed and `search()` and `answer()` failed with
+  `'NoneType' object has no attribute 'search'`. ChromaDB is now a real backend
+  (`ragsearch.vector_db.ChromaVectorDB`) behind the same protocol as FAISS: `setup()` indexes the
+  file into the named collection with the configured embedding provider (no ChromaDB embedding
+  function, so no model download), and `search()`, `answer()`, keyword and hybrid modes and
+  `engine.as_tools()` work as they do with FAISS, with `similarity` meaning cosine similarity in
+  both backends. The named collection is replaced with a fresh index of `data_path` on every
+  `setup()` call, mirroring the in-memory FAISS backend; do not point ragsearch at a collection
+  whose contents you want to keep. `engine.chromadb_search()` now embeds the query with the
+  engine's configured model and returns ChromaDB's raw result dict for collections indexed by
+  ragsearch. The obsolete pre-built-collection integration test was removed; the #76 reproduction
+  tests now pass as regular tests. This reverses the ChromaDB deprecation that was added on `develop` after 0.3.0 and never released: the `DeprecationWarning` is removed, ADR-0015 is marked superseded by this fix, and the mode is not removed in 0.4.0. The `chromadb` extra stays optional because of the upstream advisories named in ADR-0015.
+
 ## [0.3.0] - 2026-12-07
 
 "Agent tools": an LLM agent can use a ragsearch index as tools. Highlights: `engine.as_tools()` gives

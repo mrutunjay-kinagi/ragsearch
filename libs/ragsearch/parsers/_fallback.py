@@ -4,11 +4,14 @@ Pure-Python fallback document parser with optional backends.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Iterator
 
 from ..errors import ParseCorruptError, ParserUnavailableError, UnsupportedFileTypeError
 from ._models import ParsedDocument
+
+logger = logging.getLogger(__name__)
 
 
 def _missing_dependency(package: str, file_kind: str) -> str:
@@ -110,12 +113,23 @@ class FallbackParser:
 
             try:
                 reader = PdfReader(str(path))
-                text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+                page_texts = [page.extract_text() or "" for page in reader.pages]
             except Exception as exc:
                 raise ParseCorruptError(f"Failed to parse PDF file: {path}", cause=exc) from exc
 
-            if not text.strip():
+            text = "\n".join(page_texts).strip()
+            if not text:
+                # No text layer at all: setup() raises NoDataFoundError and explains (#83).
                 return
+            blank = [number for number, page_text in enumerate(page_texts, 1) if not page_text.strip()]
+            if blank:
+                # Pages that are scans or images are lost without a sign otherwise.
+                shown = ", ".join(str(number) for number in blank[:10]) + (", ..." if len(blank) > 10 else "")
+                logger.warning(
+                    "%d of %d pages of %s have no text and are not indexed (pages %s). If they are scans or "
+                    "images, run OCR on the file first; ragsearch does no OCR.",
+                    len(blank), len(page_texts), path, shown,
+                )
 
             yield ParsedDocument(
                 text=text,

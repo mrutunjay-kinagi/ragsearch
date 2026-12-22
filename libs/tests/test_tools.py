@@ -118,7 +118,8 @@ def test_descriptions_say_what_the_data_is(claims, letter):
     custom = claims.as_tools(corpus_description="insurance claims filed in 2026").specs[0].description
 
     assert "the table 'claims.csv' (3 rows; columns: claim_id, description" in table
-    assert f"the document 'letter.txt' ({len(letter.index_data)} passages)" in document
+    # The letter fixture holds two source files, so it is described as two documents (ADR-0016).
+    assert f"the 2 documents in 'letter.txt' ({len(letter.index_data)} passages)" in document
     assert "insurance claims filed in 2026" in custom and "claims.csv" not in custom
 
 
@@ -149,7 +150,7 @@ def test_engine_without_a_vector_index_is_rejected(tmp_path):
         save_dir=str(tmp_path / "embeddings"),
     )
 
-    with pytest.raises(ValueError, match="#76"):
+    with pytest.raises(ValueError, match="no vector index"):
         engine.as_tools()
 
 

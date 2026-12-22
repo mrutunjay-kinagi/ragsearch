@@ -1,8 +1,19 @@
 """
 MCP server: serve a ragsearch index to MCP clients over stdio (#145).
 
-    pip install 'ragsearch[mcp]'
-    COHERE_API_KEY=... ragsearch-mcp ./claims.csv
+    pip install 'ragsearch[mcp,cohere]'
+    ragsearch-mcp ./claims.csv
+
+With no API key in the environment that first session is embedding-free (#182): keyword and grep
+search only, no account, no key and no model download, and the cohere extra is not needed for it.
+With COHERE_API_KEY set it uses Cohere embeddings as before; --embedding-provider picks a provider
+explicitly (none, cohere, openai, ollama or sentence_transformers).
+
+The path can also be a folder of documents, or several document paths, which
+are indexed as one engine (ADR-0016): ``ragsearch-mcp ./contracts/``.
+
+The cohere extra is for the default Cohere embedding provider, whose SDK is not
+in the base install; with another embedding provider, or embedding-free, 'ragsearch[mcp]' is enough.
 
 The server exposes the tools of ``ragsearch.tools.RagSearchToolkit`` (search, get_record,
 describe_index, grep, and answer when an LLM is configured). Tool schemas, the per-call token cap and the
@@ -26,6 +37,20 @@ from typing import Any, Optional, Sequence
 from .errors import MissingOptionalDependencyError, RagSearchError
 
 logger = logging.getLogger(__name__)
+
+
+def _package_version() -> str:
+    """The installed ragsearch version, for the MCP handshake's serverInfo.
+
+    Read from package metadata so it cannot drift from pyproject.toml; an
+    uninstalled source tree reports an empty version rather than guessing.
+    """
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("ragsearch")
+    except PackageNotFoundError:
+        return ""
 
 # Environment variables read for provider API keys when no --*-api-key-env option names another.
 DEFAULT_KEY_ENV = {"cohere": "COHERE_API_KEY", "openai": "OPENAI_API_KEY"}
@@ -70,10 +95,34 @@ def build_server(toolkit, name: str = "ragsearch", instructions: Optional[str] =
         with lock:
             return toolkit.call(tool_name, arguments)
 
+    # Every toolkit tool only reads the index (query_table is read-only SQL, answer
+    # writes nothing), so say so: clients use the title and readOnlyHint to decide
+    # what needs user approval, and connector directories require both.
+    titles = {
+        "search": "Search the index",
+        "get_record": "Read a record",
+        "describe_index": "Describe the index",
+        "grep": "Find an exact string",
+        "answer": "Answer with citations",
+        "query_table": "Query the table (read-only SQL)",
+    }
+
+    def tool_title(spec_name: str) -> str:
+        base = spec_name[len(toolkit.name_prefix) :] if toolkit.name_prefix else spec_name
+        return titles.get(base, base.replace("_", " ").capitalize())
+
     async def on_list_tools(_context, _params):
         return types.ListToolsResult(
             tools=[
-                types.Tool(name=spec.name, description=spec.description, input_schema=spec.input_schema)
+                types.Tool(
+                    name=spec.name,
+                    title=tool_title(spec.name),
+                    description=spec.description,
+                    input_schema=spec.input_schema,
+                    annotations=types.ToolAnnotations(
+                        title=tool_title(spec.name), read_only_hint=True, destructive_hint=False
+                    ),
+                )
                 for spec in toolkit.specs
             ]
         )
@@ -87,14 +136,29 @@ def build_server(toolkit, name: str = "ragsearch", instructions: Optional[str] =
 
     if instructions is None:
         search_tool = toolkit.specs[0].name
-        instructions = (
-            f"Search tools over {toolkit.corpus_description}. Use {search_tool} with a natural-language "
-            "query; results carry a record_id you can pass to the record tool to read a record in full."
-        )
+        if getattr(toolkit, "embedding_free", False):
+            instructions = (
+                f"Search tools over {toolkit.corpus_description}. This index is keyword-only (no "
+                f"embeddings): use {search_tool} with the exact words, name or identifier to find; "
+                "results carry a record_id you can pass to the record tool to read a record in full."
+            )
+        else:
+            instructions = (
+                f"Search tools over {toolkit.corpus_description}. Use {search_tool} with a natural-language "
+                "query; results carry a record_id you can pass to the record tool to read a record in full."
+            )
         grep_tool = f"{toolkit.name_prefix}grep"
         if toolkit.has_tool(grep_tool):
             instructions += f" Use {grep_tool} to find an exact string such as an identifier or a phrase."
-    return Server(name, instructions=instructions, on_list_tools=on_list_tools, on_call_tool=on_call_tool)
+    return Server(
+        name,
+        version=_package_version(),
+        title="ragsearch",
+        website_url="https://github.com/mrutunjay-kinagi/ragsearch",
+        instructions=instructions,
+        on_list_tools=on_list_tools,
+        on_call_tool=on_call_tool,
+    )
 
 
 def serve_stdio(toolkit, name: str = "ragsearch") -> None:
@@ -147,15 +211,45 @@ def _api_key(provider: Optional[str], env_name: Optional[str], role: str) -> Opt
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ragsearch-mcp",
-        description="Index a file with ragsearch and serve search tools to an MCP client over stdio. "
-        "API keys are read from environment variables (COHERE_API_KEY, OPENAI_API_KEY by default).",
+        description="Index a file, a folder of documents, or several documents with ragsearch and "
+        "serve search tools to an MCP client over stdio. "
+        "With no API key it serves keyword and grep search only (embedding-free); with COHERE_API_KEY "
+        "set it uses Cohere embeddings. API keys are read from environment variables "
+        "(COHERE_API_KEY, OPENAI_API_KEY by default).",
     )
-    parser.add_argument("data_path", nargs="?", help="File to index: CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text")
+    parser.add_argument(
+        "data_path",
+        nargs="*",
+        help="File to index (CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text), "
+        "a folder of documents, or several document paths indexed as one",
+    )
+    parser.add_argument(
+        "--include",
+        action="append",
+        metavar="GLOB",
+        help="Folder only: index only files matching this glob (repeatable), e.g. --include '**/*.pdf'",
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        metavar="GLOB",
+        help="Folder only: skip files matching this glob (repeatable)",
+    )
+    parser.add_argument(
+        "--max-embedding-tokens",
+        type=int,
+        help="Refuse to index when the estimated embedding tokens exceed this, before spending",
+    )
     parser.add_argument(
         "--engine-factory",
         help="Instead of data_path: dotted path to a function that returns a ready engine, e.g. mymodule.build_engine",
     )
-    parser.add_argument("--embedding-provider", default="cohere", help="cohere (default), openai, ollama or sentence_transformers")
+    parser.add_argument(
+        "--embedding-provider",
+        help="none (keyword and grep only, no key or model), cohere, openai, ollama or "
+        "sentence_transformers. Default: cohere when COHERE_API_KEY is set, otherwise none, so a "
+        "first session needs no account or key",
+    )
     parser.add_argument("--embedding-model", help="Embedding model name (provider default if omitted)")
     parser.add_argument("--embedding-base-url", help="Base URL for an OpenAI-compatible or Ollama embedding server")
     parser.add_argument("--embedding-api-key-env", help="Environment variable holding the embedding API key")
@@ -175,7 +269,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--search-mode",
         choices=["semantic", "keyword", "hybrid"],
-        help="Default mode of the search tool (default: hybrid); the model can pass another per call",
+        help="Default mode of the search tool (default: hybrid, or keyword when embedding-free); "
+        "the model can pass another per call",
     )
     parser.add_argument("--full-source-paths", action="store_true", help="Report full source paths, not file names")
     parser.add_argument("--no-grep", action="store_true", help="Do not offer the grep (exact-match) tool")
@@ -189,33 +284,77 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_embedding_provider(args: argparse.Namespace) -> str:
+    """Which embedding provider the command uses, resolving the zero-config default (#182).
+
+    An explicit --embedding-provider wins, including "none" for keyword and grep only. Without
+    one, a named key variable or a set COHERE_API_KEY means Cohere, as before; with neither, the
+    server is embedding-free, so ``ragsearch-mcp file.csv`` works with no account and no key.
+    The fallback is logged to stderr, never silent, and an explicit provider without its key
+    still fails in _api_key with the variable to set.
+    """
+    provider = (getattr(args, "embedding_provider", None) or "").strip().lower().replace("-", "_")
+    if provider:
+        if provider == "none" and (
+            getattr(args, "embedding_api_key_env", None)
+            or getattr(args, "embedding_model", None)
+            or getattr(args, "embedding_base_url", None)
+        ):
+            raise ValueError(
+                "--embedding-provider none is embedding-free (keyword and grep only), so "
+                "--embedding-model, --embedding-base-url and --embedding-api-key-env cannot be used "
+                "with it. Drop the option, or pick an embedding provider."
+            )
+        return provider
+    if getattr(args, "embedding_api_key_env", None) or os.environ.get(DEFAULT_KEY_ENV["cohere"]):
+        return "cohere"
+    logger.warning(
+        "No COHERE_API_KEY is set, so ragsearch-mcp is serving keyword and grep search only "
+        "(embedding-free, no model download). Set COHERE_API_KEY, or pass --embedding-provider, "
+        "to search by meaning."
+    )
+    return "none"
+
+
 def build_toolkit(args: argparse.Namespace):
     """Build the engine and toolkit described by parsed command-line arguments."""
     retrieval_only = args.llm_provider.strip().lower() == "none"
+    # Older callers pass one string; the command line now collects a list.
+    data_paths = [args.data_path] if isinstance(args.data_path, str) else list(args.data_path or [])
     if args.engine_factory:
-        if args.data_path:
+        if data_paths:
             raise ValueError("pass either data_path or --engine-factory, not both")
         engine = _load_factory(args.engine_factory)()
         include_answer = getattr(engine, "llm_client", None) is not None
     else:
-        if not args.data_path:
-            raise ValueError("pass the file to index, or --engine-factory")
-        if not Path(args.data_path).exists():
-            # Reported before the key checks: a wrong path is the more basic mistake.
-            raise FileNotFoundError(f"Data path does not exist: {args.data_path}")
+        if not data_paths:
+            raise ValueError("pass the file or folder to index, or --engine-factory")
+        for data_path in data_paths:
+            if not Path(data_path).exists():
+                # Reported before the key checks: a wrong path is the more basic mistake.
+                raise FileNotFoundError(f"Data path does not exist: {data_path}")
         from .setup import setup
 
+        embedding_provider = _resolve_embedding_provider(args)
+        embedding_free = embedding_provider == "none"
         engine = setup(
-            Path(args.data_path),
+            Path(data_paths[0]) if len(data_paths) == 1 else [Path(path) for path in data_paths],
             None if retrieval_only else _api_key(args.llm_provider, args.llm_api_key_env, "llm"),
             embeddings_dir=args.embeddings_dir,
-            embedding_provider=args.embedding_provider,
+            embedding_provider=None if embedding_free else embedding_provider,
             embedding_model_name=args.embedding_model,
-            embedding_api_key=_api_key(args.embedding_provider, args.embedding_api_key_env, "embedding"),
+            embedding_api_key=(
+                None
+                if embedding_free
+                else _api_key(embedding_provider, args.embedding_api_key_env, "embedding")
+            ),
             embedding_base_url=args.embedding_base_url,
             llm_provider=None if retrieval_only else args.llm_provider,
             llm_model_name=args.llm_model,
             llm_base_url=args.llm_base_url,
+            include=getattr(args, "include", None),
+            exclude=getattr(args, "exclude", None),
+            max_embedding_tokens=getattr(args, "max_embedding_tokens", None),
         )
         include_answer = not retrieval_only
 

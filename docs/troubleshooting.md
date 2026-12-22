@@ -103,7 +103,7 @@ pip install /path/to/ragsearch
 **Solution:**
 ```bash
 # Check that required packages are installed:
-pip install cohere           # For Cohere
+pip install 'ragsearch[cohere]'  # For Cohere (the default provider; its SDK is an extra)
 pip install openai           # For OpenAI
 pip install sentence-transformers  # For local embeddings
 pip install ollama           # For Ollama
@@ -149,9 +149,28 @@ engine = setup(
 )
 ```
 
+### `MissingOptionalDependencyError: The Cohere provider needs the optional 'cohere' extra`
+
+Cohere is still the default embedding and LLM provider, but its SDK is no
+longer part of the base install. Install it with
+`pip install 'ragsearch[cohere]'`, or pass another provider
+(`embedding_provider` / `llm_provider`: `openai`, `ollama`, or
+`sentence_transformers` for embeddings). The same shape of error for
+`engine.run()` means the web extra is missing: `pip install 'ragsearch[web]'`.
+
 ### `MissingOptionalDependencyError: ChromaDB mode needs the optional 'chromadb' extra`
 
-ChromaDB is an optional extra since 0.2.0. Install it with `pip install 'ragsearch[chromadb]'`, or use the default FAISS backend (ChromaDB mode is currently broken anyway, [#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76)).
+ChromaDB is an optional extra since 0.2.0. Install it with `pip install 'ragsearch[chromadb]'`, or use the default FAISS backend.
+
+### `NoDataFoundError: No data found in parsed input file: ....pdf. The PDF has no extractable text`
+
+The PDF is a scan or photos of pages: it has pictures of text and no text layer. ragsearch does no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). Run OCR on the file and index the result:
+
+```bash
+ocrmypdf scan.pdf scan-ocr.pdf   # OCRmyPDF is a separate tool, not installed with ragsearch
+```
+
+A PDF in which only some pages are scans is indexed without them. `setup()` then logs a warning such as `2 of 9 pages of report.pdf have no text and are not indexed (pages 4, 7)`.
 
 ### "No data found in the provided DataFrame"
 
@@ -210,14 +229,41 @@ for result in summary['results']:
 
 ---
 
+## Parser errors
+
+Moved here from the README. For `ModelNotFoundError` see
+[Setup Failures](#setup-failures) above.
+
+- **`AssertionError: d == self.d`**: vector dimensions are normally inferred automatically. If this appears with a custom provider, check that your embed response contains consistent numeric vectors in `response.embeddings`.
+- **`ValueError: Embedding response must contain an 'embeddings' attribute`**: your custom embedding model does not follow the embedding contract; return an object with an `embeddings` sequence.
+- **DOCX content missing / scanned PDF gives `NoDataFoundError`**: with the built-in parser, DOCX text boxes, headers and footers are not read (paragraphs and tables are), and PDFs without a text layer yield no text because there is no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). For a scan, run OCR first, for example `ocrmypdf scan.pdf scan-ocr.pdf`, and index the result. The error says so, and a PDF in which only some pages are scans logs a warning that names those pages.
+
+| Error | Typical cause | Resolution |
+| --- | --- | --- |
+| `ParserUnavailableError: Cannot parse PDF files: the 'pypdf' package is not installed` (or `python-docx`, `beautifulsoup4`) | Incomplete installation: these are ragsearch dependencies | Run the `pip install ...` command from the message, or reinstall ragsearch |
+| `ParserUnavailableError: LiteParse CLI not found` | `RAGSEARCH_LITEPARSE_CLI` is not set, or points to a path that does not exist | Unset it to use the built-in parser, or fix the path (see [#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)) |
+| `ParseTimeoutError` | Large or complex document exceeded the parse timeout | In the default `setup()` flow, a timeout may be recovered automatically by the fallback parser for supported types; otherwise retry with a smaller file and inspect parser logs |
+| `ParseCorruptError` | Corrupt file or invalid parser output payload | In the default `setup()` flow, corruption may be recovered automatically by the fallback parser for supported types; if both parsers fail, the primary LiteParse error is raised |
+| `UnsupportedFileTypeError` | Extension not supported by the active parser backend | Convert to a supported format: `.txt/.md/.html/.htm/.pdf/.docx` |
+| `NoDataFoundError` | File parsed but content was empty or whitespace only | Verify the source file contains readable text |
+
+### Performance notes
+
+- Structured files (CSV, JSON, Parquet) are typically fastest because they bypass parser dispatch.
+- Unstructured parsing performance depends on document size and parser backend.
+- Very large PDF and DOCX files can hit parser timeouts; split them where possible.
+- Empty or whitespace-only parsed documents are dropped before indexing.
+
+---
+
 ## Known Limitations
 
 1. **Keyword embeddings** (demo model) are brittle; use real embeddings in production
 2. **Source accuracy** depends on embedding model; always verify manually
 3. **Benchmark artifacts** in `.benchmarks/` are produced by the benchmark runner scripts, not by search calls
-4. **ChromaDB mode:** `search()` and `answer()` currently fail when `use_chromadb=True`; use the default FAISS backend ([#76](https://github.com/mrutunjay-kinagi/ragsearch/issues/76))
+4. **ChromaDB mode:** the named collection is replaced with a fresh index of `data_path` on every `setup()` call, so it cannot be used to accumulate records across files or to query a collection built outside ragsearch; a `setup()` that fails while indexing leaves the new collection empty or partly indexed
 5. **Structured numeric aggregation:** numeric columns in CSV/JSON/Parquet are included as `column: value` pairs in the indexed text ([#78](https://github.com/mrutunjay-kinagi/ragsearch/issues/78)); `search()` and `answer()` still cannot filter, count or aggregate reliably. An agent can: `engine.as_tools(include_sql=True)` gives it a read-only SQL tool over the table ([guide](./agent-tools.md)). An `aggregate` strategy inside `answer()` itself is still planned ([ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md))
-6. **Parsing gaps (built-in parser):** DOCX text boxes, headers and footers are not read (paragraphs and tables are, since 0.3.0), and scanned PDFs (no text layer) yield no text, since there is no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83))
+6. **Parsing gaps (built-in parser):** DOCX text boxes, headers and footers are not read (paragraphs and tables are, since 0.3.0), and scanned PDFs (no text layer) yield no text, since there is no OCR; the error and a warning for partly scanned files say so ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83))
 
 ---
 

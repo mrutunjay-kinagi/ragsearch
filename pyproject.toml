@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "ragsearch"
-version = "0.3.0"
+version = "0.4.0"
 description = "Search tools for LLM agents over CSVs and documents: agent toolkit, MCP server, cited RAG answers, built-in evaluation."
 authors = ["Mrutunjay Kinagi <mrutunjay.kinagi@gmail.com>"]
 license = "MIT"
@@ -8,7 +8,7 @@ readme = "README.md"
 homepage = "https://github.com/mrutunjay-kinagi/ragsearch"
 repository = "https://github.com/mrutunjay-kinagi/ragsearch"
 documentation = "https://github.com/mrutunjay-kinagi/ragsearch/tree/master/docs"
-keywords = ["rag", "retrieval-augmented-generation", "llm", "agents", "tool-use", "mcp", "embeddings", "faiss", "citations", "pdf", "csv"]
+keywords = ["rag", "retrieval-augmented-generation", "llm", "agents", "agent-tools", "tool-use", "mcp", "embeddings", "hybrid-search", "bm25", "faiss", "citations", "pdf", "csv"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -30,15 +30,24 @@ packages = [
 "Issues" = "https://github.com/mrutunjay-kinagi/ragsearch/issues"
 
 [tool.poetry.dependencies]
-# <4.0 is required by Poetry because cohere declares requires-python "<4.0,>=3.9".
+# <4.0 is required by Poetry because cohere declares requires-python "<4.0,>=3.9"; that still
+# applies now that cohere is an optional extra, because Poetry resolves optional dependencies too.
 python = ">=3.10,<4.0"
-flask = "^3.1.2"
-cohere = "^5.17.0"
+# Optional extra: pip install 'ragsearch[web]', for the browser interface and HTTP API
+# (engine.run()). Kept out of the base install: most library, agent-tool and MCP users never
+# start the web server, and importing ragsearch must not need Flask.
+flask = {version = "^3.1.2", optional = true}
+# Optional extra: pip install 'ragsearch[cohere]', for the Cohere embedding and LLM provider.
+# Cohere stays the default provider in setup(), but the SDK (and its tokenizers / huggingface_hub
+# transitive tree) is only installed when asked for; openai, ollama and sentence_transformers
+# users do not pay for it. Without the extra, selecting Cohere raises
+# MissingOptionalDependencyError naming the install command.
+cohere = {version = "^5.17.0", optional = true}
 faiss-cpu = {version = "^1.12.0", python = ">=3.10,<3.15"}
 pandas = "^2.2.3"
 # Optional extra (#125): pip install 'ragsearch[chromadb]'. Kept out of the base install because
 # chromadb 1.x has unpatched server-side advisories (GHSA-f4j7-r4q5-qw2c and others) that security
-# scanners flag, even though ragsearch only uses the embedded client, and ChromaDB mode is broken (#76).
+# scanners flag, even though ragsearch only uses the embedded client.
 chromadb = {version = "^1.0.20", optional = true}
 # Optional extra (#145): pip install 'ragsearch[mcp]', for the ragsearch-mcp server. Version 2 of the
 # SDK replaced the decorator-based server API that version 1 had, so the two are not interchangeable.
@@ -65,9 +74,15 @@ beautifulsoup4 = ">=4.9.0"
 chromadb = ["chromadb"]
 mcp = ["mcp"]
 sql = ["duckdb"]
+web = ["flask"]
+cohere = ["cohere"]
 
 [tool.poetry.scripts]
 ragsearch-mcp = "ragsearch.mcp_server:main"
+# Alias with the package name: MCP registry clients launch a PyPI package by running an
+# executable named after the package (uvx --from 'ragsearch[mcp]' ragsearch <path>), so
+# without this script a registry install cannot start the server. Same entry point.
+ragsearch = "ragsearch.mcp_server:main"
 
 [tool.poetry.group.dev.dependencies]
 # The real ollama client, so tests catch response-type drift in the Ollama adapters (#129).

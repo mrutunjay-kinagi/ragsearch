@@ -11,6 +11,10 @@ from pathlib import Path
 
 import pytest
 
+# The web interface is the optional 'web' extra: pip install 'ragsearch[web]'.
+# Without Flask these tests skip; test_optional_web_cohere.py covers the error path.
+pytest.importorskip("flask", reason="the web extra is not installed")
+
 from libs.ragsearch.setup import setup
 from libs.tests.fakes import CannedLLMClient, KeywordEmbeddingModel
 

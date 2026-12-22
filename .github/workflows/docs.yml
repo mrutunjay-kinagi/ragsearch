@@ -1,0 +1,64 @@
+name: Docs site
+
+# Builds the Sphinx site and deploys it to GitHub Pages (#111).
+# Deploys from master only, so the site matches the released package;
+# develop guides describe unreleased work and are not published.
+# Pages must be enabled with source "GitHub Actions" in Settings, Pages.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "docs/**"
+      - "llms.txt"
+      - "libs/ragsearch/**"
+      - "pyproject.toml"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build docs site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/configure-pages@v6
+      # Only the docs dependency group from pyproject.toml; keep the pins in
+      # sync with it. docs/conf.py mocks runtime imports that are absent,
+      # so the API page builds without the full install.
+      - name: Install docs dependencies
+        run: pip install "sphinx==7.4.7" "sphinx-rtd-theme==3.0.2" "myst-parser==2.0.0"
+      - name: Build the site (warnings fail the build)
+        run: |
+          sphinx-build -b html -W --keep-going docs/ docs/build
+          touch docs/build/.nojekyll
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/build
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
