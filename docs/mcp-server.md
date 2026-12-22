@@ -207,13 +207,14 @@ If the server cannot start (missing file, missing key, missing extra), it prints
 
 ## MCP registry listing
 
-`server.json` in the repository root is the listing for the official MCP
-Registry (`io.github.mrutunjay-kinagi/ragsearch`). It describes the no-key
-install above: PyPI package `ragsearch`, run with
-`uvx --from 'ragsearch[mcp]==<version>' ragsearch <path>`, stdio transport, one
-required positional argument for the file or folder to index. The version in
-`server.json` must match a release already on PyPI whose README carries the
-`mcp-name:` ownership marker, so a registry publish happens after the PyPI
-release, never before; the maintainer steps are in
-`.github/maintainer-mcp-registry.md`. The registry is still in preview, so
-the listing format may change before general availability.
+The server is listed in the official MCP Registry as
+[`io.github.mrutunjay-kinagi/ragsearch`](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.mrutunjay-kinagi/ragsearch),
+version 0.4.0, status active. `server.json` in the repository root is that
+listing's source. It describes the no-key install above: PyPI package
+`ragsearch`, run with `uvx --from 'ragsearch[mcp]==0.4.0' ragsearch <path>`,
+stdio transport, one required positional argument for the file or folder to
+index. Published registry versions are immutable, so each release publishes a
+new listing version after the matching PyPI release, never before; the
+maintainer steps are in `.github/maintainer-mcp-registry.md`. The registry is
+still in preview, so the listing format may change before general
+availability.

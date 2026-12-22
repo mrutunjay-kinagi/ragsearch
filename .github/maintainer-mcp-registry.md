@@ -6,6 +6,15 @@ still in preview, so breaking changes or data resets are possible before
 general availability. Publishing needs the maintainer's GitHub identity, so it
 is a manual step, like the other files in this folder.
 
+Status, 22 Dec 2026: published. `io.github.mrutunjay-kinagi/ragsearch`
+version 0.4.0 is active in the registry, and the exact listing install
+(`uvx --from 'ragsearch[mcp]==0.4.0' ragsearch /absolute/path/to/folder`)
+was verified from a clean environment. The steps below are the record for
+0.4.0 and the procedure for each later release. Note that `server.json`
+now points `websiteUrl` at the live docs site MCP page; that reaches the
+registry only with the next published listing version, because published
+versions are immutable.
+
 Order matters. The registry verifies package ownership by reading the
 `mcp-name: io.github.mrutunjay-kinagi/ragsearch` marker from the README that
 became the PyPI description of the exact version in `server.json`. So:
