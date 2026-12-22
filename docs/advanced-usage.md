@@ -126,7 +126,7 @@ How it behaves:
 - **One bad file does not stop the rest.** A file that fails to parse, is empty, is a scan with no text, is a table or has an unsupported type is skipped. `engine.ingestion_diagnostics["files"]` lists every file with its status, parser, record count and the reason when skipped. `setup()` raises only when no file gave any text (an empty folder says so), or with `on_error="raise"`.
 - **Filters.** `include` and `exclude` take glob patterns matched against the path relative to the folder: `include=["**/*.pdf"]` indexes the PDFs at any depth, `exclude=["drafts/*"]` drops a subfolder, and a pattern with no slash matches a file name at any depth.
 - **A limit before spending.** `max_embedding_tokens` estimates the tokens to embed and raises before the first embedding request when the estimate exceeds it. The estimate counts the whole text, so a warm cache can make the real spend lower.
-- **The cache is per folder.** The embedding manifest is named after the folder. Adding a file and calling `setup()` again embeds only that file; removing one drops its records from the index; an unchanged file costs nothing. There is no file watching and no adding a file to a running engine.
+- **The cache is per folder.** The embedding manifest is named after the folder. Adding a file and calling `setup()` again embeds only that file; removing one drops its records from the index; an unchanged file costs nothing. Folder watch (below) automates calling `setup()` again when the folder changes.
 - **Narrowing a search.** `engine.search(query, source="contracts/a.pdf")` searches one file; `source` also takes a glob such as `"*.pdf"`. An unknown source raises `ValueError` listing the files. The agent tools expose the same argument on `search` and `grep`, and `describe_index` lists the files with their passage counts.
 - **Scale.** The index is in memory. A folder of a few thousand files and a few hundred thousand passages is the intended range; ranking is not spread across files, so a long document has more passages and more chances to match.
 
@@ -149,6 +149,16 @@ second = reindex_folder(
 )
 print(second.changes.changed, second.changes.renamed)
 print(second.diagnostics["parsed_files"], second.diagnostics["reused_files"])
+### Keeping a folder index in sync (prototype)
+
+`ragsearch.watch.watch_folder` polls a folder and rebuilds its index when the contents change and settle, so a long-running process does not answer from a stale folder ([ADR-0018](./adr/ADR-0018-connectors-local-watch-first.md)). It is standard library only, needs no account and no network, and every `setup()` option passes through:
+
+```python
+from ragsearch.watch import watch_folder
+
+watcher = watch_folder("contracts/", llm_provider=None, embedding_provider=None)
+results = watcher.engine.search("termination clause", top_k=3)  # always the latest index
+watcher.stop()
 ```
 
 How it behaves:
@@ -158,9 +168,19 @@ How it behaves:
 - **Detection needs only the manifest; reuse needs a record store.** Pass `previous_engine` for the in-process store, or any object with `load_records(source_path, fingerprint)` (a plain callable works). Without a store the change set is still exact, but every candidate is parsed and the diagnostics say so (`mode="full"`, `reason="no_record_store"`) rather than claiming an incremental run. That store is the seam a persistent index plugs into: it will supply records by fingerprint from disk, and the scan, diff and diagnostics here stay as they are.
 - **Diagnostics say exactly what happened.** `result.changes` lists added, changed, removed, renamed, unchanged, touched and skipped files; `result.diagnostics` (also `engine.ingestion_diagnostics["reindex"]`) lists the files actually parsed, reused and missed by the store, record counts, and scan, parse, build and total timings. Per-file entries in `ingestion_diagnostics["files"]` match `setup(folder)`.
 - **Failures are carried, not retried forever.** A file that fails to parse is recorded in the manifest and skipped without re-parsing while its content is unchanged; editing it retries the parse. A corrupt or wrong-version manifest raises a clear error and is never overwritten; a failed re-index leaves the previous manifest file untouched. Deleting the manifest forces a full re-index, which is also how a parser change (for example enabling LiteParse) takes effect, because parser changes are not detected.
-- **The win depends on parse cost.** Every candidate is hashed and the in-memory keyword index is rebuilt, so a folder of small text files gains little; PDFs, DOCX files and embedding providers are where skipping unchanged files pays. `benchmarks/folder_reindex_benchmark.py` measures a generated 200-document folder both ways. There is no file watching, and record ids still change when files are added or removed.
+- **The win depends on parse cost.** Every candidate is hashed and the in-memory keyword index is rebuilt, so a folder of small text files gains little; PDFs, DOCX files and embedding providers are where skipping unchanged files pays. `benchmarks/folder_reindex_benchmark.py` measures a generated 200-document folder both ways. Record ids still change when files are added or removed.
 
 `scan_folder(folder)` and `diff_folder_manifests(previous, current)` are the pure pieces underneath, for callers who only want the change set.
+
+Watcher behaviour, from the prototype section above:
+
+- **Same files as the index.** The watcher snapshots exactly the candidate files `setup(folder)` would index, so hidden files, tables and unsupported types never trigger a rebuild. `include` and `exclude` filter both the snapshot and the index.
+- **Debounced.** A change must stay quiet for `debounce` seconds (default 1.0) before rebuilding, so a burst of edits or a half-copied file rebuilds once; `max_wait` (default 30) caps how long continuous change can postpone a rebuild. Polling every `poll_interval` seconds (default 2.0) means staleness of up to `poll_interval + debounce` plus rebuild time.
+- **Cheap rebuilds.** The whole index is rebuilt, but the embedding cache, and the persistent index cache when `cache_dir` is passed through, mean unchanged files are not embedded or parsed again. Record ids can move when files are added or removed, as with calling `setup()` again.
+- **Failure keeps serving.** If a rebuild raises (for example every file was deleted), the previous engine keeps answering, `watcher.last_error` records the exception, `on_error` is called if given, and the retry waits for the next folder change. The initial build raises at startup, like `setup()`.
+- **Callbacks.** `on_rebuild(engine, changed_paths)` fires after each successful swap; point an agent toolkit at the new engine with `toolkit.engine = engine`. There is no MCP `--watch` flag yet.
+- **Signatures.** Change detection uses file size and modification time; pass `content_hash=True` to hash contents instead, catching same-size, same-mtime edits at the cost of reading every file on each poll. Keep `embeddings_dir` outside the watched folder.
+
 
 ## Use it as an agent tool
 
