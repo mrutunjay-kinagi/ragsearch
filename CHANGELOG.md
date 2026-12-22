@@ -17,8 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   with deliverables and boundaries, plus how an engagement works and how to
   make contact. It states plainly that the library stays MIT licensed and
   complete, with nothing gated behind paid help. The page is in the docs site
-  navigation under Support and in the docs index; it is not linked from the
-  README or `llms.txt`.
+  navigation under Support, in the docs index and in `llms.txt` (which the
+  test suite requires for every published guide); it is not linked from the
+  README.
 
 ## [0.4.0] - 2026-12-22
 
