@@ -18,6 +18,13 @@ tools. This page is generated from the docstrings; the
    :members: search, answer, as_tools
    :member-order: bysource
 
+Folder re-indexing
+------------------
+
+.. automodule:: ragsearch.folder_reindex
+   :members: reindex_folder, scan_folder, diff_folder_manifests, load_manifest, save_manifest, FolderChangeSet, FolderReindexResult, EngineRecordStore
+   :member-order: bysource
+
 Errors
 ------
 

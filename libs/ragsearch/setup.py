@@ -499,6 +499,61 @@ def _load_document_collection(plan: dict, on_error: str) -> tuple:
     return data, diagnostics
 
 
+def _validate_setup_options(*, search_mode, on_error, max_embedding_tokens, embedding_provider,
+                            embedding_model_name, embedding_api_key, embedding_base_url,
+                            use_chromadb) -> bool:
+    """Validate setup() options that must fail before parsing or provider calls.
+
+    Returns True for an embedding-free engine (embedding_provider=None or
+    "none", #182). Shared by setup() and folder re-indexing
+    (ragsearch.folder_reindex), which assembles records itself and then
+    builds the engine through _finish_setup() below, so both paths reject
+    the same wrong options with the same messages. Conflicts are never
+    silently ignored.
+    """
+    # None means the default for the engine being built (semantic, or keyword
+    # when embedding-free), resolved in _finish_setup() and in the engine.
+    if search_mode is not None:
+        validate_search_mode(search_mode)
+    if on_error not in ("skip", "raise"):
+        raise ValueError(f'on_error must be "skip" or "raise", got {on_error!r}')
+    if max_embedding_tokens is not None and (
+        isinstance(max_embedding_tokens, bool)
+        or not isinstance(max_embedding_tokens, int)
+        or max_embedding_tokens < 1
+    ):
+        raise ValueError("max_embedding_tokens must be a positive integer when provided")
+    # embedding_provider=None (or "none") builds an embedding-free engine (#182),
+    # mirroring llm_provider=None.
+    if embedding_provider is not None and not isinstance(embedding_provider, str):
+        raise ValueError(
+            "embedding_provider must be a provider name ('cohere', 'openai', 'ollama', "
+            f"'sentence_transformers') or None for embedding-free setup, got {type(embedding_provider).__name__}."
+        )
+    embedding_free = embedding_provider is None or _normalize_provider_name(embedding_provider) == "none"
+    if embedding_free:
+        if search_mode is not None and validate_search_mode(search_mode) != "keyword":
+            raise EmbeddingsNotConfiguredError(embeddings_not_configured_message(validate_search_mode(search_mode)))
+        conflicting = [
+            name
+            for name, value in (
+                ("embedding_model_name", embedding_model_name),
+                ("embedding_api_key", embedding_api_key),
+                ("embedding_base_url", embedding_base_url),
+            )
+            if value
+        ]
+        if use_chromadb:
+            conflicting.append("use_chromadb")
+        if conflicting:
+            raise ValueError(
+                "embedding_provider=None builds an embedding-free engine (keyword and grep only), "
+                f"so {', '.join(conflicting)} cannot be used with it. Drop the option, or pass an "
+                "embedding provider such as 'cohere' or 'sentence_transformers'."
+            )
+    return embedding_free
+
+
 def setup(data_path: Union[PathInput, Sequence[PathInput]],
           llm_api_key: Optional[str] = None,
           use_chromadb: bool = False,
@@ -628,19 +683,17 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
     logger.info("Starting setup of the RAG Search Engine...")
     setup_started = perf_counter()
 
-    # Fail on wrong options before any parsing or provider calls. None means
-    # the default for the engine being built (semantic, or keyword when
-    # embedding-free), resolved below and in the engine.
-    if search_mode is not None:
-        validate_search_mode(search_mode)
-    if on_error not in ("skip", "raise"):
-        raise ValueError(f'on_error must be "skip" or "raise", got {on_error!r}')
-    if max_embedding_tokens is not None and (
-        isinstance(max_embedding_tokens, bool)
-        or not isinstance(max_embedding_tokens, int)
-        or max_embedding_tokens < 1
-    ):
-        raise ValueError("max_embedding_tokens must be a positive integer when provided")
+    # Fail on wrong options before any parsing or provider calls.
+    _validate_setup_options(
+        search_mode=search_mode,
+        on_error=on_error,
+        max_embedding_tokens=max_embedding_tokens,
+        embedding_provider=embedding_provider,
+        embedding_model_name=embedding_model_name,
+        embedding_api_key=embedding_api_key,
+        embedding_base_url=embedding_base_url,
+        use_chromadb=use_chromadb,
+    )
     include_patterns = _validate_glob_patterns(include, "include")
     exclude_patterns = _validate_glob_patterns(exclude, "exclude")
 
@@ -656,39 +709,6 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
     if isinstance(data_path, Path) and not data_path.exists():
         raise FileNotFoundError(f"Data path does not exist: {data_path}")
 
-    # Fail on a wrong mode before any parsing or provider calls.
-    if search_mode is not None:
-        validate_search_mode(search_mode)
-
-    # embedding_provider=None (or "none") builds an embedding-free engine (#182), mirroring
-    # llm_provider=None. Conflicts fail here, before parsing or any provider call, and are never
-    # silently ignored.
-    if embedding_provider is not None and not isinstance(embedding_provider, str):
-        raise ValueError(
-            "embedding_provider must be a provider name ('cohere', 'openai', 'ollama', "
-            f"'sentence_transformers') or None for embedding-free setup, got {type(embedding_provider).__name__}."
-        )
-    embedding_free = embedding_provider is None or _normalize_provider_name(embedding_provider) == "none"
-    if embedding_free:
-        if search_mode is not None and validate_search_mode(search_mode) != "keyword":
-            raise EmbeddingsNotConfiguredError(embeddings_not_configured_message(validate_search_mode(search_mode)))
-        conflicting = [
-            name
-            for name, value in (
-                ("embedding_model_name", embedding_model_name),
-                ("embedding_api_key", embedding_api_key),
-                ("embedding_base_url", embedding_base_url),
-            )
-            if value
-        ]
-        if use_chromadb:
-            conflicting.append("use_chromadb")
-        if conflicting:
-            raise ValueError(
-                "embedding_provider=None builds an embedding-free engine (keyword and grep only), "
-                f"so {', '.join(conflicting)} cannot be used with it. Drop the option, or pass an "
-                "embedding provider such as 'cohere' or 'sentence_transformers'."
-            )
     collection = _resolve_document_inputs(data_path, include_patterns, exclude_patterns)
 
     if use_chromadb:
@@ -745,6 +765,63 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         is_structured = data_path.suffix in STRUCTURED_EXTENSIONS
         file_name = data_path.name
 
+    return _finish_setup(
+        data,
+        is_structured=is_structured,
+        file_name=file_name,
+        ingestion_diagnostics=ingestion_diagnostics,
+        setup_started=setup_started,
+        llm_api_key=llm_api_key,
+        use_chromadb=use_chromadb,
+        chromadb_sqlite_path=chromadb_sqlite_path,
+        chromadb_collection_name=chromadb_collection_name,
+        embeddings_dir=embeddings_dir,
+        chunking_strategy=chunking_strategy,
+        reranker=reranker,
+        candidate_k=candidate_k,
+        observability_max_events=observability_max_events,
+        embedding_provider=embedding_provider,
+        embedding_model_name=embedding_model_name,
+        embedding_api_key=embedding_api_key,
+        embedding_base_url=embedding_base_url,
+        llm_provider=llm_provider,
+        llm_model_name=llm_model_name,
+        llm_base_url=llm_base_url,
+        max_context_tokens=max_context_tokens,
+        search_mode=search_mode,
+        whole_document_context=whole_document_context,
+        on_error=on_error,
+        max_embedding_tokens=max_embedding_tokens,
+    )
+
+
+def _finish_setup(data, *, is_structured, file_name, ingestion_diagnostics, setup_started,
+                  llm_api_key=None, use_chromadb=False, chromadb_sqlite_path=None,
+                  chromadb_collection_name=None, embeddings_dir=None, chunking_strategy=None,
+                  reranker=None, candidate_k=None, observability_max_events=1000,
+                  embedding_provider="cohere", embedding_model_name=None,
+                  embedding_api_key=None, embedding_base_url=None, llm_provider="cohere",
+                  llm_model_name=None, llm_base_url=None,
+                  max_context_tokens=DEFAULT_MAX_CONTEXT_TOKENS, search_mode=None,
+                  whole_document_context=True, on_error="skip", max_embedding_tokens=None):
+    """Build the engine over already-loaded ``data``; the tail of setup().
+
+    Folder re-indexing (ragsearch.folder_reindex) assembles the document
+    frame from reused and newly parsed records and calls this, so provider
+    handling, the embedding-token limit, chunking defaults and diagnostics
+    are exactly setup()'s. A persistent index can plug in at the same seam:
+    supply the frame (or, later, the vectors) and reuse this builder.
+    """
+    embedding_free = _validate_setup_options(
+        search_mode=search_mode,
+        on_error=on_error,
+        max_embedding_tokens=max_embedding_tokens,
+        embedding_provider=embedding_provider,
+        embedding_model_name=embedding_model_name,
+        embedding_api_key=embedding_api_key,
+        embedding_base_url=embedding_base_url,
+        use_chromadb=use_chromadb,
+    )
     if max_embedding_tokens is not None:
         # A limit before spending (ADR-0016): estimate from the text that will be
         # embedded and refuse before the first provider request. Chunk overlap can
