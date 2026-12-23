@@ -334,7 +334,8 @@ class FallbackParser:
                 shown = ", ".join(str(number) for number in blank[:10]) + (", ..." if len(blank) > 10 else "")
                 logger.warning(
                     "%d of %d pages of %s have no text and are not indexed (pages %s). If they are scans or "
-                    "images, run OCR on the file first; ragsearch does no OCR.",
+                    "images, install LiteParse so ragsearch can OCR them (see docs/advanced-usage.md), "
+                    "or run OCR on the file first.",
                     len(blank), len(page_texts), path, shown,
                 )
 

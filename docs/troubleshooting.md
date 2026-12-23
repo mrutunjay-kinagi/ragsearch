@@ -164,13 +164,13 @@ ChromaDB is an optional extra since 0.2.0. Install it with `pip install 'ragsear
 
 ### `NoDataFoundError: No data found in parsed input file: ....pdf. The PDF has no extractable text`
 
-The PDF is a scan or photos of pages: it has pictures of text and no text layer. ragsearch does no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). Run OCR on the file and index the result:
+The PDF is a scan or photos of pages: it has pictures of text and no text layer, and the built-in parser does no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). Install LiteParse so ragsearch OCRs it while indexing (`npm i -g @llamaindex/liteparse@2.15.0`, then check `lit` is on your `PATH`; `RAGSEARCH_LITEPARSE_CLI` can point at a specific `lit`, and `RAGSEARCH_LITEPARSE_CLI=off` disables it). Or run OCR on the file yourself and index the result:
 
 ```bash
 ocrmypdf scan.pdf scan-ocr.pdf   # OCRmyPDF is a separate tool, not installed with ragsearch
 ```
 
-A PDF in which only some pages are scans is indexed without them. `setup()` then logs a warning such as `2 of 9 pages of report.pdf have no text and are not indexed (pages 4, 7)`.
+A PDF in which only some pages are scans is indexed without them when LiteParse is absent. `setup()` then logs a warning such as `2 of 9 pages of report.pdf have no text and are not indexed (pages 4, 7)`. With LiteParse installed those pages are OCRed instead, and citations name the page.
 
 ### "No data found in the provided DataFrame"
 
@@ -241,15 +241,15 @@ Moved here from the README. For `ModelNotFoundError` see
 
 - **`AssertionError: d == self.d`**: vector dimensions are normally inferred automatically. If this appears with a custom provider, check that your embed response contains consistent numeric vectors in `response.embeddings`.
 - **`ValueError: Embedding response must contain an 'embeddings' attribute`**: your custom embedding model does not follow the embedding contract; return an object with an `embeddings` sequence.
-- **Scanned PDF gives `NoDataFoundError`**: PDFs without a text layer yield no text because there is no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). For a scan, run OCR first, for example `ocrmypdf scan.pdf scan-ocr.pdf`, and index the result. The error says so, and a PDF in which only some pages are scans logs a warning that names those pages. DOCX files are read whole by the built-in parser: paragraphs, tables, text boxes, headers, footers, footnotes and endnotes. Comments, and shape text stored without a text box body (for example SmartArt), are not read.
+- **Scanned PDF gives `NoDataFoundError` / DOCX content missing**: PDFs without a text layer yield no text with the built-in parser because it has no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). Install LiteParse (`npm i -g @llamaindex/liteparse@2.15.0`) and ragsearch OCRs scans and images itself, or run OCR first, for example `ocrmypdf scan.pdf scan-ocr.pdf`, and index the result. The error says so, and a PDF in which only some pages are scans logs a warning that names those pages. DOCX files are read whole by the built-in parser: paragraphs, tables, text boxes, headers, footers, footnotes and endnotes; comments and shape text stored without a text box body (for example SmartArt) are not read. DOCX through LiteParse needs LibreOffice installed; without it `setup()` falls back to the built-in DOCX parser.
 
 | Error | Typical cause | Resolution |
 | --- | --- | --- |
 | `ParserUnavailableError: Cannot parse PDF files: the 'pypdf' package is not installed` (or `python-docx`, `beautifulsoup4`) | Incomplete installation: these are ragsearch dependencies | Run the `pip install ...` command from the message, or reinstall ragsearch |
-| `ParserUnavailableError: LiteParse CLI not found` | `RAGSEARCH_LITEPARSE_CLI` is not set, or points to a path that does not exist | Unset it to use the built-in parser, or fix the path (see [#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)) |
+| `ParserUnavailableError: LiteParse CLI not found` | No `lit` on `PATH`, `RAGSEARCH_LITEPARSE_CLI` points at a path that does not exist, or it is set to `off` | Install with `npm i -g @llamaindex/liteparse@2.15.0`, fix or unset the variable, or rely on the built-in parser for PDF/DOCX (images and `.doc` need LiteParse). ragsearch never downloads it |
 | `ParseTimeoutError` | Large or complex document exceeded the parse timeout | In the default `setup()` flow, a timeout may be recovered automatically by the fallback parser for supported types; otherwise retry with a smaller file and inspect parser logs |
 | `ParseCorruptError` | Corrupt file or invalid parser output payload | In the default `setup()` flow, corruption may be recovered automatically by the fallback parser for supported types; if both parsers fail, the primary LiteParse error is raised |
-| `UnsupportedFileTypeError` | Extension not supported by the active parser backend | Convert to a supported format: `.txt/.md/.html/.htm/.pdf/.docx` |
+| `UnsupportedFileTypeError` | Extension not supported by the active parser backend; images and `.doc` need LiteParse | Convert to a supported format (`.txt/.md/.html/.htm/.pdf/.docx`), or install LiteParse for images and `.doc` |
 | `NoDataFoundError` | File parsed but content was empty or whitespace only | Verify the source file contains readable text |
 
 ### Performance notes
@@ -268,7 +268,7 @@ Moved here from the README. For `ModelNotFoundError` see
 3. **Benchmark artifacts** in `.benchmarks/` are produced by the benchmark runner scripts, not by search calls
 4. **ChromaDB mode:** the named collection is replaced with a fresh index of `data_path` on every `setup()` call, so it cannot be used to accumulate records across files or to query a collection built outside ragsearch; a `setup()` that fails while indexing leaves the new collection empty or partly indexed
 5. **Structured numeric aggregation:** numeric columns in CSV/JSON/Parquet are included as `column: value` pairs in the indexed text ([#78](https://github.com/mrutunjay-kinagi/ragsearch/issues/78)); `search()` and `answer()` still cannot filter, count or aggregate reliably. An agent can: `engine.as_tools(include_sql=True)` gives it a read-only SQL tool over the table ([guide](./agent-tools.md)). An `aggregate` strategy inside `answer()` itself is still planned ([ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md))
-6. **Parsing gaps (built-in parser):** DOCX paragraphs, tables, text boxes, headers, footers, footnotes and endnotes are read; DOCX comments and shape text stored without a text box body (for example SmartArt) are not. Scanned PDFs (no text layer) yield no text, since there is no OCR; the error and a warning for partly scanned files say so ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83))
+6. **Parsing gaps (built-in parser):** DOCX paragraphs, tables, text boxes, headers, footers, footnotes and endnotes are read; DOCX comments and shape text stored without a text box body (for example SmartArt) are not. Scanned PDFs (no text layer) yield no text with the built-in parser, since it has no OCR; the error and a warning for partly scanned files say so, and installing LiteParse closes the OCR gap ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83), [#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102))
 
 ---
 

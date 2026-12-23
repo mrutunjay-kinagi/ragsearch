@@ -61,7 +61,9 @@ def test_the_helper_makes_pdfs_with_and_without_text(tmp_path):
     assert [(page.extract_text() or "").strip() for page in reader.pages] == ["roof claim", ""]
 
 
-def test_a_scanned_pdf_says_there_is_no_text_layer_and_what_to_do(tmp_path, offline_providers):
+def test_a_scanned_pdf_says_there_is_no_text_layer_and_what_to_do(tmp_path, offline_providers, monkeypatch):
+    monkeypatch.setattr("libs.ragsearch.parsers._liteparse.shutil.which", lambda name: None)
+    monkeypatch.delenv("RAGSEARCH_LITEPARSE_CLI", raising=False)
     path = make_pdf(tmp_path / "scan.pdf", [None, None])
 
     with pytest.raises(NoDataFoundError) as excinfo:
@@ -70,12 +72,12 @@ def test_a_scanned_pdf_says_there_is_no_text_layer_and_what_to_do(tmp_path, offl
     message = str(excinfo.value)
     assert f"No data found in parsed input file: {path}" in message  # the earlier wording is kept
     assert "no extractable text" in message and "no text layer" in message
-    assert "does no OCR" in message and "ocrmypdf" in message
+    assert "@llamaindex/liteparse@2.15.0" in message and "ocrmypdf" in message
     assert isinstance(excinfo.value, RagSearchError)
 
 
 def test_an_upper_case_suffix_gets_the_same_message(tmp_path, offline_providers):
-    assert "does no OCR" in ragsearch_setup._no_data_message(tmp_path / "SCAN.PDF")
+    assert "LiteParse" in ragsearch_setup._no_data_message(tmp_path / "SCAN.PDF")
 
 
 def test_an_empty_text_file_is_not_told_about_ocr(tmp_path, offline_providers):
@@ -89,7 +91,9 @@ def test_an_empty_text_file_is_not_told_about_ocr(tmp_path, offline_providers):
     assert f"No data found in parsed input file: {path}" in str(excinfo.value)
 
 
-def test_a_partly_scanned_pdf_is_indexed_and_warns_about_the_lost_pages(tmp_path, offline_providers, caplog):
+def test_a_partly_scanned_pdf_is_indexed_and_warns_about_the_lost_pages(tmp_path, offline_providers, caplog, monkeypatch):
+    monkeypatch.setattr("libs.ragsearch.parsers._liteparse.shutil.which", lambda name: None)
+    monkeypatch.delenv("RAGSEARCH_LITEPARSE_CLI", raising=False)
     path = make_pdf(tmp_path / "report.pdf", ["roof claim", None, "water claim", None])
 
     with caplog.at_level(logging.WARNING, logger="libs.ragsearch.parsers._fallback"):
@@ -97,7 +101,7 @@ def test_a_partly_scanned_pdf_is_indexed_and_warns_about_the_lost_pages(tmp_path
 
     warnings = [record.getMessage() for record in caplog.records if "have no text" in record.getMessage()]
     assert len(warnings) == 1
-    assert "2 of 4 pages" in warnings[0] and "pages 2, 4" in warnings[0] and "does no OCR" in warnings[0]
+    assert "2 of 4 pages" in warnings[0] and "pages 2, 4" in warnings[0] and "LiteParse" in warnings[0]
     text = " ".join(engine.index_data["combined_text"])
     assert "roof claim" in text and "water claim" in text
 

@@ -940,6 +940,14 @@ class RagSearchEngine:
                     "parser_name": parser_name,
                     "excerpt": excerpt,
                 }
+                # Page-level citations (#102): a parser that reads page by
+                # page (LiteParse) puts the 1-based page in the record
+                # metadata; surface it on the citation itself.
+                record_metadata = metadata.get("metadata")
+                if isinstance(record_metadata, dict):
+                    page = record_metadata.get("page")
+                    if isinstance(page, int) and not isinstance(page, bool) and page >= 1:
+                        citation["page"] = page
 
                 enriched = {"metadata": metadata, "citation": citation}
                 if index in similarities:
