@@ -124,6 +124,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   navigation under Support, in the docs index and in `llms.txt` (which the
   test suite requires for every published guide); it is not linked from the
   README.
+- **DOCX files are read whole.** The built-in DOCX parser now reads headers,
+  footers, text boxes, footnotes and endnotes as well as paragraphs and
+  tables, so a document whose text lives in a letterhead, a sidebar or a
+  footnote is no longer indexed empty or in part. Order is per section:
+  headers, body, footers, with notes at the end and a text box after the
+  paragraph it is anchored in. A header or footer repeated across sections,
+  linked or copied, is indexed once; first-page and even-page variants count
+  only when the document enables them, so a stale part Word no longer shows
+  stays out. The DrawingML and VML copies of a text box are read once.
+  Comments and shape text stored without a text box body (for example
+  SmartArt) are still not read, and scanned PDFs still need OCR (#83).
 
 ### Changed
 

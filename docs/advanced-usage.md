@@ -104,6 +104,7 @@ print(letter_engine.answer("What caused the water damage?", top_k=1)["answer"])
 
 Parser behavior:
 - The built-in parser handles `.txt`, `.md`, `.html`, `.htm`, `.pdf` and `.docx`. Other types raise `UnsupportedFileTypeError`.
+- DOCX files are read whole: per section, its headers, then its paragraphs and tables (text boxes follow the paragraph they are anchored in), then its footers, with footnotes and endnotes at the end. A header or footer that repeats across sections, linked or copied, is indexed once, and first-page and even-page variants count only when the document enables them. Comments and shape text stored without a text box body (for example SmartArt) are not read.
 - Advanced: setting the `RAGSEARCH_LITEPARSE_CLI` environment variable to a CLI that accepts `<cli> --json <file>` and prints `{"documents": [...]}` or `{"text": ...}` makes ragsearch try it first, and fall back to the built-in parser if it fails. The official LiteParse CLI does not use this interface yet ([#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)).
 
 ## A folder of documents

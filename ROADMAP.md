@@ -152,8 +152,7 @@ breaking local-first.
 
 - Web server: non-blocking start and a production (WSGI) entry point
   ([#98](https://github.com/mrutunjay-kinagi/ragsearch/issues/98)).
-- OCR for scanned PDFs behind an optional extra, and DOCX text boxes,
-  headers and footers
+- OCR for scanned PDFs behind an optional extra
   ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)).
 - Integrations as distribution, without adopting framework breadth: for
   example a LangChain tool wrapper or a LlamaIndex reader.
