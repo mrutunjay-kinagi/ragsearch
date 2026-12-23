@@ -241,7 +241,7 @@ Moved here from the README. For `ModelNotFoundError` see
 
 - **`AssertionError: d == self.d`**: vector dimensions are normally inferred automatically. If this appears with a custom provider, check that your embed response contains consistent numeric vectors in `response.embeddings`.
 - **`ValueError: Embedding response must contain an 'embeddings' attribute`**: your custom embedding model does not follow the embedding contract; return an object with an `embeddings` sequence.
-- **DOCX content missing / scanned PDF gives `NoDataFoundError`**: with the built-in parser, DOCX text boxes, headers and footers are not read (paragraphs and tables are), and PDFs without a text layer yield no text because there is no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). For a scan, run OCR first, for example `ocrmypdf scan.pdf scan-ocr.pdf`, and index the result. The error says so, and a PDF in which only some pages are scans logs a warning that names those pages.
+- **Scanned PDF gives `NoDataFoundError`**: PDFs without a text layer yield no text because there is no OCR ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). For a scan, run OCR first, for example `ocrmypdf scan.pdf scan-ocr.pdf`, and index the result. The error says so, and a PDF in which only some pages are scans logs a warning that names those pages. DOCX files are read whole by the built-in parser: paragraphs, tables, text boxes, headers, footers, footnotes and endnotes. Comments, and shape text stored without a text box body (for example SmartArt), are not read.
 
 | Error | Typical cause | Resolution |
 | --- | --- | --- |
@@ -268,7 +268,7 @@ Moved here from the README. For `ModelNotFoundError` see
 3. **Benchmark artifacts** in `.benchmarks/` are produced by the benchmark runner scripts, not by search calls
 4. **ChromaDB mode:** the named collection is replaced with a fresh index of `data_path` on every `setup()` call, so it cannot be used to accumulate records across files or to query a collection built outside ragsearch; a `setup()` that fails while indexing leaves the new collection empty or partly indexed
 5. **Structured numeric aggregation:** numeric columns in CSV/JSON/Parquet are included as `column: value` pairs in the indexed text ([#78](https://github.com/mrutunjay-kinagi/ragsearch/issues/78)); `search()` and `answer()` still cannot filter, count or aggregate reliably. An agent can: `engine.as_tools(include_sql=True)` gives it a read-only SQL tool over the table ([guide](./agent-tools.md)). An `aggregate` strategy inside `answer()` itself is still planned ([ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md))
-6. **Parsing gaps (built-in parser):** DOCX text boxes, headers and footers are not read (paragraphs and tables are, since 0.3.0), and scanned PDFs (no text layer) yield no text, since there is no OCR; the error and a warning for partly scanned files say so ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83))
+6. **Parsing gaps (built-in parser):** DOCX paragraphs, tables, text boxes, headers, footers, footnotes and endnotes are read; DOCX comments and shape text stored without a text box body (for example SmartArt) are not. Scanned PDFs (no text layer) yield no text, since there is no OCR; the error and a warning for partly scanned files say so ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83))
 
 ---
 

@@ -6,6 +6,7 @@ from dataclasses import asdict
 import builtins
 import json
 from pathlib import Path
+import zipfile
 
 import pytest
 
@@ -344,6 +345,451 @@ def test_fallback_parser_docx_missing_raises_unavailable(monkeypatch, tmp_path):
 
     with pytest.raises(ParserUnavailableError, match="pip install python-docx"):
         list(FallbackParser().parse(path))
+
+
+# --- DOCX headers, footers, text boxes and notes (#83) -----------------------------------------
+# Generated with python-docx, plus raw package edits for the parts python-docx cannot write
+# (text boxes, footnotes, the odd/even settings switch), shaped the way Word writes them.
+
+_DOCX_NS = {
+    "mc": "http://schemas.openxmlformats.org/markup-compatibility/2006",
+    "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "wps": "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+    "v": "urn:schemas-microsoft-com:vml",
+}
+
+
+def _docx_text(path) -> str:
+    documents = list(FallbackParser().parse(path))
+    assert len(documents) == 1
+    assert documents[0].parser_name == "fallback/python-docx"
+    return documents[0].text
+
+
+def _rewrite_docx(path, edits=None, additions=None):
+    """Apply ``part -> str -> str`` edits and new parts to the DOCX package at ``path``."""
+    with zipfile.ZipFile(path) as package:
+        items = {name: package.read(name) for name in package.namelist()}
+    for part, edit in (edits or {}).items():
+        items[part] = edit(items[part].decode("utf-8")).encode("utf-8")
+    for part, text in (additions or {}).items():
+        items[part] = text.encode("utf-8")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as package:
+        for name, data in items.items():
+            package.writestr(name, data)
+
+
+def _with_namespaces(xml: str) -> str:
+    declarations = "".join(
+        f' xmlns:{prefix}="{uri}"' for prefix, uri in _DOCX_NS.items() if f"xmlns:{prefix}=" not in xml
+    )
+    if not declarations:
+        return xml
+    root_end = xml.index(">", xml.index("<w:document"))
+    return xml[:root_end] + declarations + xml[root_end:]
+
+
+def _insert_body_xml(path, fragment: str):
+    """Insert block XML at the end of the body, before the final section properties."""
+
+    def edit(xml: str) -> str:
+        xml = _with_namespaces(xml)
+        marker = "<w:sectPr"
+        if marker in xml:
+            head, _, tail = xml.rpartition(marker)
+            return head + fragment + marker + tail
+        assert "</w:body>" in xml
+        return xml.replace("</w:body>", fragment + "</w:body>")
+
+    _rewrite_docx(path, edits={"word/document.xml": edit})
+
+
+def _textbox_run(text: str) -> str:
+    """A text box run the way Word writes it: DrawingML choice plus a VML fallback copy."""
+    box = f"<w:txbxContent><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:txbxContent>"
+    return (
+        "<w:r><mc:AlternateContent>"
+        '<mc:Choice Requires="wps"><w:drawing><wp:inline><a:graphic>'
+        '<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+        f"<wps:wsp><wps:txbx>{box}</wps:txbx></wps:wsp>"
+        "</a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>"
+        f"<mc:Fallback><w:pict><v:shape><v:textbox>{box}</v:textbox></v:shape></w:pict></mc:Fallback>"
+        "</mc:AlternateContent></w:r>"
+    )
+
+
+def test_fallback_parser_docx_header_and_footer_only(tmp_path):
+    docx = pytest.importorskip("docx")
+    document = docx.Document()
+    section = document.sections[0]
+    section.header.paragraphs[0].text = "Header only fact"
+    section.footer.paragraphs[0].text = "Footer only fact"
+    path = tmp_path / "header-footer-only.docx"
+    document.save(str(path))
+
+    assert _docx_text(path) == "Header only fact\nFooter only fact"
+
+
+def test_fallback_parser_docx_empty_yields_no_documents(tmp_path):
+    docx = pytest.importorskip("docx")
+    path = tmp_path / "empty.docx"
+    docx.Document().save(str(path))
+
+    assert list(FallbackParser().parse(path)) == []
+
+
+def test_fallback_parser_docx_table_plus_linked_header_and_footer(tmp_path):
+    docx = pytest.importorskip("docx")
+    document = docx.Document()
+    document.add_paragraph("Section one body.")
+    table = document.add_table(rows=1, cols=2)
+    table.rows[0].cells[0].text = "Diagnosis"
+    table.rows[0].cells[1].text = "Radiculopathy"
+    document.add_section()  # second section links its header and footer to the first
+    document.add_paragraph("Section two body.")
+    section = document.sections[0]
+    section.header.paragraphs[0].text = "Clinic letterhead"
+    section.footer.paragraphs[0].text = "Clinic footer"
+    path = tmp_path / "table-header.docx"
+    document.save(str(path))
+
+    text = _docx_text(path)
+
+    assert text.count("Clinic letterhead") == 1
+    assert text.count("Clinic footer") == 1
+    assert (
+        text.index("Clinic letterhead")
+        < text.index("Section one body.")
+        < text.index("Diagnosis | Radiculopathy")
+        < text.index("Clinic footer")
+        < text.index("Section two body.")
+    )
+
+
+def test_fallback_parser_docx_distinct_and_copied_section_headers(tmp_path):
+    docx = pytest.importorskip("docx")
+    document = docx.Document()
+    document.add_paragraph("First section body.")
+    document.add_section()
+    document.add_paragraph("Second section body.")
+    document.sections[0].header.paragraphs[0].text = "Shared letterhead"
+    second = document.sections[1].header
+    second.is_linked_to_previous = False
+    second.paragraphs[0].text = "Shared letterhead"  # copied, not linked: still read once
+    path = tmp_path / "copied-header.docx"
+    document.save(str(path))
+
+    assert _docx_text(path).count("Shared letterhead") == 1
+
+    second.paragraphs[0].text = "Second letterhead"
+    document.save(str(path))
+    text = _docx_text(path)
+    assert (
+        text.index("Shared letterhead")
+        < text.index("First section body.")
+        < text.index("Second letterhead")
+        < text.index("Second section body.")
+    )
+
+
+def _first_and_even_document(path, *, even_enabled: bool):
+    docx = pytest.importorskip("docx")
+    document = docx.Document()
+    document.add_paragraph("Body text.")
+    section = document.sections[0]
+    section.different_first_page_header_footer = True
+    section.first_page_header.paragraphs[0].text = "First header"
+    section.header.paragraphs[0].text = "Default header"
+    section.even_page_header.paragraphs[0].text = "Even header"
+    section.first_page_footer.paragraphs[0].text = "First footer"
+    section.footer.paragraphs[0].text = "Default footer"
+    section.even_page_footer.paragraphs[0].text = "Even footer"
+    document.save(str(path))
+    if even_enabled:
+        def enable(xml: str) -> str:
+            opening_end = xml.index(">", xml.index("<w:settings")) + 1
+            return xml[:opening_end] + "<w:evenAndOddHeaders/>" + xml[opening_end:]
+
+        _rewrite_docx(path, edits={"word/settings.xml": enable})
+
+
+def test_fallback_parser_docx_first_default_and_even_headers(tmp_path):
+    path = tmp_path / "first-even.docx"
+    _first_and_even_document(path, even_enabled=True)
+
+    text = _docx_text(path)
+
+    assert text.splitlines() == [
+        "First header",
+        "Default header",
+        "Even header",
+        "Body text.",
+        "First footer",
+        "Default footer",
+        "Even footer",
+    ]
+
+
+def test_fallback_parser_docx_even_header_ignored_until_enabled(tmp_path):
+    path = tmp_path / "even-off.docx"
+    _first_and_even_document(path, even_enabled=False)
+
+    text = _docx_text(path)
+
+    assert "Even header" not in text
+    assert "Even footer" not in text
+    assert "First header" in text
+    assert "Default header" in text
+
+
+def test_fallback_parser_docx_stale_first_header_ignored(tmp_path):
+    docx = pytest.importorskip("docx")
+    document = docx.Document()
+    document.add_paragraph("Body text.")
+    section = document.sections[0]
+    section.different_first_page_header_footer = True
+    section.first_page_header.paragraphs[0].text = "Stale first header"
+    section.header.paragraphs[0].text = "Default header"
+    section.different_first_page_header_footer = False  # part and reference stay, Word hides it
+    path = tmp_path / "stale-first.docx"
+    document.save(str(path))
+
+    text = _docx_text(path)
+
+    assert "Stale first header" not in text
+    assert "Default header" in text
+
+
+def test_fallback_parser_docx_header_table_and_textbox(tmp_path):
+    docx = pytest.importorskip("docx")
+    from docx.shared import Inches
+
+    document = docx.Document()
+    document.add_paragraph("Body text.")
+    header = document.sections[0].header
+    header.paragraphs[0].text = "Header host"
+    table = header.add_table(rows=1, cols=2, width=Inches(4))
+    table.rows[0].cells[0].text = "Ward"
+    table.rows[0].cells[1].text = "North wing"
+    path = tmp_path / "header-table.docx"
+    document.save(str(path))
+    with zipfile.ZipFile(path) as package:
+        part = next(
+            name
+            for name in package.namelist()
+            if name.startswith("word/header") and b"Header host" in package.read(name)
+        )
+
+    def add_box(xml: str) -> str:
+        xml = _with_namespaces(xml.replace("<w:hdr", "<w:document", 1)).replace(
+            "<w:document", "<w:hdr", 1
+        )
+        marker = "<w:t>Header host</w:t></w:r></w:p>"
+        assert marker in xml
+        return xml.replace(marker, "<w:t>Header host</w:t></w:r>" + _textbox_run("Header box") + "</w:p>")
+
+    _rewrite_docx(path, edits={part: add_box})
+    text = _docx_text(path)
+
+    assert text.count("Header box") == 1
+    assert text.index("Header host") < text.index("Header box") < text.index("Ward | North wing")
+    assert text.index("Ward | North wing") < text.index("Body text.")
+
+
+def test_fallback_parser_docx_textbox_only_read_once(tmp_path):
+    docx = pytest.importorskip("docx")
+    path = tmp_path / "textbox-only.docx"
+    docx.Document().save(str(path))
+    _insert_body_xml(path, f"<w:p>{_textbox_run('Text box only fact')}</w:p>")
+
+    # The mc:Fallback copy of the same box must not double the text.
+    assert _docx_text(path) == "Text box only fact"
+
+
+def test_fallback_parser_docx_textbox_after_host_and_in_table_cell(tmp_path):
+    docx = pytest.importorskip("docx")
+    document = docx.Document()
+    document.add_paragraph("Anchor sentence.")
+    table = document.add_table(rows=1, cols=1)
+    table.rows[0].cells[0].text = "Cell host"
+    document.add_paragraph("Closing sentence.")
+    path = tmp_path / "textbox-host.docx"
+    document.save(str(path))
+
+    def edit(xml: str) -> str:
+        xml = _with_namespaces(xml)
+        anchor = "<w:t>Anchor sentence.</w:t></w:r></w:p>"
+        assert anchor in xml
+        xml = xml.replace(
+            anchor, "<w:t>Anchor sentence.</w:t></w:r>" + _textbox_run("Sidebar fact") + "</w:p>"
+        )
+        cell = "<w:t>Cell host</w:t></w:r></w:p>"
+        assert cell in xml
+        return xml.replace(
+            cell, "<w:t>Cell host</w:t></w:r>" + _textbox_run("Cell box fact") + "</w:p>"
+        )
+
+    _rewrite_docx(path, edits={"word/document.xml": edit})
+    text = _docx_text(path)
+
+    assert text.count("Sidebar fact") == 1
+    assert text.count("Cell box fact") == 1
+    assert (
+        text.index("Anchor sentence.")
+        < text.index("Sidebar fact")
+        < text.index("Cell host")
+        < text.index("Cell box fact")
+        < text.index("Closing sentence.")
+    )
+
+
+def test_fallback_parser_docx_vml_only_and_nested_textboxes(tmp_path):
+    docx = pytest.importorskip("docx")
+    path = tmp_path / "vml-nested.docx"
+    docx.Document().save(str(path))
+    vml_only = (
+        "<w:p><w:r><w:pict><v:shape><v:textbox><w:txbxContent>"
+        "<w:p><w:r><w:t>VML only fact</w:t></w:r></w:p>"
+        "</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"
+    )
+    nested_box = (
+        "<w:txbxContent><w:p><w:r><w:t>Outer box fact</w:t></w:r>"
+        + _textbox_run("Inner box fact")
+        + "</w:p></w:txbxContent>"
+    )
+    nested = (
+        "<w:p><w:r><mc:AlternateContent>"
+        '<mc:Choice Requires="wps"><w:drawing><wp:inline><a:graphic>'
+        '<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+        f"<wps:wsp><wps:txbx>{nested_box}</wps:txbx></wps:wsp>"
+        "</a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>"
+        f"<mc:Fallback><w:pict><v:shape><v:textbox>{nested_box}</v:textbox></v:shape></w:pict></mc:Fallback>"
+        "</mc:AlternateContent></w:r></w:p>"
+    )
+    _insert_body_xml(path, vml_only + nested)
+
+    text = _docx_text(path)
+
+    assert text.count("VML only fact") == 1
+    assert text.count("Outer box fact") == 1
+    assert text.count("Inner box fact") == 1
+
+
+def test_fallback_parser_docx_footnotes_and_endnotes(tmp_path):
+    docx = pytest.importorskip("docx")
+    document = docx.Document()
+    document.add_paragraph("Body with notes.")
+    path = tmp_path / "notes.docx"
+    document.save(str(path))
+
+    word_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    footnotes = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:footnotes xmlns:w="{word_ns}">'
+        '<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:t>Separator layout</w:t></w:r></w:p></w:footnote>'
+        '<w:footnote w:type="continuationSeparator" w:id="0">'
+        "<w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"
+        '<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r>'
+        "<w:r><w:t>Footnote alpha.</w:t></w:r></w:p></w:footnote>"
+        '<w:footnote w:id="2"><w:p><w:r><w:t>Footnote beta.</w:t></w:r></w:p>'
+        "<w:tbl><w:tr>"
+        "<w:tc><w:p><w:r><w:t>Note cell</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>Note value</w:t></w:r></w:p></w:tc>"
+        "</w:tr></w:tbl></w:footnote>"
+        '<w:footnote w:id="3"><w:p><w:r><w:t>Unreferenced footnote.</w:t></w:r></w:p></w:footnote>'
+        "</w:footnotes>"
+    )
+    endnotes = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:endnotes xmlns:w="{word_ns}">'
+        '<w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>'
+        '<w:endnote w:id="1"><w:p><w:r><w:t>Endnote fact.</w:t></w:r></w:p></w:endnote>'
+        "</w:endnotes>"
+    )
+
+    def add_references(xml: str) -> str:
+        marker = "<w:t>Body with notes.</w:t></w:r></w:p>"
+        assert marker in xml
+        references = (
+            '<w:r><w:footnoteReference w:id="2"/></w:r>'
+            '<w:r><w:footnoteReference w:id="1"/></w:r>'
+            '<w:r><w:endnoteReference w:id="1"/></w:r>'
+        )
+        return xml.replace(marker, "<w:t>Body with notes.</w:t></w:r>" + references + "</w:p>")
+
+    def add_content_types(xml: str) -> str:
+        overrides = (
+            '<Override PartName="/word/footnotes.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>'
+            '<Override PartName="/word/endnotes.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/>'
+        )
+        assert "</Types>" in xml
+        return xml.replace("</Types>", overrides + "</Types>")
+
+    def add_relationships(xml: str) -> str:
+        rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        relationships = (
+            f'<Relationship Id="rIdFootnotes" Type="{rel}/footnotes" Target="footnotes.xml"/>'
+            f'<Relationship Id="rIdEndnotes" Type="{rel}/endnotes" Target="endnotes.xml"/>'
+        )
+        assert "</Relationships>" in xml
+        return xml.replace("</Relationships>", relationships + "</Relationships>")
+
+    _rewrite_docx(
+        path,
+        edits={
+            "word/document.xml": add_references,
+            "[Content_Types].xml": add_content_types,
+            "word/_rels/document.xml.rels": add_relationships,
+        },
+        additions={"word/footnotes.xml": footnotes, "word/endnotes.xml": endnotes},
+    )
+    text = _docx_text(path)
+
+    assert "Separator layout" not in text
+    assert (
+        text.index("Body with notes.")
+        < text.index("Footnote beta.")  # reference order, not id order
+        < text.index("Note cell | Note value")
+        < text.index("Footnote alpha.")
+        < text.index("Unreferenced footnote.")
+        < text.index("Endnote fact.")
+    )
+
+
+def test_fallback_parser_docx_broken_header_and_notes_parts_keep_body(tmp_path):
+    docx = pytest.importorskip("docx")
+    document = docx.Document()
+    document.add_paragraph("Body survives.")
+    document.sections[0].header.paragraphs[0].text = "Unreachable header"
+    path = tmp_path / "broken-parts.docx"
+    document.save(str(path))
+
+    def drop_header_relationship(xml: str) -> str:
+        # The header relationship element starts before its Target attribute.
+        start = xml.rindex("<Relationship", 0, xml.index('Target="header'))
+        end = xml.index("/>", start) + 2
+        return xml[:start] + xml[end:]
+
+    def add_content_type(xml: str) -> str:
+        override = (
+            '<Override PartName="/word/footnotes.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>'
+        )
+        return xml.replace("</Types>", override + "</Types>")
+
+    _rewrite_docx(
+        path,
+        edits={
+            "word/_rels/document.xml.rels": drop_header_relationship,
+            "[Content_Types].xml": add_content_type,
+        },
+        additions={"word/footnotes.xml": "not xml at all"},
+    )
+
+    assert _docx_text(path) == "Body survives."
 
 
 def test_fallback_parser_html_missing_bs4_raises_unavailable(monkeypatch, tmp_path):
