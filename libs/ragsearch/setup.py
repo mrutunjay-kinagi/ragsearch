@@ -90,7 +90,8 @@ CohereClient = None
 # File types loaded directly via pandas (no parser dispatch needed)
 STRUCTURED_EXTENSIONS = {".csv", ".json", ".parquet", ".pq"}
 # Document types a folder or a list of paths may hold (ADR-0016): what the
-# built-in parser reads, plus the extra types a configured LiteParse CLI reads.
+# built-in parser reads, plus the extra types LiteParse reads when a lit
+# executable is available (without one they are skipped with that reason).
 DOCUMENT_EXTENSIONS = frozenset(FallbackParser.SUPPORTED_SUFFIXES | LiteParseAdapter.SUPPORTED_SUFFIXES)
 SUPPORTED_EMBEDDING_PROVIDERS = {"cohere", "openai", "ollama", "sentence_transformers"}
 SUPPORTED_LLM_PROVIDERS = {"cohere", "openai", "ollama"}
@@ -200,9 +201,9 @@ def _no_data_message(data_path: Path) -> str:
     message = f"No data found in parsed input file: {data_path}"
     if Path(data_path).suffix.lower() == ".pdf":
         message += (
-            ". The PDF has no extractable text. If it is a scan or photos of pages, it has no text layer, and "
-            "ragsearch does no OCR: run OCR on it first (for example `ocrmypdf scan.pdf scan-ocr.pdf`) and "
-            "index the result."
+            ". The PDF has no extractable text. If it is a scan or photos of pages, it has no text layer. "
+            "Install LiteParse (`npm i -g @llamaindex/liteparse@2.15.0`) so ragsearch can OCR it, "
+            "or run OCR on it first (for example `ocrmypdf scan.pdf scan-ocr.pdf`) and index the result."
         )
     return message
 
@@ -606,7 +607,10 @@ def _index_cache_plan(data_path, collection, include_patterns, exclude_patterns,
             ),
         },
         # Which parser would read the documents; tables do not use one.
-        "liteparse_cli": "" if is_structured else os.environ.get(LiteParseAdapter.ENV_CLI_PATH, ""),
+        # The resolved lit executable (env override or PATH), so installing or
+        # removing LiteParse invalidates a cached index instead of serving
+        # text parsed the other way.
+        "liteparse_cli": "" if is_structured else (LiteParseAdapter.resolve_cli() or ""),
     }
     if collection is not None:
         config["on_error"] = on_error
