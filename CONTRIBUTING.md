@@ -78,6 +78,23 @@ the docs dependency group. Deployment to GitHub Pages is described in
   heavy, so prefer an optional extra.
 - Breaking changes need a migration note in the pull request and the changelog.
 
+## The embedding identity is a cache compatibility contract
+
+Cached embeddings are reused only while the identity recorded in the user's
+manifest matches the current engine's. That identity is built by
+`describe_embedding_model()` from the adapter class name and its
+`model_name`/`model` attribute, for example `CohereEmbeddingAdapter:embed-v4.0`
+(#95, #97; ADR-0006 amendment 2). Renaming an adapter class, renaming its
+model attribute, changing the identity format or changing a provider's
+default model therefore invalidates every user's cache and makes them
+re-embed once, at embedding API cost. Never ship such a change as a quiet
+refactor: it needs a CHANGELOG entry under "Changed" saying a one-time
+re-embed will happen. The built-in identities are pinned in
+`libs/tests/test_embedding_cache_identity.py`; if a pin fails, that is the
+signal to write the changelog entry, not to update the pin silently. The
+same applies to the persistent index cache fingerprint shape (ADR-0017):
+adding a key unconditionally makes every existing entry miss once.
+
 ## Code style
 
 There is no formatter or linter gate in CI yet (pylint is a dev dependency but

@@ -18,7 +18,13 @@ from .errors import (
     NoDataFoundError,
     embeddings_not_configured_message,
 )
-from .embedding_models import EmbeddingModel, describe_embedding_model, embed_queries, extract_embeddings
+from .embedding_models import (
+    EmbeddingModel,
+    embed_queries,
+    extract_embeddings,
+    resolve_embedding_identity,
+    validate_embedding_cache_id,
+)
 from .llm_clients import LLMClient
 from .chunking import ChunkingStrategy, RowChunkingStrategy, describe_chunking_strategy
 from .reranking import NoOpReranker, Reranker
@@ -141,7 +147,8 @@ class RagSearchEngine:
                  whole_document_context: bool = True,
                  prebuilt_index_data: Optional[pd.DataFrame] = None,
                  prebuilt_lexical_index: Optional[BM25Index] = None,
-                 prebuilt_embeddings: Any = None):
+                 prebuilt_embeddings: Any = None,
+                 embedding_cache_id: Optional[str] = None):
         """
         Initializes the RAG Search Engine with data, an LLM client, and a vector database.
 
@@ -177,6 +184,16 @@ class RagSearchEngine:
                 as given, so nothing is parsed, chunked, tokenized or embedded again. The
                 caller is responsible for them matching ``data``, the chunking strategy and
                 the embedding model; setup() checks that through the cache fingerprint.
+            embedding_cache_id (str): Explicit identity for the embedding cache, overriding
+                the one derived from the model (its class name plus a string ``model_name``
+                or ``model`` attribute). Pass it for a custom embedding model with neither
+                attribute, whose derived identity is its class name alone: two models behind
+                one class would otherwise share cached vectors whenever their dimensions
+                match. Cached embeddings are reused only while the identity is unchanged, so
+                keep it stable for one vector space and change it whenever the model, its
+                weights or the text preprocessing change. None (default) derives the identity
+                as before, so existing caches keep matching. It cannot be combined with an
+                embedding-free engine (``embedding_model=None``).
         """
         logging.info("Initializing RAG Search Engine...")
         self.data = data
@@ -230,7 +247,16 @@ class RagSearchEngine:
         self.index_cache_diagnostics: Optional[Dict[str, Any]] = None
         self.index_data = data
         self.observability_events: List[Dict[str, Any]] = []
-        self.embedding_model_id = "none" if self.embedding_free else describe_embedding_model(embedding_model)
+        # The identity the embedding manifest is validated against (#96, #97). An explicit
+        # embedding_cache_id replaces the derived identity verbatim; without one nothing
+        # changes, so caches written before this option existed keep matching.
+        self.embedding_cache_id = validate_embedding_cache_id(embedding_cache_id)
+        if self.embedding_free and self.embedding_cache_id is not None:
+            raise ValueError(
+                "embedding_cache_id names an embedding model, so it cannot be used with an "
+                "embedding-free engine (embedding_model=None). Drop it, or pass an embedding model."
+            )
+        self.embedding_model_id = resolve_embedding_identity(embedding_model, self.embedding_cache_id)
         self.indexing_diagnostics = {
             "manifest_version": EMBEDDING_MANIFEST_VERSION,
             "manifest_path": "",

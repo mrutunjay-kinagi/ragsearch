@@ -89,7 +89,8 @@ _SETUP_OPTION_NAMES = {
     "llm_api_key", "use_chromadb", "chromadb_sqlite_path", "chromadb_collection_name",
     "embeddings_dir", "chunking_strategy", "reranker", "candidate_k",
     "observability_max_events", "embedding_provider", "embedding_model_name",
-    "embedding_api_key", "embedding_base_url", "llm_provider", "llm_model_name",
+    "embedding_api_key", "embedding_base_url", "embedding_cache_id",
+    "llm_provider", "llm_model_name",
     "llm_base_url", "max_context_tokens", "search_mode", "whole_document_context",
     "max_embedding_tokens",
 }
@@ -549,6 +550,7 @@ def reindex_folder(folder, previous_manifest=None, *, previous_engine=None, reco
         embedding_api_key=setup_options.get("embedding_api_key"),
         embedding_base_url=setup_options.get("embedding_base_url"),
         use_chromadb=setup_options.get("use_chromadb", False),
+        embedding_cache_id=setup_options.get("embedding_cache_id"),
     )
 
     if setup_options.get("use_chromadb"):

@@ -46,7 +46,10 @@ same option.
   (hidden files excluded, so a `.git` directory churning file names does not
   invalidate), and the indexing configuration: kind, structured or not,
   chunking identity, embedding provider, model name and base URL,
-  include/exclude, on_error, the LiteParse CLI environment, and the ragsearch
+  `embedding_cache_id` when one is set (#96; the key is absent otherwise, so
+  entries saved before the option existed keep their exact fingerprint and
+  still hit), include/exclude, on_error, the LiteParse CLI environment, and
+  the ragsearch
   version. Serving options (search mode, reranker, candidate pool, the LLM,
   whole-document context) are excluded, so changing them still hits.
 - Any fingerprint difference is a miss with a named reason in
@@ -120,7 +123,8 @@ Trade-offs and limits:
   attributes, the same identity the embedding manifest uses; changing the
   strategy's code without changing its settings is not detected. The same
   applies to a provider serving a different model behind an unchanged name
-  and base URL.
+  and base URL; `embedding_cache_id` (#96) is the explicit identity for that
+  case, and changing it rebuilds instead of serving the old vectors.
 - One slot per source set means alternating two configurations over the same
   folder rebuilds each time. That was chosen over accumulating an entry per
   configuration with no eviction policy.

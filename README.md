@@ -207,8 +207,11 @@ embedding: `setup("./contracts/", cache_dir=".ragsearch-cache", ...)`, or
 starts from the saved index. Any source or indexing-configuration change
 rebuilds, with the reason in `engine.ingestion_diagnostics["index_cache"]`.
 It is opt-in; without it nothing is written beyond the embedding cache an
-embedded engine already keeps. See
-[ADR-0017](./docs/adr/ADR-0017-persistent-index-cache.md).
+embedded engine already keeps. Cached embeddings are reused only while the
+embedding model's identity is unchanged; a custom model should expose a
+`model_name`, or pass `embedding_cache_id=` to name its vector space
+explicitly; see [changing the embedding model](./docs/advanced-usage.md#changing-the-embedding-model)
+and [ADR-0017](./docs/adr/ADR-0017-persistent-index-cache.md).
 
 The agent tools get the same view: `describe_index` lists the files, and
 `search` and `grep` take an optional `source` (a file path or a glob) to
