@@ -382,22 +382,51 @@ print(report["pass"], report["task_success_rate"], report["mean_turns"], report[
 
 ## Web interface and HTTP API
 
-The web interface needs the optional `web` extra: `pip install 'ragsearch[web]'`. Without it, `run()` raises `MissingOptionalDependencyError` naming that command, and nothing else in ragsearch needs Flask. `run()` starts a Flask server on `127.0.0.1:8080` (this machine only) in a background thread and returns immediately. Pass `host` and `port` to change them, e.g. `rag_engine.run(port=9000)`. In a script, keep the main thread alive, or requests fail once the script ends:
+The web interface needs the optional `web` extra: `pip install 'ragsearch[web]'`. Without it, `run()`, `serve()` and `create_app()` raise `MissingOptionalDependencyError` naming that command, and nothing else in ragsearch needs Flask. There are three entry points, for three situations:
+
+- **`rag_engine.serve()`** for scripts. It blocks until you press Ctrl+C, so it can be the last line of a script.
+- **`rag_engine.run()`** for notebooks and interactive sessions. It starts the server in a background thread and returns immediately, so the cell finishes and the server keeps answering.
+- **`rag_engine.create_app()`** for production. It returns the Flask app itself, without opening a socket, so a WSGI server can serve it (below).
+
+All three serve the same routes. `serve()` and `run()` bind `127.0.0.1:8080` by default (this machine only) and take `host` and `port`, e.g. `rag_engine.serve(port=9000)`; `create_app()` binds nothing, so the WSGI server's bind address decides who can reach it.
+
+In a script, use `serve()`:
 
 ```python
-import threading
-
-rag_engine.run()
-threading.Event().wait()  # serve until you press Ctrl+C
+rag_engine.serve()  # blocks; press Ctrl+C to stop
 ```
 
-Then open http://localhost:8080/, enter a query, and click **Submit**.
+Then open http://localhost:8080/, enter a query, and click **Submit**. Do not end a script with `run()` instead: `run()` returns immediately, the interpreter starts shutting down while the server thread still accepts connections, and `/query` and `/answer` then fail with HTTP 500 (`RuntimeError: cannot schedule new futures after shutdown`, from provider SDK thread pools). That is the bug `serve()` exists to fix; in a notebook, where the kernel stays alive, `run()` is the right call.
 
 HTTP API:
 - `POST /query` returns search results. It returns metadata only by default; set `include_details=true` in the request JSON to also get `citation` and `similarity`.
 - `POST /answer` returns the same payload as `rag_engine.answer(...)`.
+- `GET /data-info` returns the indexed file name, record count and columns.
 
-> **Security:** the server has **no authentication**. Binding it to another interface, e.g. `rag_engine.run(host="0.0.0.0")`, lets anyone who can reach the port call `/answer` (spending your LLM and embedding API credits) and read your indexed data through `/query`, `/answer` and `/data-info`. `run()` logs a warning when you do this. Keep the default `127.0.0.1` unless you need network access, and then put an authenticating reverse proxy in front. `run()` uses Flask's development server, which Flask says not to use in production ([Flask docs](https://flask.palletsprojects.com/en/stable/deploying/)); production serving is planned in [#98](https://github.com/mrutunjay-kinagi/ragsearch/issues/98).
+### Production: serve `create_app()` with a WSGI server
+
+`run()` and `serve()` use Flask's development server, which Flask says not to use in production ([Flask docs](https://flask.palletsprojects.com/en/stable/deploying/)): it is not designed to be particularly secure, stable, or efficient. For production, expose the app from a small module and let a WSGI server run it:
+
+```python
+# wsgi.py
+import os
+from pathlib import Path
+
+from ragsearch import setup
+
+app = setup(Path("data.csv"), os.environ["COHERE_API_KEY"]).create_app()
+```
+
+```bash
+pip install 'ragsearch[web,cohere]' gunicorn
+gunicorn wsgi:app  # Linux and macOS; add --bind 127.0.0.1:8080 to choose the address
+```
+
+On any platform, Waitress works instead: `pip install waitress`, then `waitress-serve wsgi:app`. Neither server is a ragsearch dependency; install the one you use.
+
+Two things to know before deploying this way. First, each WSGI worker process imports `wsgi.py`, so each worker builds its own engine and index: keep the worker count small (the default of one is a sane start), and expect startup to take as long as `setup()` takes. Second, the security warning below applies unchanged: the app has no authentication, whichever server runs it.
+
+> **Security:** the server has **no authentication**. Binding it to another interface, e.g. `rag_engine.serve(host="0.0.0.0")` or `gunicorn --bind 0.0.0.0:8080 wsgi:app`, lets anyone who can reach the port call `/answer` (spending your LLM and embedding API credits) and read your indexed data through `/query`, `/answer` and `/data-info`. `run()` and `serve()` log a warning when you do this; a WSGI server's bind address is yours to choose, so no warning is logged there. Keep the default `127.0.0.1` unless you need network access, and then put an authenticating reverse proxy in front.
 
 ## Providers, backends and retrieval-only engines
 

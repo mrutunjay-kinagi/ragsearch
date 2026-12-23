@@ -123,6 +123,16 @@ def test_run_without_the_web_extra_raises_a_clear_error(without_flask, claims):
         claims.run(port=0)
 
 
+def test_create_app_and_serve_without_the_web_extra_raise_a_clear_error(without_flask, claims):
+    with pytest.raises(MissingOptionalDependencyError, match=re.escape(WEB_HINT)):
+        claims.create_app()
+    with pytest.raises(MissingOptionalDependencyError, match=re.escape(WEB_HINT)):
+        claims.serve()
+    # Argument validation still comes first: a bad port is a ValueError either way.
+    with pytest.raises(ValueError, match="port must be"):
+        claims.serve(port=0)
+
+
 def test_import_flask_without_the_extra_raises_a_clear_error(without_flask):
     with pytest.raises(MissingOptionalDependencyError, match=re.escape(WEB_HINT)):
         import_flask()

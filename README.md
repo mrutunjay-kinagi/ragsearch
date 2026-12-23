@@ -39,7 +39,7 @@ extra at all. Optional extras:
 | Extra | Install | Adds |
 |---|---|---|
 | Cohere provider | `pip install 'ragsearch[cohere]'` | The Cohere SDK. Needed for the default providers: a plain `setup(path, key)` call uses Cohere for embeddings and chat, and without this extra it raises an error naming this command |
-| Web interface | `pip install 'ragsearch[web]'` | Flask, for `engine.run()`: the browser search interface and HTTP API |
+| Web interface | `pip install 'ragsearch[web]'` | Flask, for `engine.serve()` (scripts), `engine.run()` (notebooks) and `engine.create_app()` (WSGI servers): the browser search interface and HTTP API |
 | MCP server | `pip install 'ragsearch[mcp]'` | The `ragsearch-mcp` command. With the default Cohere embeddings, install `pip install 'ragsearch[mcp,cohere]'` |
 | SQL tool | `pip install 'ragsearch[sql]'` | Read-only SQL over tables (DuckDB) |
 | ChromaDB | `pip install 'ragsearch[chromadb]'` | Persistent on-disk index instead of in-memory FAISS. `setup()` replaces the named collection with a fresh index of your file on every call. Kept out of the base install partly because current chromadb releases carry unpatched upstream server advisories; ragsearch uses only the embedded client. |

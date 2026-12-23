@@ -35,6 +35,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   re-embeds once, unless it is set to the identity the cache already
   records, which keeps that cache.
 
+- **A blocking web server for scripts, and a WSGI-ready Flask app** (#98).
+  `engine.serve(host="127.0.0.1", port=8080)` serves the browser interface and
+  HTTP API and blocks until Ctrl+C, so it can be the last line of a script.
+  `engine.create_app()` returns the Flask app itself (routes `/`,
+  `GET /data-info`, `POST /query`, `POST /answer`) without opening a socket or
+  starting a thread, for production WSGI servers such as gunicorn or waitress;
+  the advanced usage guide shows a `wsgi.py` example and the production and
+  no-authentication warnings. `engine.run()` is unchanged (non-blocking, for
+  notebooks) and now builds its app through `create_app()`, as does `serve()`.
+  All three need the optional `ragsearch[web]` extra, keep the 127.0.0.1
+  default where they bind, and keep the no-authentication warning when binding
+  beyond localhost.
+
 - **A retrieval evaluation report in one command.** `python -m ragsearch.evaluation report data.csv --cases cases.json` indexes the file, runs the cases in every search mode the engine has and writes `ragsearch-eval-report.html`: hit rates and MRR per mode with a chart, the questions that went wrong with what came back instead, and the misses that came back without the weak-result flag. The page is one self-contained file with no scripts and no network requests. It makes no LLM request. The data path can be a folder of documents, and `--embedding-provider none` runs it keyword only with no key, on a folder or a CSV; `--include` and `--exclude` filter a folder as in `setup()`. On a folder index the report names the source files and the file each top result came from. `ragsearch.eval_report` has `build_retrieval_report`, `render_retrieval_report` and `write_retrieval_report` for use from Python. This revives the report first proposed in #177, adapted to embedding-free setup, the folder index and the hybrid fusion rewrite.
 - **Copy-paste MCP client configurations.** The MCP guide now gives verified
   no-key and Cohere configurations for Claude Desktop, Claude Code, Cursor
@@ -180,6 +193,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   The docs also note the FAISS OpenMP thread setting for CPU-quota
   containers, where the default thread count oversubscribes and semantic
   search gets much slower; ragsearch does not set it, as it is process-wide.
+
+### Fixed
+
+- **Scripts ending in `engine.run()` no longer have to fail with HTTP 500**
+  (#98). `run()` returns immediately, so a script that ended right after it
+  left the server thread accepting connections while the interpreter shut
+  down, and `/query` and `/answer` failed with
+  `RuntimeError: cannot schedule new futures after shutdown` from provider SDK
+  thread pools. Scripts should end with the new blocking `engine.serve()`
+  instead; the `threading.Event().wait()` workaround is no longer needed.
+  `run()` itself keeps its non-blocking behaviour for notebooks.
 
 ## [0.4.0] - 2026-12-22
 
