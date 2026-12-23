@@ -1250,24 +1250,13 @@ class RagSearchEngine:
 
         return RagSearchToolkit(self, **options)
 
-    def run(self, host: str = "127.0.0.1", port: int = 8080):
-        """
-        Launches the browser search interface and HTTP API (/query, /answer) in a background thread.
-
-        Args:
-            host: Interface to listen on. Defaults to 127.0.0.1 (this machine only). The server has
-                no authentication: binding another interface (e.g. "0.0.0.0") lets anyone who can
-                reach the port spend your LLM/embedding API credits and read the indexed data.
-            port: TCP port (default 8080).
-
-        This uses Flask's development server, which is meant for local use, not production.
-        Flask is an optional extra: pip install 'ragsearch[web]'. Without it, run() raises
-        MissingOptionalDependencyError naming that command; nothing else in ragsearch needs it.
-        """
+    @staticmethod
+    def _validate_web_port(port):
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise ValueError(f"port must be an integer between 1 and 65535, got {port!r}")
-        # Imported here, not at module level, so importing ragsearch never needs Flask.
-        Flask, jsonify, render_template, request = import_flask()
+
+    @staticmethod
+    def _warn_if_serving_beyond_localhost(host, port):
         if not _is_loopback_host(host):
             logging.warning(
                 "Serving on %s:%s with no authentication: anyone who can reach this port can spend "
@@ -1276,7 +1265,25 @@ class RagSearchEngine:
                 host,
                 port,
             )
-        logging.info("Launching browser-based search interface on http://%s:%s/ ...", host, port)
+
+    def create_app(self):
+        """
+        Build the Flask app for the browser search interface and HTTP API, without serving it.
+
+        Returns a ``flask.Flask`` app with routes ``/``, ``GET /data-info``, ``POST /query`` and
+        ``POST /answer``, bound to this engine. No socket is opened and no thread is started, so
+        the app can be handed to a production WSGI server (for example gunicorn or waitress),
+        mounted in a larger Flask application, or exercised with Flask's test client. Each call
+        builds a new app; ``run()`` and ``serve()`` are thin wrappers around this method.
+
+        The app has no authentication: anyone who can reach it can spend your LLM/embedding API
+        credits and read the indexed data. Whoever serves it chooses the bind address, so keep it
+        on 127.0.0.1 or put an authenticating proxy in front. Flask is an optional extra:
+        pip install 'ragsearch[web]'. Without it, create_app() raises
+        MissingOptionalDependencyError naming that command; nothing else in ragsearch needs it.
+        """
+        # Imported here, not at module level, so importing ragsearch never needs Flask.
+        Flask, jsonify, render_template, request = import_flask()
 
         app = Flask(__name__, template_folder="templates")
 
@@ -1325,6 +1332,58 @@ class RagSearchEngine:
                 return jsonify(self.answer(query, top_k=top_k))
             except LLMNotConfiguredError as error:
                 return jsonify({"error": error.message}), 501
+
+        return app
+
+    def serve(self, host: str = "127.0.0.1", port: int = 8080):
+        """
+        Serves the browser search interface and HTTP API (/query, /answer), blocking until stopped.
+
+        This is the entry point for scripts: unlike ``run()``, it does not return while the server
+        is up, so a script whose last line is ``serve()`` keeps the interpreter alive and requests
+        keep working (with ``run()`` as the last line, interpreter shutdown can make /query and
+        /answer fail with HTTP 500). Press Ctrl+C to stop.
+
+        Args:
+            host: Interface to listen on. Defaults to 127.0.0.1 (this machine only). The server has
+                no authentication: binding another interface (e.g. "0.0.0.0") lets anyone who can
+                reach the port spend your LLM/embedding API credits and read the indexed data.
+            port: TCP port (default 8080).
+
+        This uses Flask's development server, which is meant for local use, not production. For
+        production, serve ``create_app()`` with a WSGI server such as gunicorn or waitress.
+        Flask is an optional extra: pip install 'ragsearch[web]'. Without it, serve() raises
+        MissingOptionalDependencyError naming that command; nothing else in ragsearch needs it.
+        """
+        self._validate_web_port(port)
+        app = self.create_app()
+        self._warn_if_serving_beyond_localhost(host, port)
+        logging.info("Launching browser-based search interface on http://%s:%s/ ...", host, port)
+        app.run(host=host, port=port, use_reloader=False)
+
+    def run(self, host: str = "127.0.0.1", port: int = 8080):
+        """
+        Launches the browser search interface and HTTP API (/query, /answer) in a background thread.
+
+        Args:
+            host: Interface to listen on. Defaults to 127.0.0.1 (this machine only). The server has
+                no authentication: binding another interface (e.g. "0.0.0.0") lets anyone who can
+                reach the port spend your LLM/embedding API credits and read the indexed data.
+            port: TCP port (default 8080).
+
+        This returns immediately, which suits notebooks and interactive sessions. In a script, use
+        ``serve()`` instead: if the script ends right after ``run()``, interpreter shutdown can
+        make /query and /answer fail with HTTP 500 while the server thread still accepts
+        connections. This uses Flask's development server, which is meant for local use, not
+        production; for production, serve ``create_app()`` with a WSGI server such as gunicorn or
+        waitress. Flask is an optional extra: pip install 'ragsearch[web]'. Without it, run()
+        raises MissingOptionalDependencyError naming that command; nothing else in ragsearch
+        needs it.
+        """
+        self._validate_web_port(port)
+        app = self.create_app()
+        self._warn_if_serving_beyond_localhost(host, port)
+        logging.info("Launching browser-based search interface on http://%s:%s/ ...", host, port)
 
         # Run the Flask app on a separate thread
         threading.Thread(target=app.run, kwargs={"host": host, "port": port, "use_reloader": False}).start()

@@ -81,7 +81,7 @@ cd ~/ragsearch-rc-src && python .github/ci/run_readme_examples.py
 
 - [ ] Quickstart answers with a citation.
 - [ ] `run_readme_examples.py`: `0 failed`.
-- [ ] Web server by hand: `rag_engine.run()` then `threading.Event().wait()` in a script; `curl -X POST
+- [ ] Web server by hand: `rag_engine.serve()` as the last line of a script; `curl -X POST
       127.0.0.1:8080/answer -H 'Content-Type: application/json' -d '{"query": "Why was the windshield claim denied?"}'`.
 - [ ] The claim documents in the local `dataset/` answer with default `setup()` / `answer()`.
 

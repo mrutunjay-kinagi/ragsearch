@@ -156,7 +156,7 @@ longer part of the base install. Install it with
 `pip install 'ragsearch[cohere]'`, or pass another provider
 (`embedding_provider` / `llm_provider`: `openai`, `ollama`, or
 `sentence_transformers` for embeddings). The same shape of error for
-`engine.run()` means the web extra is missing: `pip install 'ragsearch[web]'`.
+`engine.run()` / `engine.serve()` / `engine.create_app()` means the web extra is missing: `pip install 'ragsearch[web]'`.
 
 ### `MissingOptionalDependencyError: ChromaDB mode needs the optional 'chromadb' extra`
 

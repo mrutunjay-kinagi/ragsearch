@@ -1,7 +1,7 @@
 """
 Lazy imports for the optional extras that used to be base dependencies.
 
-Flask (the web interface, ``engine.run()``) and Cohere (one provider among
+Flask (the web interface, ``engine.run()`` / ``engine.serve()`` / ``engine.create_app()``) and Cohere (one provider among
 several) are extras now, ``ragsearch[web]`` and ``ragsearch[cohere]``, so the
 base install stays as small as the default FAISS path allows. Nothing here is
 imported at package import time: each helper imports its package only when the
@@ -40,12 +40,12 @@ def import_cohere_client():
 
 
 def import_flask():
-    """Import Flask and the helpers ``engine.run()`` uses, with a clear error if missing."""
+    """Import Flask and the helpers ``engine.create_app()`` uses, with a clear error if missing."""
     try:
         from flask import Flask, jsonify, render_template, request
     except ImportError as exc:
         raise MissingOptionalDependencyError(
-            "The web interface (engine.run()) needs the optional 'web' extra, which is not "
+            "The web interface (engine.run()/serve()/create_app()) needs the optional 'web' extra, which is not "
             "installed. Install it with: pip install 'ragsearch[web]'",
             cause=exc,
         ) from exc
