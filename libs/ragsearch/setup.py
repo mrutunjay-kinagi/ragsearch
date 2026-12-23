@@ -60,7 +60,11 @@ from .errors import (
     embeddings_not_configured_message,
     provider_error_message,
 )
-from .embedding_models import create_embedding_model, infer_embedding_dimension
+from .embedding_models import (
+    create_embedding_model,
+    infer_embedding_dimension,
+    validate_embedding_cache_id,
+)
 from .llm_clients import create_llm_client
 from .parsers import FallbackParser, LiteParseAdapter, get_parser
 from .chunking import ChunkingStrategy, default_unstructured_chunking_strategy, describe_chunking_strategy
@@ -543,7 +547,7 @@ def _ragsearch_version() -> str:
 
 def _index_cache_plan(data_path, collection, include_patterns, exclude_patterns, on_error,
                       chunking_strategy, embedding_free, embedding_provider,
-                      embedding_model_name, embedding_base_url):
+                      embedding_model_name, embedding_base_url, embedding_cache_id=None):
     """The cache identity, fingerprint inputs and configuration for one setup() call.
 
     Computed before parsing, from the source paths and the options that decide
@@ -591,6 +595,15 @@ def _index_cache_plan(data_path, collection, include_patterns, exclude_patterns,
             "provider": _normalize_provider_name(embedding_provider),
             "model_name": embedding_model_name,
             "base_url": embedding_base_url,
+            # Only when set (#96): an entry saved before this option existed has no
+            # cache_id key, and adding one unconditionally would make every existing
+            # persistent index miss once on upgrade. When set, a different identity
+            # is a configuration change, so two custom models never share an entry.
+            **(
+                {"cache_id": validate_embedding_cache_id(embedding_cache_id)}
+                if embedding_cache_id is not None
+                else {}
+            ),
         },
         # Which parser would read the documents; tables do not use one.
         "liteparse_cli": "" if is_structured else os.environ.get(LiteParseAdapter.ENV_CLI_PATH, ""),
@@ -610,7 +623,7 @@ def _index_cache_plan(data_path, collection, include_patterns, exclude_patterns,
 
 def _validate_setup_options(*, search_mode, on_error, max_embedding_tokens, embedding_provider,
                             embedding_model_name, embedding_api_key, embedding_base_url,
-                            use_chromadb) -> bool:
+                            use_chromadb, embedding_cache_id=None) -> bool:
     """Validate setup() options that must fail before parsing or provider calls.
 
     Returns True for an embedding-free engine (embedding_provider=None or
@@ -639,6 +652,9 @@ def _validate_setup_options(*, search_mode, on_error, max_embedding_tokens, embe
             "embedding_provider must be a provider name ('cohere', 'openai', 'ollama', "
             f"'sentence_transformers') or None for embedding-free setup, got {type(embedding_provider).__name__}."
         )
+    # Validated here so a bad identity fails before parsing or provider calls,
+    # on the setup() and folder re-index paths alike (#96).
+    validate_embedding_cache_id(embedding_cache_id)
     embedding_free = embedding_provider is None or _normalize_provider_name(embedding_provider) == "none"
     if embedding_free:
         if search_mode is not None and validate_search_mode(search_mode) != "keyword":
@@ -649,6 +665,7 @@ def _validate_setup_options(*, search_mode, on_error, max_embedding_tokens, embe
                 ("embedding_model_name", embedding_model_name),
                 ("embedding_api_key", embedding_api_key),
                 ("embedding_base_url", embedding_base_url),
+                ("embedding_cache_id", embedding_cache_id),
             )
             if value
         ]
@@ -687,7 +704,8 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
           exclude: Optional[Union[str, Sequence[str]]] = None,
           on_error: str = "skip",
           max_embedding_tokens: Optional[int] = None,
-          cache_dir: Optional[Union[str, os.PathLike]] = None):
+          cache_dir: Optional[Union[str, os.PathLike]] = None,
+          embedding_cache_id: Optional[str] = None):
     """
     Initializes the RAG search engine from structured or unstructured data.
 
@@ -786,6 +804,19 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
             embeddings_dir, that manifest also lives in cache_dir. cache_dir cannot be
             combined with use_chromadb: a ChromaDB collection is already persistent, and
             setup() replaces it on every call, so the two would disagree about what is stored.
+        embedding_cache_id (str): Explicit identity for the embedding cache, overriding the
+            one derived from the embedding model (its adapter class name plus model name,
+            for example "CohereEmbeddingAdapter:embed-v4.0"). Cached embeddings, and a
+            persistent index saved with cache_dir, are reused only while the identity is
+            unchanged. Pass it when the derived identity cannot tell two vector spaces
+            apart: a custom embedding model with no string model_name or model attribute
+            (identified by class name alone, so a same-dimension model switch would reuse
+            stale vectors), or one model name served by two endpoints with different
+            weights. Keep it stable for one vector space and change it whenever the model,
+            its weights or the text preprocessing change; changing it re-embeds once and
+            rebuilds the persistent index. None (default) derives the identity as before,
+            so existing caches keep matching. Cannot be combined with
+            embedding_provider=None.
     Returns:
         RagSearchEngine: The initialized RAG search engine.
     Raises:
@@ -798,7 +829,8 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
             is missing for a provider that needs it, if the embedding provider needs a key and
             embedding_api_key is missing (providers differ, or there is no LLM), or if embedding-free
             setup is combined with options that need embeddings (use_chromadb, embedding_model_name,
-            embedding_api_key, embedding_base_url).
+            embedding_api_key, embedding_base_url, embedding_cache_id), or embedding_cache_id
+            is not a non-empty string.
         EmbeddingsNotConfiguredError: If search_mode is "semantic" or "hybrid" with
             embedding_provider=None.
         MissingOptionalDependencyError: If a selected provider or backend needs an optional
@@ -821,6 +853,7 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         embedding_api_key=embedding_api_key,
         embedding_base_url=embedding_base_url,
         use_chromadb=use_chromadb,
+        embedding_cache_id=embedding_cache_id,
     )
     if cache_dir is not None and (
         not isinstance(cache_dir, (str, os.PathLike)) or not str(cache_dir).strip()
@@ -881,7 +914,7 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         cache_plan = _index_cache_plan(
             data_path, collection, include_patterns, exclude_patterns, on_error,
             chunking_strategy, embedding_free, embedding_provider,
-            embedding_model_name, embedding_base_url,
+            embedding_model_name, embedding_base_url, embedding_cache_id,
         )
         index_cache_diagnostics = {
             "enabled": True,
@@ -1000,6 +1033,7 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         whole_document_context=whole_document_context,
         on_error=on_error,
         max_embedding_tokens=max_embedding_tokens,
+        embedding_cache_id=embedding_cache_id,
         cached_entry=cached_entry,
         cache_path=cache_path,
         cache_plan=cache_plan,
@@ -1017,6 +1051,7 @@ def _finish_setup(data, *, is_structured, file_name, ingestion_diagnostics, setu
                   llm_model_name=None, llm_base_url=None,
                   max_context_tokens=DEFAULT_MAX_CONTEXT_TOKENS, search_mode=None,
                   whole_document_context=True, on_error="skip", max_embedding_tokens=None,
+                  embedding_cache_id=None,
                   cached_entry=None, cache_path=None, cache_plan=None, cache_files=None,
                   index_cache_diagnostics=None):
     """Build the engine over already-loaded ``data``; the tail of setup().
@@ -1036,6 +1071,7 @@ def _finish_setup(data, *, is_structured, file_name, ingestion_diagnostics, setu
         embedding_api_key=embedding_api_key,
         embedding_base_url=embedding_base_url,
         use_chromadb=use_chromadb,
+        embedding_cache_id=embedding_cache_id,
     )
     if max_embedding_tokens is not None and cached_entry is None:
         # On an index cache hit nothing is embedded, so there is no spend to guard.
@@ -1199,6 +1235,7 @@ def _finish_setup(data, *, is_structured, file_name, ingestion_diagnostics, setu
         prebuilt_index_data=cached_entry["index_data"] if cached_entry is not None else None,
         prebuilt_lexical_index=cached_entry["lexical_index"] if cached_entry is not None else None,
         prebuilt_embeddings=cached_entry["vectors"] if cached_entry is not None else None,
+        embedding_cache_id=embedding_cache_id,
     )
 
     logger.info("Setup complete.")

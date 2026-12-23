@@ -236,6 +236,15 @@ def describe_embedding_model(embedding_model: Any) -> str:
     ``model_name`` or ``model`` attribute when the object has one
     (for example ``"OpenAIEmbeddingAdapter:text-embedding-3-small"``). An embedding-free engine
     (#182) has no model and is described as ``"none"``.
+
+    This string is a cache compatibility contract with every user's on-disk
+    embedding cache (#97): cached vectors are reused only while it matches.
+    Renaming an adapter class, renaming its model attribute, changing this
+    format or changing a provider's default model therefore invalidates
+    existing caches and makes every user re-embed once. Such a change needs a
+    CHANGELOG entry under "Changed" saying so, and the pinned identity tests
+    in ``libs/tests/test_embedding_cache_identity.py`` must be updated in the
+    same change, never silently. See ADR-0006 amendment 2.
     """
     if embedding_model is None:
         return "none"
@@ -245,6 +254,50 @@ def describe_embedding_model(embedding_model: Any) -> str:
         if isinstance(name, str) and name.strip():
             return f"{identity}:{name.strip()}"
     return identity
+
+
+def validate_embedding_cache_id(embedding_cache_id: Any) -> str | None:
+    """Normalize an explicit embedding cache identity (#96), or return None.
+
+    The identity is used verbatim (surrounding whitespace stripped), so the
+    caller owns the contract: two engines share cached embeddings exactly
+    when their identities are equal. It must be a non-empty string naming
+    the vector space, for example ``"my-provider:my-model:v1"``, and it must
+    change whenever the model, its weights or the text preprocessing change
+    in a way that makes old vectors incomparable. ``"none"`` is reserved for
+    an embedding-free engine and is rejected here.
+    """
+    if embedding_cache_id is None:
+        return None
+    if not isinstance(embedding_cache_id, str) or not embedding_cache_id.strip():
+        raise ValueError(
+            "embedding_cache_id must be a non-empty string naming the embedding model, "
+            f"for example 'my-provider:my-model:v1', got {embedding_cache_id!r}. "
+            "Pass None to derive the cache identity from the embedding model instead."
+        )
+    normalized = embedding_cache_id.strip()
+    if normalized == "none":
+        raise ValueError(
+            "embedding_cache_id='none' is reserved for an embedding-free engine. "
+            "Name the embedding model instead, for example 'my-provider:my-model:v1'."
+        )
+    return normalized
+
+
+def resolve_embedding_identity(embedding_model: Any, embedding_cache_id: Any = None) -> str:
+    """The cache identity for an engine: the explicit override, else the derived one.
+
+    An explicit ``embedding_cache_id`` replaces ``describe_embedding_model()``
+    entirely (#96). That is what lets a custom provider with no string
+    ``model_name`` or ``model`` attribute (identified by class name alone,
+    so a same-dimension model switch would silently reuse stale vectors)
+    tell two of its models apart. Without an override the derived identity
+    is unchanged, so existing caches keep matching.
+    """
+    normalized = validate_embedding_cache_id(embedding_cache_id)
+    if normalized is not None:
+        return normalized
+    return describe_embedding_model(embedding_model)
 
 
 def infer_embedding_dimension(embedding_model: EmbeddingModel, probe_text: str = "dimension probe") -> int:

@@ -10,6 +10,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **An explicit embedding cache identity** (#96, #97).
+  `setup(..., embedding_cache_id="acme:embed-v1")`, and the same keyword on
+  `RagSearchEngine`, name the vector space the embedding cache is validated
+  against, replacing the derived identity (adapter class name plus model
+  name, for example `CohereEmbeddingAdapter:embed-v4.0`). It exists for a
+  custom embedding provider with no string `model_name` or `model` attribute,
+  which was identified by class name alone: switching it to another model
+  with the same vector dimension silently reused stale vectors. It also
+  tells apart one model name served by two endpoints with different weights.
+  Cached embeddings, and a persistent index saved with `cache_dir`, are
+  reused only while the identity is unchanged; changing it re-embeds once
+  and rebuilds the index, with the warning naming both identities. Custom
+  providers should still expose a `model_name` naming the model they call.
+  The identity string is now documented as a cache compatibility contract
+  (advanced usage, ADR-0006 amendment 2, CONTRIBUTING): renaming an adapter
+  class or its model attribute, changing the identity format or changing a
+  default model invalidates user caches and will be announced under
+  "Changed" as a one-time re-embed, and the built-in identities are pinned
+  by tests so an accidental rename fails CI. **No existing cache is
+  invalidated by this change:** without `embedding_cache_id` the derived
+  identity, the manifest format and the persistent index fingerprint are
+  exactly as before. First adopting the option is an identity change and
+  re-embeds once, unless it is set to the identity the cache already
+  records, which keeps that cache.
+
 - **A retrieval evaluation report in one command.** `python -m ragsearch.evaluation report data.csv --cases cases.json` indexes the file, runs the cases in every search mode the engine has and writes `ragsearch-eval-report.html`: hit rates and MRR per mode with a chart, the questions that went wrong with what came back instead, and the misses that came back without the weak-result flag. The page is one self-contained file with no scripts and no network requests. It makes no LLM request. The data path can be a folder of documents, and `--embedding-provider none` runs it keyword only with no key, on a folder or a CSV; `--include` and `--exclude` filter a folder as in `setup()`. On a folder index the report names the source files and the file each top result came from. `ragsearch.eval_report` has `build_retrieval_report`, `render_retrieval_report` and `write_retrieval_report` for use from Python. This revives the report first proposed in #177, adapted to embedding-free setup, the folder index and the hybrid fusion rewrite.
 - **Copy-paste MCP client configurations.** The MCP guide now gives verified
   no-key and Cohere configurations for Claude Desktop, Claude Code, Cursor

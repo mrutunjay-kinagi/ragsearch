@@ -30,6 +30,7 @@ setup(
   llm_provider: str | None = "cohere",
   llm_model_name: str = None,
   llm_base_url: str = None,
+  embedding_cache_id: str = None,
 ) -> RagSearchEngine
 ```
 
@@ -59,6 +60,7 @@ setup(
 | `embedding_model_name` | str | None | Provider-specific embedding model name (Cohere default: `embed-v4.0`) |
 | `embedding_api_key` | str | None | Embedding-provider API key. Defaults to `llm_api_key` only when the providers match; required when they differ (except keyless `ollama` / `sentence_transformers`) |
 | `embedding_base_url` | str | None | Optional embedding-provider base URL |
+| `embedding_cache_id` | str | None | Explicit embedding cache identity, overriding the derived one (adapter class plus model name). For a custom model with no `model_name`/`model` attribute, or one model name behind two endpoints: cached embeddings and a `cache_dir` index are reused only while it is unchanged, and changing it re-embeds once. Keep it stable for one vector space; cannot be combined with `embedding_provider=None` |
 | `llm_model_name` | str | None | Provider-specific chat model name (Cohere default: `command-a-03-2025`) |
 | `llm_base_url` | str | None | Optional LLM base URL |
 

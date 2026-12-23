@@ -155,9 +155,6 @@ breaking local-first.
 - OCR for scanned PDFs behind an optional extra, and DOCX text boxes,
   headers and footers
   ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)).
-- The embedding cache's identity for custom providers
-  ([#96](https://github.com/mrutunjay-kinagi/ragsearch/issues/96),
-  [#97](https://github.com/mrutunjay-kinagi/ragsearch/issues/97)).
 - Integrations as distribution, without adopting framework breadth: for
   example a LangChain tool wrapper or a LlamaIndex reader.
 - Before 1.0: rename the internal `setup` module so that
