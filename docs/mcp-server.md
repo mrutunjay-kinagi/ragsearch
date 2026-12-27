@@ -1,6 +1,8 @@
 # Serving an index over MCP
 
-`ragsearch-mcp` indexes one file, a folder of documents, or several paths (documents, a folder and tables mixed) as one index, and serves search tools to any [Model Context Protocol](https://modelcontextprotocol.io) client, such as Claude Code or Claude Desktop. Use it when the agent is a program you do not write yourself. If your own code calls a model API, use the [agent toolkit](./agent-tools.md) directly; the MCP server is a thin layer over it and offers the same tools.
+`ragsearch-mcp` indexes one file, a folder of documents, or several paths (documents, a folder and tables mixed) as one index, and serves search tools to any [Model Context Protocol](https://modelcontextprotocol.io) client, such as Claude Code or Claude Desktop. Use it when the agent is a program you do not write yourself. If your own code calls a model API, use the [agent toolkit](./agent-tools.md) directly; the MCP server is a thin layer over it and offers the same tools. Search is hybrid (semantic plus BM25 keyword) when
+embeddings are configured, and keyword and grep with no API key when they
+are not.
 
 ## Install
 
@@ -20,7 +22,7 @@ the registry listing in `server.json` uses:
 uvx --from 'ragsearch[mcp]' ragsearch /data/claims.csv
 ```
 
-With a Cohere key (search by meaning, the default embedding provider):
+With a Cohere key (hybrid search, meaning plus exact words; Cohere is the default embedding provider):
 
 ```bash
 pip install 'ragsearch[mcp,cohere]'

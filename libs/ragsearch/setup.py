@@ -1023,6 +1023,7 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
     Initializes the RAG search engine from structured or unstructured data.
 
     Data loading strategy:
+
     - Structured (CSV, JSON, Parquet): Loaded directly via pandas, bypassing parser.
     - Unstructured (.txt, .pdf, .docx, etc.): Parsed with LiteParse, or the fallback parsers.
     - A folder, or a list of document paths: one engine over all the documents in it

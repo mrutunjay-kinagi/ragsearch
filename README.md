@@ -13,8 +13,10 @@ MCP server, cited RAG answers, built-in evaluation.
 Point ragsearch at one file, a table (CSV, JSON, Parquet) or a document (PDF,
 DOCX, HTML, Markdown, text), at a whole folder of documents, or at a list
 mixing documents, a folder and several tables. It indexes
-the content, with embeddings or keyword-only with no key at all, and an agent
-can then search it, read records in full and cite what it found. It also works
+the content, and an agent can then search it with hybrid search (semantic
+plus BM25 keyword) when embeddings are configured, or with keyword and grep
+and no API key at all when they are not, read records in full and cite what
+it found. It also works
 as a classic Retrieval-Augmented Generation (RAG) library: `answer()`
 retrieves the relevant sources and has an LLM write a grounded, cited answer.
 
