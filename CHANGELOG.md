@@ -48,6 +48,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   default where they bind, and keep the no-authentication warning when binding
   beyond localhost.
 
+- **LiteParse support: scanned PDFs and images, with page-level citations**
+  (#102, #83). When the official LiteParse `lit` CLI is installed
+  (`npm i -g @llamaindex/liteparse@2.15.0`, the version verified against;
+  the pip and cargo installs ship the same CLI), ragsearch uses it
+  automatically for PDF, Word and image files: `lit parse <file> --format
+  json`, OCR included, one indexed record per page, and search and agent
+  tool citations carry the `page` number. Images (`.png`, `.jpg`, `.jpeg`,
+  `.gif`, `.bmp`, `.tiff`, `.webp`, `.svg`) and `.doc` are indexable only
+  this way; without `lit` their error names the install step, and PDF/DOCX
+  keep using the built-in parser exactly as before. `RAGSEARCH_LITEPARSE_CLI`
+  points at a specific `lit` executable (a broken value is an error, not a
+  silent fallback) or is set to `off` to disable LiteParse. ragsearch never
+  downloads LiteParse: no `npx --yes`. A LiteParse failure or timeout (300s,
+  sized for OCR) falls back to the built-in parser for PDF/DOCX in
+  `setup()`; DOCX through LiteParse needs LibreOffice, and without it that
+  fallback is what runs. The old invented `<cli> --json <file>` contract is
+  gone, and text/Markdown/HTML always use the built-in parser. Installing
+  or removing LiteParse invalidates a persistent index cache.
+
 - **A retrieval evaluation report in one command.** `python -m ragsearch.evaluation report data.csv --cases cases.json` indexes the file, runs the cases in every search mode the engine has and writes `ragsearch-eval-report.html`: hit rates and MRR per mode with a chart, the questions that went wrong with what came back instead, and the misses that came back without the weak-result flag. The page is one self-contained file with no scripts and no network requests. It makes no LLM request. The data path can be a folder of documents, and `--embedding-provider none` runs it keyword only with no key, on a folder or a CSV; `--include` and `--exclude` filter a folder as in `setup()`. On a folder index the report names the source files and the file each top result came from. `ragsearch.eval_report` has `build_retrieval_report`, `render_retrieval_report` and `write_retrieval_report` for use from Python. This revives the report first proposed in #177, adapted to embedding-free setup, the folder index and the hybrid fusion rewrite.
 - **Copy-paste MCP client configurations.** The MCP guide now gives verified
   no-key and Cohere configurations for Claude Desktop, Claude Code, Cursor

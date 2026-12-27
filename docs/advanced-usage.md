@@ -103,9 +103,19 @@ print(letter_engine.answer("What caused the water damage?", top_k=1)["answer"])
 ```
 
 Parser behavior:
-- The built-in parser handles `.txt`, `.md`, `.html`, `.htm`, `.pdf` and `.docx`. Other types raise `UnsupportedFileTypeError`.
+- The built-in parser handles `.txt`, `.md`, `.html`, `.htm`, `.pdf` and `.docx`, with no extra install. Other types raise `UnsupportedFileTypeError` unless LiteParse is available (below).
 - DOCX files are read whole: per section, its headers, then its paragraphs and tables (text boxes follow the paragraph they are anchored in), then its footers, with footnotes and endnotes at the end. A header or footer that repeats across sections, linked or copied, is indexed once, and first-page and even-page variants count only when the document enables them. Comments and shape text stored without a text box body (for example SmartArt) are not read.
-- Advanced: setting the `RAGSEARCH_LITEPARSE_CLI` environment variable to a CLI that accepts `<cli> --json <file>` and prints `{"documents": [...]}` or `{"text": ...}` makes ragsearch try it first, and fall back to the built-in parser if it fails. The official LiteParse CLI does not use this interface yet ([#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)).
+- **LiteParse, when installed, is preferred for PDF, Word and image files** ([#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)). LiteParse is LlamaIndex's local document parser; its `lit` CLI runs OCR by default, so scanned PDFs and images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.bmp`, `.tiff`, `.webp`, `.svg`, plus `.doc`) become indexable ([#83](https://github.com/mrutunjay-kinagi/ragsearch/issues/83)). Install it yourself, pinned to the version ragsearch is verified against:
+
+  ```bash
+  npm i -g @llamaindex/liteparse@2.15.0   # provides the `lit` command; needs Node.js 18+
+  lit parse scan.pdf --format json        # check it works before indexing
+  ```
+
+  The same `lit` CLI also ships with `pip install liteparse` and the Rust build; any of them works, since ragsearch only needs a `lit` executable on `PATH`. ragsearch never downloads LiteParse for you: there is no `npx --yes` anywhere, and without `lit` nothing changes. Two quirks verified against the pinned release: `lit --version` prints `2.0.0` even for the 2.15.0 package, so check the installed package version rather than that string; and the first OCR run downloads about 15 MB of Tesseract English data from GitHub (LiteParse's own doing), so a first run needs network access or pre-populated data.
+- How detection works: `RAGSEARCH_LITEPARSE_CLI` wins when set. Set it to a `lit` executable (a path, or a name on `PATH`, no extra arguments) to point at a specific install, or to `off` to disable LiteParse even when `lit` is on `PATH`. A value that does not resolve is an error naming the variable, not a silent fallback, because you asked for it explicitly. Unset, ragsearch looks for `lit` on `PATH`.
+- What LiteParse changes: ragsearch runs `lit parse <file> --format json --quiet` and indexes one record per page, so search citations carry a `page` number (and the record metadata carries `page`, `page_count` and the page size). Blank pages are skipped. Text, Markdown and HTML files still use the built-in parser. Word documents (`.docx`, `.doc`) go through LibreOffice, which LiteParse shells out to: without LibreOffice installed, `lit` fails for them and `setup()` falls back to the built-in DOCX parser (a `.doc` has no fallback, so the LiteParse error is raised). The same fallback covers any LiteParse failure or timeout (300 seconds by default) for PDF and DOCX; for images and `.doc` the error is raised as is. Note the first OCR run may download Tesseract language data, which is LiteParse's own doing; pre-populate it (or set `TESSDATA_PREFIX`) for offline use.
+- Installing or removing LiteParse changes how PDFs parse, so it also invalidates a persistent index cache (`cache_dir=...`): the resolved `lit` path is part of the cache fingerprint.
 
 ## A folder of documents
 
@@ -121,7 +131,7 @@ for result in engine.search("termination clause", top_k=3):
 
 How it behaves:
 
-- **Documents only.** PDF, DOCX, HTML, Markdown and text. A CSV, JSON or Parquet file in the folder is skipped and reported; a list that names one raises an error that says to index a table on its own. Several tables, and tables with documents, are a later design.
+- **Documents only.** PDF, DOCX, HTML, Markdown and text, plus images and `.doc` when LiteParse is installed (without it they are skipped with that reason). A CSV, JSON or Parquet file in the folder is skipped and reported; a list that names one raises an error that says to index a table on its own. Several tables, and tables with documents, are a later design.
 - **Recursive, in path order.** Subfolders are read, hidden files and directories are skipped, symlinked directories are not followed, and files are ordered by their path relative to the folder, so the same folder gives the same record ids. Record ids are positions in the whole index and change when a file is added or removed.
 - **Results name their file.** `citation["source_path"]` is relative to the folder, so two files with the same name in different subfolders can be told apart. For a list of paths it is the path as given. `engine.source_paths()` lists the files in indexing order.
 - **One bad file does not stop the rest.** A file that fails to parse, is empty, is a scan with no text, is a table or has an unsupported type is skipped. `engine.ingestion_diagnostics["files"]` lists every file with its status, parser, record count and the reason when skipped. `setup()` raises only when no file gave any text (an empty folder says so), or with `on_error="raise"`.

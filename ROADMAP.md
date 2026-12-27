@@ -130,8 +130,9 @@ rest of the front door.
   got worse.
 - Several tables, or tables and documents together, behind one tool set,
   if user demand shows it. LiteParse parser support for scanned PDFs
-  ([#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)) if
-  it unblocks them honestly.
+  ([#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)) is
+  done, unreleased: a `lit` on PATH is used automatically, with OCR and
+  page-level citations, and ragsearch never downloads it.
 
 ## Later: 0.6.0, teams and connectors
 

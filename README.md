@@ -44,10 +44,14 @@ extra at all. Optional extras:
 | SQL tool | `pip install 'ragsearch[sql]'` | Read-only SQL over tables (DuckDB) |
 | ChromaDB | `pip install 'ragsearch[chromadb]'` | Persistent on-disk index instead of in-memory FAISS. `setup()` replaces the named collection with a fresh index of your file on every call. Kept out of the base install partly because current chromadb releases carry unpatched upstream server advisories; ragsearch uses only the embedded client. |
 
-LiteParse is not supported yet: its official CLI has a different interface
-from the one ragsearch was written for, so ragsearch does not use it
-automatically. Proper support, including OCR for scanned PDFs, is planned in
-[#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102).
+Scanned PDFs and images need OCR, which the built-in parser does not do.
+Install [LiteParse](https://developers.llamaindex.ai/liteparse/) yourself
+(`npm i -g @llamaindex/liteparse@2.15.0`, so `lit` is on your `PATH`) and
+ragsearch uses it automatically for PDF, Word and image files, with
+page-level citations; without it, nothing changes and ragsearch never
+downloads it for you. See the
+[parser guide](./docs/advanced-usage.md#unstructured-files-pdfdocxhtmlmarkdowntext)
+([#102](https://github.com/mrutunjay-kinagi/ragsearch/issues/102)).
 
 ## Three ways to use it
 
@@ -183,7 +187,8 @@ for result in engine.search("termination clause", top_k=3):
     print(result["citation"]["source_path"], result["citation"]["excerpt"][:60])
 ```
 
-The folder is read recursively (PDF, DOCX, HTML, Markdown and text; hidden
+The folder is read recursively (PDF, DOCX, HTML, Markdown and text, plus
+images and `.doc` when LiteParse is installed; hidden
 files are skipped) and every result names its file by a path relative to the
 folder, so two files with the same name in different subfolders stay
 distinct. One bad file does not stop the rest: corrupt, empty, scanned,

@@ -1361,6 +1361,8 @@ class RagSearchToolkit:
             }
             if citation.get("source_path"):
                 entry["source"] = self._source(citation["source_path"])
+            if citation.get("page"):
+                entry["page"] = citation["page"]
             response["citations"].append(entry)
             if len(_dumps(response)) + reserve > budget:
                 entry.pop("excerpt")
