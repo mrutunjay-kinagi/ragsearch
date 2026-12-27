@@ -14,7 +14,7 @@ as `io.github.mrutunjay-kinagi/ragsearch` (0.4.0).
 ## Quick Start
 
 - **New to ragsearch?** → [Quickstart Guide](./quickstart.md) (5 min read)
-- **Try an example?** → [Cookbook: Dataset Analytics](./cookbook-dataset-analytics.md)
+- **Try an example?** → [Cookbook: Dataset Analytics](./cookbook-dataset-analytics.md) or [Cookbook: Finance](./cookbook-finance.md)
 - **Need API details?** → [API Reference & Cheat Sheet](./reference-api-cheat-sheet.md)
 
 ## Core Documentation
@@ -25,10 +25,11 @@ as `io.github.mrutunjay-kinagi/ragsearch` (0.4.0).
 |----------|---------|----------|
 | [Quickstart Guide](./quickstart.md) | Get up and running in 5 minutes | New users |
 | [Cookbook: Dataset Analytics](./cookbook-dataset-analytics.md) | One table of support tickets: semantic and keyword search, SQL, weak results, evaluation | All users |
+| [Cookbook: Finance](./cookbook-finance.md) | Synthetic annual reports plus a prices table in one multi-source index: cited search, SQL aggregation | All users |
 | [Using ragsearch as an agent tool](./agent-tools.md) | Tool definitions, agent loops, budgets, usage and errors | Agent builders |
 | [Serving an index over MCP](./mcp-server.md) | The `ragsearch-mcp` command and client configuration | Users of MCP clients |
 | [Comparison with LangChain, LlamaIndex and vector databases](./comparison.md) | What ragsearch is and is not, and when to use the others instead | Evaluators |
-| [Examples](https://github.com/mrutunjay-kinagi/ragsearch/blob/master/examples/README.md) | Three runnable offline examples: folder search, CSV agent tools, MCP client configuration | New users |
+| [Examples](https://github.com/mrutunjay-kinagi/ragsearch/blob/master/examples/README.md) | Six runnable offline examples: folder search, CSV agent tools, MCP client configuration, LangChain and OpenAI Agents SDK wrappers, finance cookbook | New users |
 | [Evaluating an agent that uses ragsearch](./agent-evaluation.md) | Agent tasks, spending limits, the report, and generating cases with an LLM | Agent builders, QA |
 | [API Reference & Cheat Sheet](./reference-api-cheat-sheet.md) | Complete API contract and schemas | Developers |
 | [API reference (generated)](./api.rst) | `setup()` and `RagSearchEngine` signatures from the docstrings, built into the site | Developers |
@@ -81,6 +82,7 @@ docs/
 ├── INDEX.md                              # This file
 ├── quickstart.md                         # Getting started (5 min)
 ├── cookbook-dataset-analytics.md         # Walkthrough on one table: search, SQL, evaluation
+├── cookbook-finance.md                   # Synthetic reports plus prices in one multi-source index
 ├── agent-tools.md                        # Search tools for LLM agents
 ├── mcp-server.md                         # The ragsearch-mcp command
 ├── comparison.md                         # Versus LangChain, LlamaIndex, vector databases

@@ -300,11 +300,14 @@ The same works on a CSV. With an embedding provider (Cohere by default, so `COHE
   [benchmark interpretation](./docs/benchmark-interpretation.md).
 - [Troubleshooting](./docs/troubleshooting.md): empty results, setup and
   parser errors, and known limitations.
-- [Examples](./examples/README.md): three runnable, offline, no-key examples
-  (folder of documents, agent tools over a CSV, MCP client configuration),
+- [Examples](./examples/README.md): six runnable, offline, no-key examples
+  (folder of documents, agent tools over a CSV, MCP client configuration,
+  LangChain and OpenAI Agents SDK wrappers, synthetic finance cookbook),
   and [how ragsearch compares](./docs/comparison.md) with LangChain,
   LlamaIndex and vector databases.
-- [Documentation index](./docs/INDEX.md) and the
+- [Documentation index](./docs/INDEX.md), the
+  [finance cookbook](./docs/cookbook-finance.md) (synthetic annual reports
+  plus a prices table in one multi-source index) and the
   [dataset analytics cookbook](./docs/cookbook-dataset-analytics.md): one
   table, three kinds of question (by meaning, by exact value, by counting),
   with a weak-result check and a measured comparison of the search modes.

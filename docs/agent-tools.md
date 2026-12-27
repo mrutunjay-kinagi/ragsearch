@@ -197,6 +197,13 @@ print(message.content)
 
 For any other framework, `toolkit.specs` holds each tool's `name`, `description` and `input_schema` (JSON Schema), and `toolkit.call(name, arguments)` runs one. `arguments` may be a dict or a JSON string.
 
+### LangChain and the OpenAI Agents SDK
+
+Two runnable examples wrap the toolkit for agent frameworks, offline by default and with the live agent (the part that needs a provider key) behind an explicit `--live` flag. Neither framework is a ragsearch dependency; each wrapper is a few lines over `toolkit.specs`, so budgets, usage tracking and structured errors carry over unchanged.
+
+- [`examples/langchain_tools.py`](https://github.com/mrutunjay-kinagi/ragsearch/blob/master/examples/langchain_tools.py) builds a LangChain `StructuredTool` per spec, passing the JSON Schema through as `args_schema` and routing calls to `toolkit.call`. Without `langchain-core` installed it prints the definitions and dispatches the same search through the toolkit.
+- [`examples/openai_agents_tools.py`](https://github.com/mrutunjay-kinagi/ragsearch/blob/master/examples/openai_agents_tools.py) builds an Agents SDK `FunctionTool` per spec, with the schema as `params_json_schema` and `strict_json_schema=False` (ragsearch schemas have optional arguments, which strict mode forbids), routing the model's JSON argument string to `toolkit.call_json`. Without `openai-agents` installed it dispatches a scripted call through `openai_tool_messages()` instead.
+
 ## Budgets
 
 A tool result is input the agent pays for on every later turn, so the toolkit caps it.
