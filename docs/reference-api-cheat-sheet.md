@@ -38,8 +38,8 @@ setup(
 
 | Parameter | Type | Default | Notes |
 |-----------|------|---------|-------|
-| `data_path` | Path, str or list | required | One structured (CSV/JSON/Parquet) or unstructured file, a folder of documents, or a list of document paths (ADR-0016) |
-| `include` / `exclude` | str or list[str] | None | Folder only: glob patterns a file must match, or must not match, against its path relative to the folder |
+| `data_path` | Path, str or list | required | One structured (CSV/JSON/Parquet) or unstructured file, a folder of documents, a list of document paths (ADR-0016), or a list mixing documents, folders and tables (ADR-0019) |
+| `include` / `exclude` | str or list[str] | None | Folder entries only: glob patterns a file must match, or must not match, against its path relative to the folder |
 | `on_error` | str | "skip" | Folder or list: "skip" indexes the rest when a file fails and reports it in `ingestion_diagnostics["files"]`; "raise" stops at the first bad file |
 | `max_embedding_tokens` | int | None | Refuse to index, before any embedding request, when the estimated tokens to embed exceed this |
 | `llm_api_key` | str | None | LLM provider API key. Required for `cohere` and `openai`; not needed for `ollama` or when `llm_provider` is `None` |
@@ -67,7 +67,7 @@ setup(
 **Returns:** Initialized `RagSearchEngine` ready for queries.
 
 **Notes:**
-- `data_path` may be a `Path`, a string path, a folder of documents, or a list of document paths. A folder is read recursively; every result's citation names its file relative to the folder, and skipped files are reported in `engine.ingestion_diagnostics["files"]`.
+- `data_path` may be a `Path`, a string path, a folder of documents, a list of document paths, or a list mixing documents, folders and tables. A folder is read recursively; every result's citation names its file (relative to the folder, or to the entries' common parent for a multi-source list), and skipped files are reported in `engine.ingestion_diagnostics["files"]`. A multi-source engine also has `engine.sources` (every source with kind and record count) and `engine.tables` (each table's frame by SQL name; `{"data": frame}` for a single table).
 - The parameter names above match the live public contract (`embedding_model_name`, `llm_model_name`, `embeddings_dir`).
 
 **Example – Cohere (default):**

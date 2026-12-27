@@ -21,6 +21,7 @@ This folder stores Architecture Decision Records (ADRs) for ragsearch.
 - ADR-0016: a folder of documents as one index (accepted; implemented for 0.4.0)
 - ADR-0017: persistent index cache, opt-in save and reload (accepted)
 - ADR-0018: connectors, local folder watch first, Drive by design note (proposed; local-watch prototype implemented)
+- ADR-0019: a multi-source index, documents and tables behind one engine (accepted)
 
 ## Conventions
 

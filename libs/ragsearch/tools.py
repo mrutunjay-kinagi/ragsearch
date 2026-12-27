@@ -40,7 +40,7 @@ from .sql import (
     DEFAULT_TIMEOUT_SECONDS,
     SqlQueryError,
     check_limits,
-    describe_table,
+    describe_tables,
     reserved_words,
     run_readonly_query,
 )
@@ -270,8 +270,10 @@ class RagSearchToolkit:
             word, at least three were returned, and their similarities differ by less than this
             (default 0.02): nothing stands out. ``None`` switches this rule off.
         include_sql: Also offer a ``query_table`` tool that runs one read-only SQL SELECT over the
-            table (filter, count, sort, aggregate). Tables only; needs ``pip install 'ragsearch[sql]'``.
-            Off by default. See ``ragsearch.sql`` for how queries are checked and contained.
+            table or tables (filter, count, sort, aggregate, join several tables by their names
+            from ``describe_index``). Needs at least one table in the index and
+            ``pip install 'ragsearch[sql]'``. Off by default. See ``ragsearch.sql`` for how
+            queries are checked and contained.
         sql_max_rows: Most rows one SQL query may produce before the result is cut (default 1000).
         sql_timeout_seconds: Wall-clock limit of one SQL query (default 10).
 
@@ -367,12 +369,26 @@ class RagSearchToolkit:
         self.search_modes = list(SEARCH_MODES) if has_keyword_index else ["semantic"]
         self.weak_similarity_threshold = weak_similarity_threshold
         self.weak_similarity_spread = weak_similarity_spread
-        self.kind = "document" if _DOCUMENT_COLUMNS <= set(engine.data.columns) else "table"
+        # Multi-source index (ADR-0019): the engine names every source and
+        # holds each table's own frame. kind is "mixed" when documents and
+        # tables sit together; several tables alone stay "table", with the
+        # source list and per-record source saying which file a row came from.
+        self.sources = [dict(source) for source in (getattr(engine, "sources", None) or [])]
+        self.tables = dict(getattr(engine, "tables", None) or {})
+        if self.sources:
+            source_kinds = {source.get("kind") for source in self.sources}
+            self.kind = (
+                "mixed" if len(source_kinds) > 1
+                else "table" if source_kinds == {"table"}
+                else "document"
+            )
+        else:
+            self.kind = "document" if _DOCUMENT_COLUMNS <= set(engine.data.columns) else "table"
         self.corpus_description = (corpus_description or self._default_corpus_description()).strip()
         self.include_sql = bool(include_sql)
         self.sql_max_rows = sql_max_rows
         self.sql_timeout_seconds = sql_timeout_seconds
-        self._sql_columns = self._prepare_sql() if self.include_sql else []
+        self._sql_columns = self._prepare_sql() if self.include_sql else {}
 
         self._specs = self._build_specs()
         for spec in self._specs:
@@ -415,6 +431,18 @@ class RagSearchToolkit:
 
     def _default_corpus_description(self) -> str:
         name = self.engine.file_name
+        if self.sources:
+            documents = sum(1 for source in self.sources if source.get("kind") == "document")
+            tables = [source for source in self.sources if source.get("kind") == "table"]
+            parts = []
+            if documents:
+                parts.append(f"{documents} document{'s' if documents != 1 else ''}")
+            if tables:
+                rows = sum(int(source.get("records", 0)) for source in tables)
+                parts.append(
+                    f"{len(tables)} table{'s' if len(tables) != 1 else ''} ({rows} rows)"
+                )
+            return f"the {' and '.join(parts)} in '{name}' ({len(self.engine.index_data)} records)"
         if self.kind == "document":
             files = self._files()
             if len(files) > 1:
@@ -429,7 +457,7 @@ class RagSearchToolkit:
 
     def _build_specs(self) -> List[ToolSpec]:
         prefix = self.name_prefix
-        unit = "passages" if self.kind == "document" else "rows"
+        unit = {"document": "passages", "table": "rows"}.get(self.kind, "records")
         search_name, record_name = f"{prefix}search", f"{prefix}get_record"
         specs = [
             ToolSpec(
@@ -459,7 +487,7 @@ class RagSearchToolkit:
                                     "'contracts/*.pdf'. Default: every file.",
                                 }
                             }
-                            if self.kind == "document"
+                            if self.kind == "document" or self.sources
                             else {}
                         ),
                         "mode": {
@@ -775,21 +803,44 @@ class RagSearchToolkit:
     # --- Tools ------------------------------------------------------------------------------------
 
     def _record(self, record_id: int) -> Dict[str, Any]:
-        """One indexed record as JSON-safe data: ``text`` for passages, ``fields`` for table rows."""
+        """One indexed record as JSON-safe data: ``text`` for passages, ``fields`` for table rows.
+
+        A multi-source record (ADR-0019) also names its ``source`` file and
+        ``kind``, and a table row its SQL ``table`` name, so two files with
+        the same name and two tables with the same columns stay distinct.
+        """
         row = self.engine.index_data.iloc[record_id].to_dict()
         item: Dict[str, Any] = {"record_id": int(record_id)}
         chunked = "chunk_index" in row
-        if self.kind == "document" or chunked:
+        row_kind = row.get("source_kind") if self.sources else None
+        if row_kind == "table":
+            metadata = row.get("metadata")
+            item["fields"] = json_safe(metadata) if isinstance(metadata, dict) else {}
+            item["kind"] = "table"
+            if row.get("table_name"):
+                item["table"] = str(row["table_name"])
+            source = self._source(row.get("source_path"))
+            if source:
+                item["source"] = source
+            if chunked and int(row["chunk_index"]):
+                # A row split by a caller-chosen chunking strategy: the chunk
+                # text says which part matched; fields hold the whole row.
+                item["text"] = RagSearchEngine._result_text(row)
+                item["chunk_index"] = int(row["chunk_index"])
+            return item
+        if self.kind in ("document", "mixed") or chunked:
             item["text"] = RagSearchEngine._result_text(row)
             source = self._source(row.get("source_path"))
             if source:
                 item["source"] = source
+            if row_kind:
+                item["kind"] = str(row_kind)
             if chunked:
                 item["chunk_index"] = int(row["chunk_index"])
             metadata = row.get("metadata")
-            if self.kind == "document" and isinstance(metadata, dict) and metadata:
+            if self.kind in ("document", "mixed") and isinstance(metadata, dict) and metadata:
                 item["metadata"] = json_safe(metadata)
-        if self.kind == "table":
+        if self.kind == "table" and not self.sources:
             item["fields"] = {
                 str(key): json_safe(value) for key, value in row.items() if key not in _INTERNAL_COLUMNS
             }
@@ -832,7 +883,7 @@ class RagSearchToolkit:
         if "source_path" not in frame.columns:
             raise _ToolError(
                 "invalid_arguments",
-                "'source' narrows a document index to one file; this index is a table.",
+                "'source' narrows an index to one source file; this index is a single table.",
                 "Leave 'source' out to search every record.",
             )
         try:
@@ -1070,8 +1121,14 @@ class RagSearchToolkit:
 
     def _grep_spec(self) -> ToolSpec:
         prefix = self.name_prefix
-        unit = "passages" if self.kind == "document" else "rows"
-        if self.kind == "document":
+        unit = {"document": "passages", "table": "rows"}.get(self.kind, "records")
+        if self.sources and self.kind == "mixed":
+            field_help = (
+                "Optional. 'text' searches the document passages; a column name searches that "
+                f"column in the tables (names are listed by {prefix}describe_index). "
+                "Default: document text and every table column."
+            )
+        elif self.kind == "document":
             field_help = "Optional. Only 'text', the passage text, can be searched; it is the default."
         else:
             field_help = (
@@ -1093,7 +1150,7 @@ class RagSearchToolkit:
                     "Each passage is searched on its own, so a phrase that runs from one passage into the "
                     "next is not found: on no match, try a shorter part of the phrase before concluding "
                     "that it is absent."
-                    if self.kind == "document"
+                    if self.kind in ("document", "mixed")
                     else "No match means the string is not in the data."
                 )
             ),
@@ -1174,6 +1231,45 @@ class RagSearchToolkit:
     def _grep_fields(self) -> List[Any]:
         """The searchable values, as ``(field name, one value per indexed record)`` pairs."""
         frame = self.engine.index_data
+        if self.sources:
+            # Documents are searched by their passage text, table rows by
+            # their own columns (ADR-0019). The rendered row text is not a
+            # field, so one occurrence is counted once, in its column.
+            kinds = frame["source_kind"].tolist() if "source_kind" in frame.columns else []
+            fields: List[Any] = []
+            if any(kind == "document" for kind in kinds):
+                chunked = "chunk_index" in frame.columns
+                texts = frame["text"].tolist() if "text" in frame.columns else [None] * len(frame)
+                chunks = (
+                    frame["combined_text"].tolist()
+                    if "combined_text" in frame.columns else [None] * len(frame)
+                )
+                values = []
+                for kind, chunk, text in zip(kinds, chunks, texts):
+                    if kind != "document":
+                        values.append(None)
+                    else:
+                        row = (
+                            {"chunk_index": 0, "combined_text": chunk, "text": text}
+                            if chunked else {"combined_text": chunk, "text": text}
+                        )
+                        values.append(RagSearchEngine._result_text(row))
+                fields.append(("text", values))
+            columns: List[str] = []
+            for source in self.sources:
+                for column in source.get("columns") or []:
+                    if column not in columns:
+                        columns.append(column)
+            metadata = frame["metadata"].tolist() if "metadata" in frame.columns else []
+            for column in columns:
+                fields.append((
+                    column,
+                    [
+                        entry.get(column) if kind == "table" and isinstance(entry, dict) else None
+                        for kind, entry in zip(kinds, metadata)
+                    ],
+                ))
+            return fields
         if self.kind == "document":
             chunked = "chunk_index" in frame.columns
             texts = frame["text"].tolist() if "text" in frame.columns else [None] * len(frame)
@@ -1222,9 +1318,18 @@ class RagSearchToolkit:
         allowed = self._allowed_record_ids(source)
         if allowed is not None:
             record_ids = [index for index in record_ids if index in allowed]
-        if self.kind == "table" and "chunk_index" in frame.columns:
-            # A chunked row repeats its columns in every chunk; report it once, at its first chunk.
-            record_ids = [index for index, chunk in enumerate(frame["chunk_index"].tolist()) if chunk == 0]
+        if "chunk_index" in frame.columns and (self.kind == "table" or self.sources):
+            # A chunked table row repeats its columns in every chunk; report
+            # it once, at its first chunk. Document chunks stay separate.
+            kinds = (
+                frame["source_kind"].tolist()
+                if "source_kind" in frame.columns else ["table"] * len(frame)
+            )
+            record_ids = [
+                index
+                for index, chunk in enumerate(frame["chunk_index"].tolist())
+                if chunk == 0 or kinds[index] != "table"
+            ]
 
         budget = self._call_budget_chars - _ENVELOPE_CHARS
         deadline = perf_counter() + _grep.REGEX_SECONDS if regex else None
@@ -1250,7 +1355,7 @@ class RagSearchToolkit:
                         "field": name,
                         "snippet": _grep.snippet(text, start, end),
                     }
-                    if self.kind == "document" and "source_path" in frame.columns:
+                    if (self.kind == "document" or self.sources) and "source_path" in frame.columns:
                         entry_source = self._source(frame["source_path"].iloc[record_id])
                         if entry_source:
                             entry["source"] = entry_source
@@ -1278,7 +1383,7 @@ class RagSearchToolkit:
                 + (" with other exact words." if self.embedding_free else " to search by meaning.")
                 + (
                     " A phrase that runs from one passage into the next is not found; try part of it."
-                    if self.kind == "document"
+                    if self.kind in ("document", "mixed")
                     else ""
                 )
             )
@@ -1298,7 +1403,43 @@ class RagSearchToolkit:
             "records": int(len(engine.index_data)),
             "record_ids": f"0 to {len(engine.index_data) - 1}",
         }
-        if self.kind == "table":
+        if self.sources:
+            # Every source with its kind and counts (ADR-0019): records is
+            # what the index holds from it (passages or rows), source_records
+            # what the file held before chunking. A table also names its SQL
+            # table and columns, so query_table can be written from this.
+            indexed = {item["source"]: item["records"] for item in self._files()}
+            described_sources = []
+            for source in self.sources:
+                entry: Dict[str, Any] = {
+                    "source": self._source(source.get("source", "")),
+                    "kind": source.get("kind", ""),
+                    "records": int(indexed.get(self._source(source.get("source", "")), 0)),
+                    "source_records": int(source.get("records", 0)),
+                }
+                if source.get("kind") == "table":
+                    entry["table"] = source.get("table_name", "")
+                    frame = self.tables.get(source.get("table_name", ""))
+                    if frame is not None:
+                        entry["columns"] = [
+                            {"name": str(column), "type": _column_type(dtype)}
+                            for column, dtype in frame.dtypes.items()
+                        ]
+                described_sources.append(entry)
+            description["sources"] = described_sources
+            description["documents"] = sum(
+                int(source.get("records", 0))
+                for source in self.sources if source.get("kind") == "document"
+            )
+            description["tables"] = sum(
+                1 for source in self.sources if source.get("kind") == "table"
+            )
+            if self.tables:
+                description["sql_tables"] = list(self.tables)
+            files = self._files()
+            if files:
+                description["files"] = files
+        elif self.kind == "table":
             description["columns"] = [
                 {"name": str(column), "type": _column_type(dtype)} for column, dtype in engine.data.dtypes.items()
             ]
@@ -1307,7 +1448,7 @@ class RagSearchToolkit:
             files = self._files()
             if files:
                 description["files"] = files
-        if len(engine.index_data) != len(engine.data) or self.kind == "document":
+        if len(engine.index_data) != len(engine.data) or self.kind in ("document", "mixed"):
             description["chunking"] = engine.chunking_id
         description["embedding_model"] = engine.embedding_model_id
         description["embedding_free"] = bool(self.embedding_free)
@@ -1315,11 +1456,22 @@ class RagSearchToolkit:
         description["tools"] = list(self._by_name)
         # A very wide table: list the columns that fit and count the rest.
         # A folder of many files: the same, for the file list (ADR-0016).
+        # Many sources: table columns go first, then whole sources (ADR-0019).
         budget = self._call_budget_chars - _ENVELOPE_CHARS
         columns = description.get("columns", [])
         while columns and len(_dumps(description)) > budget:
             columns.pop()
             description["columns_omitted"] = len(engine.data.columns) - len(columns)
+        described = description.get("sources", [])
+        total_sources = len(described)
+        while described and len(_dumps(description)) > budget:
+            widest = max(described, key=lambda item: len(item.get("columns") or []))
+            if widest.get("columns"):
+                widest["columns"].pop()
+                widest["columns_omitted"] = widest.get("columns_omitted", 0) + 1
+            else:
+                described.pop()
+                description["sources_omitted"] = total_sources - len(described)
         files = description.get("files", [])
         total_files = len(files)
         while files and len(_dumps(description)) > budget:
@@ -1374,19 +1526,34 @@ class RagSearchToolkit:
 
     # --- SQL (opt-in, #148) -----------------------------------------------------------------------
 
-    def _prepare_sql(self) -> List[tuple]:
-        """Check that the SQL tool can be offered and return the table's (column, DuckDB type) pairs."""
-        if self.kind != "table":
+    def _sql_tables(self) -> Dict[str, Any]:
+        """The frames query_table may read, by SQL name (ADR-0019).
+
+        A multi-source engine carries its named tables (plus the ``data``
+        alias when exactly one table sits beside documents); a single table
+        is ``data``, as it has always been.
+        """
+        if self.tables:
+            return dict(self.tables)
+        if self.kind == "table" and not self.sources:
+            return {SQL_TABLE_NAME: self.engine.data}
+        return {}
+
+    def _prepare_sql(self) -> Dict[str, list]:
+        """Check that the SQL tool can be offered; return each table's (column, DuckDB type) pairs."""
+        tables = self._sql_tables()
+        if not tables:
             raise ValueError(
-                "include_sql=True needs a table (CSV, JSON or Parquet). This engine indexes a document, "
-                "which has no columns to query."
+                "include_sql=True needs a table (CSV, JSON or Parquet). This engine indexes "
+                "documents only, which have no columns to query. Name a table in the setup() "
+                "list beside the documents to query it."
             )
         try:
             check_limits(self.sql_max_rows, self.sql_timeout_seconds)
         except ValueError as error:
             raise ValueError(f"sql_{error}") from error
         try:
-            columns = describe_table(self.engine.data)
+            columns = describe_tables(tables)
             self._sql_reserved = reserved_words()
             return columns
         except MissingOptionalDependencyError as error:
@@ -1394,30 +1561,60 @@ class RagSearchToolkit:
         except SqlQueryError as error:
             raise ValueError(f"include_sql=True is not available for this table. {error.message}") from error
 
-    def _sql_column_list(self, limit: int) -> str:
+    def _sql_column_list(self, limit: int, table: Optional[str] = None) -> str:
         """Column names and types for the model, e.g. ``claim_id VARCHAR, "claim type" VARCHAR``."""
         reserved = getattr(self, "_sql_reserved", frozenset())
+        columns = self._sql_columns.get(table or SQL_TABLE_NAME, [])
 
         def written(name: str) -> str:
             plain = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and name.lower() not in reserved
             return name if plain else _quote_identifier(name)
 
-        shown = [f"{written(name)} {kind}" for name, kind in self._sql_columns[:limit]]
-        rest = len(self._sql_columns) - len(shown)
-        return ", ".join(shown) + (f", and {rest} more (run DESCRIBE {SQL_TABLE_NAME})" if rest > 0 else "")
+        shown = [f"{written(name)} {kind}" for name, kind in columns[:limit]]
+        rest = len(columns) - len(shown)
+        return ", ".join(shown) + (
+            f", and {rest} more (run DESCRIBE {table or SQL_TABLE_NAME})" if rest > 0 else ""
+        )
+
+    def _sql_table_summary(self, column_limit: int) -> str:
+        """Each SQL table with its row count and columns, for the tool description."""
+        tables = self._sql_tables()
+        parts = []
+        for name, frame in tables.items():
+            parts.append(
+                f"{name} ({len(frame)} rows; columns: {self._sql_column_list(column_limit, name)})"
+            )
+        return "; ".join(parts)
 
     def _sql_spec(self) -> ToolSpec:
         search_name = f"{self.name_prefix}search"
-        return ToolSpec(
-            name=f"{self.name_prefix}query_table",
-            description=(
+        tables = self._sql_tables()
+        if list(tables) == [SQL_TABLE_NAME]:
+            opening = (
                 f"Run one read-only SQL query over {self.corpus_description} to filter, count, sort or "
                 f"aggregate exactly, which {search_name} cannot do. The table is named {SQL_TABLE_NAME} and "
                 f"has {len(self.engine.data)} rows; write FROM {SQL_TABLE_NAME}, not the file name. "
                 f"Columns: {self._sql_column_list(60)}. "
-                "Write a single SELECT in DuckDB SQL; put a column name in double quotes if it has spaces "
+            )
+            example = f"SELECT count(*) FROM {SQL_TABLE_NAME}."
+            allowed = "no other tables"
+        else:
+            opening = (
+                f"Run one read-only SQL query over the tables in {self.corpus_description} to filter, "
+                f"count, sort, aggregate or join exactly, which {search_name} cannot do. "
+                f"Tables: {self._sql_table_summary(30)}. Write FROM <table name>, not the file name; "
+                "join tables on their shared columns. "
+            )
+            first = next(iter(tables))
+            example = f"SELECT count(*) FROM {first}."
+            allowed = "no other tables"
+        return ToolSpec(
+            name=f"{self.name_prefix}query_table",
+            description=(
+                opening
+                + "Write a single SELECT in DuckDB SQL; put a column name in double quotes if it has spaces "
                 "or is an SQL keyword, and compare text with ILIKE for case-insensitive matches. Nothing "
-                "else is allowed: no other tables, no files, no changes. Returns 'columns' and 'rows' "
+                f"else is allowed: {allowed}, no files, no changes. Returns 'columns' and 'rows' "
                 f"(at most {self.sql_max_rows} rows, fewer if they do not fit the size limit; "
                 "'truncated' says so), so prefer aggregates and LIMIT over reading many rows. "
                 f"Use {search_name} to find rows by meaning."
@@ -1428,8 +1625,7 @@ class RagSearchToolkit:
                     "sql": {
                         "type": "string",
                         "description": (
-                            f"One SELECT statement over the table {SQL_TABLE_NAME}, e.g. "
-                            f"SELECT count(*) FROM {SQL_TABLE_NAME}."
+                            f"One SELECT statement over the table(s) {', '.join(tables)}, e.g. {example}"
                         ),
                     },
                 },
@@ -1440,19 +1636,33 @@ class RagSearchToolkit:
         )
 
     def _sql_error_hint(self, kind: str) -> str:
+        tables = self._sql_tables()
         if kind in ("timeout", "resources"):
             return "Make the query cheaper: filter with WHERE, aggregate, and do not join the table with itself."
         if kind == "rejected":
-            return f"Send one SELECT statement that reads only the table {SQL_TABLE_NAME}."
+            if list(tables) == [SQL_TABLE_NAME]:
+                return f"Send one SELECT statement that reads only the table {SQL_TABLE_NAME}."
+            return (
+                "Send one SELECT statement that reads only the tables "
+                + ", ".join(tables)
+                + "."
+            )
+        if list(tables) == [SQL_TABLE_NAME]:
+            return (
+                f"Correct the SQL (DuckDB dialect) and call again. The table is {SQL_TABLE_NAME}; "
+                f"columns: {self._sql_column_list(30)}."
+            )
         return (
-            f"Correct the SQL (DuckDB dialect) and call again. The table is {SQL_TABLE_NAME}; "
-            f"columns: {self._sql_column_list(30)}."
+            "Correct the SQL (DuckDB dialect) and call again. Tables: "
+            + self._sql_table_summary(15)
+            + "."
         )
 
     def _query_table(self, sql: str) -> Dict[str, Any]:
         try:
             result = run_readonly_query(
-                self.engine.data, sql, max_rows=self.sql_max_rows, timeout_seconds=self.sql_timeout_seconds
+                self._sql_tables(), sql,
+                max_rows=self.sql_max_rows, timeout_seconds=self.sql_timeout_seconds,
             )
         except SqlQueryError as error:
             raise _ToolError("invalid_arguments", error.message, self._sql_error_hint(error.kind)) from error

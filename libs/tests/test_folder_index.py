@@ -201,14 +201,19 @@ def test_list_of_paths_builds_one_engine(tmp_path, embedding_model):
     assert engine.ingestion_diagnostics["kind"] == "list"
 
 
-def test_list_naming_a_table_raises_and_says_to_index_it_alone(tmp_path, embedding_model):
+def test_list_naming_a_table_indexes_it_beside_the_documents(tmp_path, embedding_model):
+    # ADR-0019 supersedes the ADR-0016 documents-only list: a table named in
+    # a list joins the index instead of raising.
     table = tmp_path / "claims.csv"
     table.write_text("claim_id\nCLM-1\n", encoding="utf-8")
     doc = tmp_path / "a.txt"
     doc.write_text("harbour", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="index a table on its own|Index a table on its own"):
-        _setup(tmp_path, [doc, table])
+    engine = _setup(tmp_path, [doc, table])
+
+    assert engine.source_paths() == ["a.txt", "claims.csv"]
+    assert engine.ingestion_diagnostics["kind"] == "multi_source"
+    assert list(engine.tables) == ["claims", "data"]
 
 
 def test_list_errors_are_clear(tmp_path, embedding_model):

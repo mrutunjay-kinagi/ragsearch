@@ -27,7 +27,7 @@ print(toolkit.call("get_record", {"record_id": 99}))
 | `describe_index` | none | The source, the record count and, for tables, the columns and their types |
 | `grep` | `pattern`, optional `field`, `ignore_case`, `regex`, `max_matches` | The records that contain an exact string, in record order, each with `record_id`, `field` and a snippet. See [Exact-match lookups](#exact-match-lookups-with-grep) |
 | `answer` | `query`, `top_k` | An answer written by the engine's own LLM, with citations. Only with `as_tools(include_answer=True)` |
-| `query_table` | `sql` | The rows of one read-only SQL query over the table. Only with `as_tools(include_sql=True)`; see "Filters, counts and aggregates with SQL" below |
+| `query_table` | `sql` | The rows of one read-only SQL query over the table or tables. Only with `as_tools(include_sql=True)`; see "Filters, counts and aggregates with SQL" below |
 
 A record from a table (CSV, JSON, Parquet) has `fields`, the row's columns. A record from a document (PDF, DOCX, HTML, Markdown, text) is a passage: it has `text`, `source` (the file name) and `chunk_index`, and `get_record` adds `prev_record_id` and `next_record_id` so the model can read on either side of a hit.
 
@@ -270,7 +270,7 @@ To give the same tools to an agent you do not write yourself, see [Serving an in
 
 ## Filters, counts and aggregates with SQL
 
-Semantic search finds rows by meaning. It cannot count them, filter on a column exactly, sort or aggregate. For a table (CSV, JSON, Parquet), `include_sql=True` adds a `query_table` tool that runs one read-only SQL query. It needs the optional `sql` extra, which installs [DuckDB](https://duckdb.org):
+Semantic search finds rows by meaning. It cannot count them, filter on a column exactly, sort or aggregate. When the index holds a table (CSV, JSON, Parquet), alone or beside documents in a multi-source index, `include_sql=True` adds a `query_table` tool that runs one read-only SQL query over the table or tables, joins included. A single table is named `data`; in a multi-source index each table is named from its file (`claims.csv` becomes `claims`, collisions numbered in list order), one table beside documents also answers to `data`, and several tables have no `data` alias. `describe_index` lists every source with its kind, record count, SQL table name and columns. It needs the optional `sql` extra, which installs [DuckDB](https://duckdb.org):
 
 ```bash
 pip install 'ragsearch[sql]'
@@ -306,7 +306,7 @@ Rows are returned while they fit `max_result_tokens`, so the model should aggreg
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `include_sql` | `False` | Offer `query_table`. Raises `ValueError` for a document engine, or when the extra is not installed |
+| `include_sql` | `False` | Offer `query_table`. Raises `ValueError` for an engine with no table, or when the extra is not installed |
 | `sql_max_rows` | 1000 | A query that produces more rows is stopped there |
 | `sql_timeout_seconds` | 10 | A query that runs longer is interrupted |
 
@@ -316,8 +316,8 @@ A query that is refused, fails, or runs out of time comes back as an `invalid_ar
 
 The SQL comes from a model, so ragsearch treats it as untrusted: it can be wrong, and text in your data can try to steer it. Each query runs in its own in-memory DuckDB database, which is discarded afterwards, and is held by several independent checks:
 
-1. **One `SELECT`.** Exactly one statement, and it must read: `SELECT`, `WITH ... SELECT`, `DESCRIBE data` or `SUMMARIZE data`. `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `DROP`, `COPY`, `ATTACH`, `INSTALL`, `LOAD`, `PRAGMA`, `SET`, `EXPORT` and several statements in one call are refused, also when hidden behind comments.
-2. **Only `data`.** The query's syntax tree may refer to the table `data` and its own CTEs, and to five table functions (`range`, `generate_series`, `unnest`, `json_each`, `json_tree`). `read_csv`, `read_parquet`, file names used as tables, DuckDB's system tables and settings are refused.
+1. **One `SELECT`.** Exactly one statement, and it must read: `SELECT`, `WITH ... SELECT`, `DESCRIBE <table>` or `SUMMARIZE <table>`. `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `DROP`, `COPY`, `ATTACH`, `INSTALL`, `LOAD`, `PRAGMA`, `SET`, `EXPORT` and several statements in one call are refused, also when hidden behind comments.
+2. **Only the registered tables.** The query's syntax tree may refer to the index's tables (`data` for a single table, the named tables of a multi-source index) and its own CTEs, and to five table functions (`range`, `generate_series`, `unnest`, `json_each`, `json_tree`). `read_csv`, `read_parquet`, file names used as tables, DuckDB's system tables and settings are refused.
 3. **A sandbox underneath.** DuckDB's external access and its local file system are switched off, extensions cannot be installed or loaded, there is no temporary directory, and the configuration is locked. Reading or writing a file or the network fails even for a query that got past the first two checks.
 4. **Bounds.** The row limit, the timeout, and a 1 GB memory limit. Because DuckDB cannot be interrupted while it plans a query or inside one function call, the query text is limited to 10,000 characters, subqueries in expressions and lambdas may nest 8 levels deep, and functions whose cost in one call is unbounded are refused (`repeat`, `rpad`, `lpad`, `levenshtein` and the other edit-distance functions).
 
@@ -325,12 +325,12 @@ Your DataFrame is never changed: DuckDB scans it and has no way to write to it.
 
 What the tool does not do: it does not restrict which columns or rows of the table the model can read. If the table holds data the agent's user must not see, do not offer the tool. A query can also use CPU for up to the timeout, and the timeout is not a hard bound: the limits in point 4 keep the phases that cannot be interrupted short, but one function call on a very large generated value (sorting a list of a hundred million numbers) can still run several seconds past it. The memory limit covers DuckDB; turning a very large value into JSON can use about as much again. If you need hard bounds, run the toolkit in a process you can kill. See [ADR-0009](./adr/ADR-0009-structured-aggregation-readonly-sql.md) for the design.
 
-To run a query from your own code with the same protections, use `ragsearch.sql.run_readonly_query(rag_engine.data, "SELECT ...")`.
+To run a query from your own code with the same protections, use `ragsearch.sql.run_readonly_query(rag_engine.data, "SELECT ...")` for one table as `data`, or `run_readonly_query(rag_engine.tables, "SELECT ...")` for a multi-source engine's named tables.
 
 ## Limits
 
 - Exact identifiers and names are found in `keyword` and `hybrid` mode ([ADR-0013](./adr/ADR-0013-hybrid-search.md)), by whole words only: no stemming, prefix or fuzzy matching.
 - `grep` finds any exact substring or pattern, including part of an identifier or a quoted phrase, but it scans every record and does not rank by relevance. In a document it searches each passage on its own, so a phrase that runs from one passage into the next is not found.
-- Filters, counts and aggregates over table columns ("how many claims were denied") need the SQL tool described above (`include_sql=True`, tables only). Without it they are not reliable.
-- One engine covers one file, or one folder of documents. For a folder, `describe_index` lists the files with their passage counts, and `search` and `grep` take an optional `source` (a file path as reported in results, or a glob such as `*.pdf`) to narrow to part of the folder; an unknown `source` is a structured error listing the files. Tables cannot join a folder index yet.
+- Filters, counts and aggregates over table columns ("how many claims were denied") need the SQL tool described above (`include_sql=True`, and at least one table in the index). Without it they are not reliable.
+- One engine covers one file, one folder of documents, or a list mixing documents, a folder and tables. `describe_index` lists the sources with their kinds and record counts, and `search` and `grep` take an optional `source` (a file path as reported in results, or a glob such as `*.pdf`) to narrow to part of the index; an unknown `source` is a structured error listing the files. A table inside a folder joins only when named in the list.
 - The toolkit works the same on a ChromaDB-backed engine (`setup(..., use_chromadb=True)`) as on the default FAISS backend.

@@ -63,6 +63,7 @@ as `io.github.mrutunjay-kinagi/ragsearch` (0.4.0).
 - **A folder of documents as one index** (accepted, implemented) → [ADR-0016](./adr/ADR-0016-document-folders.md)
 - **Persistent index cache** (accepted) → [ADR-0017](./adr/ADR-0017-persistent-index-cache.md)
 - **Connectors, local folder watch first** (proposed, prototype implemented; Drive design note) → [ADR-0018](./adr/ADR-0018-connectors-local-watch-first.md)
+- **A multi-source index, documents and tables behind one engine** (accepted, implemented) → [ADR-0019](./adr/ADR-0019-multi-source-index.md)
 
 ## Support
 

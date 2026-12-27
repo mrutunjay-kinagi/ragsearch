@@ -27,8 +27,11 @@ Example usage (ChromaDB):
 
 A folder of documents, or a list of document paths, builds one engine over
 all of them (ADR-0016): ``setup("contracts/")`` or
-``setup(["a.pdf", "b.docx"])``. Documents only in this version; tables are
-indexed on their own.
+``setup(["a.pdf", "b.docx"])``. A list can also mix documents, folders and
+tables (ADR-0019): ``setup(["contracts/", "claims.csv", "regions.csv"])``
+puts several tables behind one engine and tool set, joinable by SQL name.
+Tables inside a folder alone are still skipped and reported; name the table
+in the list to index it.
 
 With ``cache_dir=...`` the built index is saved to that directory and reloaded
 on a later setup() over unchanged sources, skipping parsing, chunking,
@@ -67,7 +70,12 @@ from .embedding_models import (
 )
 from .llm_clients import create_llm_client
 from .parsers import FallbackParser, LiteParseAdapter, get_parser
-from .chunking import ChunkingStrategy, default_unstructured_chunking_strategy, describe_chunking_strategy
+from .chunking import (
+    ChunkingStrategy,
+    RowChunkingStrategy,
+    default_unstructured_chunking_strategy,
+    describe_chunking_strategy,
+)
 from .index_cache import (
     INDEX_CACHE_FORMAT_VERSION,
     IndexCacheError,
@@ -361,8 +369,8 @@ def _discover_folder_files(folder: Path, include: list, exclude: list, skip_dir=
             reason = "matches exclude"
         elif path.suffix.lower() in STRUCTURED_EXTENSIONS:
             reason = (
-                "table file: a folder index holds documents only; "
-                "index a table on its own with setup(path)"
+                "table file: a folder index holds documents only; name the table "
+                "in a list with the folder to index both: setup([folder, table])"
             )
         elif path.suffix.lower() not in DOCUMENT_EXTENSIONS:
             reason = f"unsupported file type: {path.suffix or '(no extension)'}"
@@ -379,74 +387,121 @@ def _discover_folder_files(folder: Path, include: list, exclude: list, skip_dir=
     return candidates, skipped
 
 
-def _resolve_document_inputs(data_path, include: list, exclude: list, skip_dir=None) -> Optional[dict]:
+# SQL table names a multi-source index must not hand out as a file's own name:
+# "data" is the single-table name and the alias when exactly one table sits
+# beside documents (ADR-0019), so a data.csv in a multi-source list becomes
+# data_2 rather than shadowing the alias rule.
+_RESERVED_TABLE_NAMES = {"data"}
+# DuckDB reserved words that would need quoting as a table name; a file with
+# one of these stems gets a _table suffix instead (order.csv -> order_table).
+# Kept small and explicit: the full DuckDB list lives behind the sql extra,
+# and setup() must name tables without it.
+_SQL_RESERVED_WORDS = frozenset({
+    "all", "analyse", "analyze", "and", "any", "array", "as", "asymmetric",
+    "authorization", "binary", "both", "case", "cast", "check", "collate",
+    "collation", "column", "constraint", "create", "cross", "current_catalog",
+    "current_date", "current_role", "current_time", "current_timestamp",
+    "current_user", "default", "deferrable", "do", "else", "end", "except",
+    "false", "fetch", "for", "foreign", "freeze", "from", "full", "grant",
+    "group", "having", "ilike", "in", "initially", "inner", "intersect",
+    "into", "is", "isnull", "join", "lateral", "leading", "left", "like",
+    "limit", "localtime", "localtimestamp", "natural", "not", "notnull",
+    "null", "offset", "on", "only", "or", "order", "outer", "overlaps",
+    "placing", "primary", "references", "returning", "right", "select",
+    "session_user", "similar", "some", "symmetric", "table", "tablesample",
+    "then", "to", "trailing", "true", "union", "unique", "user", "using",
+    "variadic", "verbose", "when", "where", "window", "with",
+})
+
+
+def _table_name_for(path: Path, taken: set) -> str:
+    """The deterministic SQL table name for one table file (ADR-0019).
+
+    The file stem, lower-cased, with every run of characters outside
+    ``[a-z0-9_]`` folded to one underscore. A stem that starts with a digit
+    gets a ``t_`` prefix, an empty stem becomes ``table``, a reserved word
+    (or ``data``) gets a ``_table`` or ``_2`` suffix, and a name already
+    taken by an earlier table in the list gets ``_2``, ``_3`` and so on in
+    list order, skipping names other files already claimed. The same list
+    therefore always names its tables the same way.
+    """
+    stem = re.sub(r"[^a-z0-9_]+", "_", path.stem.lower()).strip("_")
+    stem = re.sub(r"_+", "_", stem)[:60].strip("_")
+    if not stem:
+        stem = "table"
+    if stem[0].isdigit():
+        stem = f"t_{stem}"
+    if stem in _SQL_RESERVED_WORDS:
+        stem = f"{stem}_table"
+    name = stem
+    suffix = 2
+    while name in taken or name in _RESERVED_TABLE_NAMES:
+        name = f"{stem}_{suffix}"
+        suffix += 1
+    taken.add(name)
+    return name
+
+
+def _display_base(entries: Sequence[Path]) -> Optional[Path]:
+    """The folder multi-source display paths are relative to (ADR-0019).
+
+    The common parent of the explicit entries: a file contributes its parent
+    folder, a folder contributes its parent too, so the folder's own name
+    stays in its files' display paths (``contracts/a.txt`` beside
+    ``claims.csv``). Relative to that base every source is unambiguous,
+    including two files with the same name in different folders, without
+    printing the whole local path. None when the entries share no base
+    (different Windows drives); display paths then fall back to the paths
+    as given.
+    """
+    parents = [str(entry.resolve().parent) for entry in entries]
+    try:
+        return Path(os.path.commonpath(parents))
+    except ValueError:
+        return None
+
+
+def _display_path(path: Path, base: Optional[Path]) -> str:
+    if base is None:
+        return str(path)
+    return path.resolve().relative_to(base).as_posix()
+
+
+def _candidate(path: Path, display: str, kind: str = "document", table_name: str = "") -> dict:
+    return {"path": path, "display": display, "kind": kind, "table_name": table_name}
+
+
+def _resolve_document_inputs(data_path, include: list, exclude: list, skip_dir=None,
+                             on_error: str = "skip") -> Optional[dict]:
     """Classify ``data_path``: None for a single file, else the multi-file plan.
 
-    A directory, or a list/tuple of paths, is a document collection
-    (ADR-0016). The plan carries the candidate ``(path, display_path)``
-    pairs in indexing order, the files already known to be skipped, and
-    the label the engine and its embedding cache are named after. A single
-    file keeps the historical path through setup() untouched.
+    A directory, or a list/tuple of paths, is a collection. The historical
+    shapes keep their exact behaviour (ADR-0016): a folder of documents, and
+    a list of document paths reported as given, where a missing, unsupported
+    or duplicated entry raises. A list that names a folder or a table is a
+    multi-source index (ADR-0019): documents, folders and tables mix, display
+    paths are relative to the entries' common parent, tables get SQL names,
+    and a missing or unsupported explicit entry follows ``on_error`` (skipped
+    and reported, or raised). The plan carries the candidate files in
+    indexing order, the files already known to be skipped, and the label the
+    engine and its embedding cache are named after. A single file keeps the
+    historical path through setup() untouched.
     """
     if isinstance(data_path, (list, tuple)):
-        if include or exclude:
-            raise ValueError(
-                "include and exclude filter a folder; with a list of paths, list the files you want"
-            )
-        if not data_path:
-            raise ValueError(
-                "data_path is an empty list: pass a folder, a list of document paths, or one file"
-            )
-        candidates = []
-        seen = {}
-        for entry in data_path:
-            if isinstance(entry, (str, os.PathLike)) and not isinstance(entry, Path):
-                entry = Path(entry)
-            if not isinstance(entry, Path):
-                raise TypeError(
-                    "every path in data_path must be a path (str or pathlib.Path), "
-                    f"got {type(entry).__name__}"
-                )
-            if not entry.exists():
-                raise FileNotFoundError(f"Data path does not exist: {entry}")
-            if entry.is_dir():
-                raise ValueError(
-                    f"{entry} is a folder: pass the folder itself to setup(), "
-                    "not inside a list of paths"
-                )
-            if entry.suffix.lower() in STRUCTURED_EXTENSIONS:
-                raise ValueError(
-                    f"{entry} is a table: a list of paths holds documents only. "
-                    "Index a table on its own with setup(path); several tables, and tables "
-                    "with documents, are not supported yet (ADR-0016)."
-                )
-            if entry.suffix.lower() not in DOCUMENT_EXTENSIONS:
-                raise ValueError(
-                    f"Unsupported file type: {entry.suffix or '(no extension)'} for {entry}. "
-                    "A list of paths holds documents: "
-                    + ", ".join(sorted(DOCUMENT_EXTENSIONS))
-                    + "."
-                )
-            key = str(entry.resolve())
-            if key in seen:
-                raise ValueError(f"{entry} is listed twice in data_path; list each file once")
-            seen[key] = entry
-            candidates.append((entry, str(entry)))
-        return {
-            "kind": "list",
-            "source_path": ", ".join(str(path) for path, _ in candidates),
-            "label": _collection_label([path for path, _ in candidates]),
-            "candidates": candidates,
-            "skipped": [],
-        }
+        return _resolve_list_inputs(data_path, include, exclude, skip_dir, on_error)
     if isinstance(data_path, Path) and data_path.is_dir():
         candidates, skipped = _discover_folder_files(data_path, include, exclude, skip_dir=skip_dir)
         return {
             "kind": "folder",
             "source_path": str(data_path),
             "label": data_path.resolve().name or "folder",
-            "candidates": candidates,
+            "candidates": [_candidate(path, relative) for path, relative in candidates],
             "skipped": skipped,
+            "identity_paths": [data_path],
+            "sources": [],
+            "has_documents": True,
+            "has_tables": False,
+            "explicit_folders": [data_path],
         }
     if include or exclude:
         raise ValueError(
@@ -455,8 +510,167 @@ def _resolve_document_inputs(data_path, include: list, exclude: list, skip_dir=N
     return None
 
 
+def _resolve_list_inputs(entries, include: list, exclude: list, skip_dir, on_error: str) -> dict:
+    if not entries:
+        raise ValueError(
+            "data_path is an empty list: pass a folder, a list of paths, or one file"
+        )
+    paths = []
+    for entry in entries:
+        if isinstance(entry, (str, os.PathLike)) and not isinstance(entry, Path):
+            entry = Path(entry)
+        if not isinstance(entry, Path):
+            raise TypeError(
+                "every path in data_path must be a path (str or pathlib.Path), "
+                f"got {type(entry).__name__}"
+            )
+        paths.append(entry)
+
+    # A list is multi-source when it names a folder or a table (ADR-0019).
+    # Anything else is the historical list of documents, errors included.
+    multi = any(
+        (path.exists() and path.is_dir()) or path.suffix.lower() in STRUCTURED_EXTENSIONS
+        for path in paths
+    )
+    if not multi:
+        if include or exclude:
+            raise ValueError(
+                "include and exclude filter a folder; with a list of paths, list the files you want"
+            )
+        candidates = []
+        seen = {}
+        for entry in paths:
+            if not entry.exists():
+                raise FileNotFoundError(f"Data path does not exist: {entry}")
+            if entry.suffix.lower() not in DOCUMENT_EXTENSIONS:
+                raise ValueError(
+                    f"Unsupported file type: {entry.suffix or '(no extension)'} for {entry}. "
+                    "A list of paths holds documents and tables ("
+                    + ", ".join(sorted(DOCUMENT_EXTENSIONS | STRUCTURED_EXTENSIONS))
+                    + "), or a folder of documents."
+                )
+            key = str(entry.resolve())
+            if key in seen:
+                raise ValueError(f"{entry} is listed twice in data_path; list each file once")
+            seen[key] = entry
+            candidates.append(_candidate(entry, str(entry)))
+        return {
+            "kind": "list",
+            "source_path": ", ".join(str(candidate["path"]) for candidate in candidates),
+            "label": _collection_label([candidate["path"] for candidate in candidates]),
+            "candidates": candidates,
+            "skipped": [],
+            "identity_paths": [candidate["path"] for candidate in candidates],
+            "sources": [],
+            "has_documents": True,
+            "has_tables": False,
+            "explicit_folders": [],
+        }
+
+    # Multi-source (ADR-0019). include/exclude filter the folder entries.
+    if (include or exclude) and not any(path.exists() and path.is_dir() for path in paths):
+        raise ValueError(
+            "include and exclude filter a folder; with a list of paths, list the files you want"
+        )
+    base = _display_base(paths)
+    candidates = []
+    skipped = []
+    sources = []
+    taken_table_names: set = set()
+    seen_files: dict = {}
+    explicit_folders = []
+
+    def claim(path: Path, display: str) -> None:
+        key = str(path.resolve())
+        if key in seen_files:
+            raise ValueError(
+                f"{display} is listed twice in data_path (already indexed as "
+                f"{seen_files[key]}); list each file once"
+            )
+        seen_files[key] = display
+
+    for entry in paths:
+        if not entry.exists():
+            if on_error == "raise":
+                raise FileNotFoundError(f"Data path does not exist: {entry}")
+            display = _display_path(entry, base) if base is not None else str(entry)
+            skipped.append({
+                "source_path": display,
+                "status": "skipped",
+                "selected_parser": "",
+                "records": 0,
+                "failure_reason": f"FileNotFoundError: Data path does not exist: {entry}",
+            })
+            logger.warning("Skipping %s: it does not exist", display)
+            continue
+        if entry.is_dir():
+            explicit_folders.append(entry)
+            folder_candidates, folder_skipped = _discover_folder_files(
+                entry, include, exclude, skip_dir=skip_dir
+            )
+            for path, relative in folder_candidates:
+                display = _display_path(path, base)
+                claim(path, display)
+                candidates.append(_candidate(path, display))
+                sources.append({"source": display, "kind": "document"})
+            for item in folder_skipped:
+                # A table inside the folder that is also named explicitly is
+                # indexed through the explicit entry; reporting it as skipped
+                # as well would contradict the source list.
+                skipped_path = entry / item["source_path"]
+                if str(skipped_path.resolve()) in {
+                    str(other.resolve()) for other in paths if other.exists() and not other.is_dir()
+                }:
+                    continue
+                item = dict(item)
+                item["source_path"] = _display_path(skipped_path, base)
+                skipped.append(item)
+            continue
+        suffix = entry.suffix.lower()
+        if suffix in STRUCTURED_EXTENSIONS:
+            display = _display_path(entry, base)
+            claim(entry, display)
+            table_name = _table_name_for(entry, taken_table_names)
+            candidates.append(_candidate(entry, display, "table", table_name))
+            sources.append({"source": display, "kind": "table", "table_name": table_name})
+        elif suffix in DOCUMENT_EXTENSIONS:
+            display = _display_path(entry, base)
+            claim(entry, display)
+            candidates.append(_candidate(entry, display))
+            sources.append({"source": display, "kind": "document"})
+        else:
+            if on_error == "raise":
+                raise ValueError(
+                    f"Unsupported file type: {suffix or '(no extension)'} for {entry}. "
+                    "A list of paths holds documents and tables ("
+                    + ", ".join(sorted(DOCUMENT_EXTENSIONS | STRUCTURED_EXTENSIONS))
+                    + "), or a folder of documents."
+                )
+            display = _display_path(entry, base)
+            skipped.append({
+                "source_path": display,
+                "status": "skipped",
+                "selected_parser": "",
+                "records": 0,
+                "failure_reason": f"unsupported file type: {suffix or '(no extension)'}",
+            })
+            logger.warning("Skipping %s: unsupported file type", display)
+    return {
+        "kind": "multi_source",
+        "source_path": ", ".join(str(path) for path in paths),
+        "label": _collection_label(paths),
+        "candidates": candidates,
+        "skipped": skipped,
+        "identity_paths": list(paths),
+        "sources": sources,
+        "has_documents": any(source["kind"] == "document" for source in sources),
+        "has_tables": any(source["kind"] == "table" for source in sources),
+        "explicit_folders": explicit_folders,
+    }
+
+
 def _collection_label(paths: Sequence[Path]) -> str:
-    """A short name for a list of documents: the common parent folder, or the first file."""
+    """A short name for a list of sources: the common parent folder, or the first file."""
     try:
         common = Path(os.path.commonpath([str(path.resolve().parent) for path in paths]))
         if common.name:
@@ -466,19 +680,37 @@ def _collection_label(paths: Sequence[Path]) -> str:
     return paths[0].stem if paths else "documents"
 
 
-def _load_document_collection(plan: dict, on_error: str) -> tuple:
-    """Parse every candidate file; one bad file does not stop the rest.
+def _table_text_columns(frame: pd.DataFrame) -> tuple:
+    """The columns a table row's search text is built from, as a single-table index picks them."""
+    from .utils import extract_numeric_columns, extract_textual_columns
 
-    Returns ``(data, file_diagnostics)``. ``data`` is the concatenated
-    document frame in candidate order, with ``source_path`` rewritten to
-    the display path (relative to the folder, so duplicate names in
-    different subfolders stay distinct). Raises NoDataFoundError when no
-    file gave any text, and re-raises the first failure when
-    ``on_error="raise"``.
+    return extract_textual_columns(frame), extract_numeric_columns(frame)
+
+
+def _load_document_collection(plan: dict, on_error: str) -> tuple:
+    """Load every candidate file; one bad file does not stop the rest.
+
+    Returns ``(data, file_diagnostics, tables, sources)``. ``data`` is the
+    concatenated record frame in candidate order, with ``source_path``
+    rewritten to the display path (relative to the folder, so duplicate
+    names in different subfolders stay distinct; relative to the common
+    parent for a multi-source list, ADR-0019). A multi-source frame also
+    carries ``source_kind`` and ``table_name`` per record, a table row's
+    ``text`` is its rendered search text and its ``metadata`` the row's
+    fields; ``tables`` holds each table's own frame by SQL name and
+    ``sources`` the per-source record counts. The historical folder and
+    document-list frames keep their exact columns, and empty ``tables`` and
+    ``sources``. Raises NoDataFoundError when no file gave any record, and
+    re-raises the first failure when ``on_error="raise"``.
     """
+    multi = plan["kind"] == "multi_source"
     frames = []
     diagnostics = list(plan["skipped"])
-    for path, display_path in plan["candidates"]:
+    tables: dict = {}
+    loaded_sources: dict = {}
+    for candidate in plan["candidates"]:
+        path = candidate["path"]
+        display_path = candidate["display"]
         entry = {
             "source_path": display_path,
             "status": "success",
@@ -486,9 +718,39 @@ def _load_document_collection(plan: dict, on_error: str) -> tuple:
             "records": 0,
             "failure_reason": "",
         }
+        if multi:
+            entry["kind"] = candidate["kind"]
+            if candidate["table_name"]:
+                entry["table_name"] = candidate["table_name"]
         per_file = {"selected_parser": "", "status": "success", "failure_reason": ""}
         try:
-            frame = _load_unstructured_data(path, diagnostics=per_file)
+            if candidate["kind"] == "table":
+                table = _load_structured_data(path)
+                if table.empty:
+                    raise NoDataFoundError(f"No data found in input file: {path}")
+                from .utils import preprocess_text
+
+                textual_columns, numeric_columns = _table_text_columns(table)
+                rows = []
+                for row in table.to_dict("records"):
+                    rows.append({
+                        "text": preprocess_text(row, textual_columns, numeric_columns),
+                        "metadata": {str(key): value for key, value in row.items()},
+                        "source_path": display_path,
+                        "parser_name": "structured/pandas",
+                        "source_kind": "table",
+                        "table_name": candidate["table_name"],
+                    })
+                frame = pd.DataFrame(rows)
+                tables[candidate["table_name"]] = table
+                per_file["selected_parser"] = "structured/pandas"
+            else:
+                frame = _load_unstructured_data(path, diagnostics=per_file)
+                frame = frame.copy()
+                frame["source_path"] = display_path
+                if multi:
+                    frame["source_kind"] = "document"
+                    frame["table_name"] = ""
         except Exception as exc:
             if on_error == "raise":
                 raise
@@ -498,14 +760,18 @@ def _load_document_collection(plan: dict, on_error: str) -> tuple:
             diagnostics.append(entry)
             logger.warning("Skipping %s: %s", display_path, entry["failure_reason"])
             continue
-        frame = frame.copy()
-        frame["source_path"] = display_path
         entry["status"] = per_file.get("status", "success")
         entry["selected_parser"] = per_file.get("selected_parser", "")
         entry["failure_reason"] = per_file.get("failure_reason", "")
         entry["records"] = int(len(frame))
         diagnostics.append(entry)
         frames.append(frame)
+        if multi:
+            source = {"source": display_path, "kind": candidate["kind"], "records": int(len(frame))}
+            if candidate["kind"] == "table":
+                source["table_name"] = candidate["table_name"]
+                source["columns"] = [str(column) for column in tables[candidate["table_name"]].columns]
+            loaded_sources[display_path] = source
     # One report in indexing order, whatever order skips were discovered in.
     diagnostics.sort(key=lambda item: item["source_path"])
     if not frames:
@@ -522,13 +788,31 @@ def _load_document_collection(plan: dict, on_error: str) -> tuple:
         )
         if len(skipped) > 5:
             shown += f"; and {len(skipped) - 5} more"
+        if not multi:
+            raise NoDataFoundError(
+                f"No documents could be indexed from {plan['source_path']}: "
+                f"every file was skipped. {shown}. "
+                "See ADR-0016: a folder index holds documents only, and hidden files are skipped."
+            )
         raise NoDataFoundError(
-            f"No documents could be indexed from {plan['source_path']}: "
+            f"No records could be indexed from {plan['source_path']}: "
             f"every file was skipped. {shown}. "
-            "See ADR-0016: a folder index holds documents only, and hidden files are skipped."
+            "See ADR-0016 and ADR-0019: a folder holds documents, and tables "
+            "join an index when named in a list."
         )
     data = pd.concat(frames, ignore_index=True)
-    return data, diagnostics
+    # Sources in candidate order, only the ones that loaded.
+    sources = [
+        loaded_sources[candidate["display"]]
+        for candidate in plan["candidates"]
+        if candidate["display"] in loaded_sources
+    ] if multi else []
+    if multi and len(tables) == 1:
+        # One table beside documents also answers to the single-table name,
+        # so existing FROM data queries keep working (ADR-0019). With
+        # several tables there is no data alias: it would be ambiguous.
+        tables = {**tables, "data": next(iter(tables.values()))}
+    return data, diagnostics, tables, sources
 
 
 def _ragsearch_version() -> str:
@@ -562,10 +846,15 @@ def _index_cache_plan(data_path, collection, include_patterns, exclude_patterns,
             # Resolve the folder once; candidate paths under it are then
             # absolute without resolving every file.
             folder_resolved = Path(data_path).resolve()
-            candidate_paths = [folder_resolved / relative for _, relative in collection["candidates"]]
+            candidate_paths = [
+                folder_resolved / candidate["display"] for candidate in collection["candidates"]
+            ]
         else:
-            candidate_paths = [Path(path).resolve() for path, _ in collection["candidates"]]
-        identity_paths = [data_path] if kind == "folder" else candidate_paths
+            candidate_paths = [candidate["path"].resolve() for candidate in collection["candidates"]]
+        # The identity is the explicit entries (the folder itself, the listed
+        # paths), so a file added inside a listed folder invalidates the same
+        # cache slot instead of minting a new one (ADR-0019).
+        identity_paths = collection["identity_paths"]
         label = collection["label"]
         skipped = [
             [item["source_path"], item["failure_reason"]]
@@ -580,9 +869,20 @@ def _index_cache_plan(data_path, collection, include_patterns, exclude_patterns,
         label = data_path.stem
         skipped = []
         is_structured = data_path.suffix in STRUCTURED_EXTENSIONS
+    has_documents = collection["has_documents"] if collection is not None else not is_structured
+    has_tables = collection["has_tables"] if collection is not None else is_structured
     resolved_chunking = chunking_strategy
-    if resolved_chunking is None and not is_structured:
+    if resolved_chunking is None and has_documents:
         resolved_chunking = default_unstructured_chunking_strategy()
+    # Default chunking beside documents keeps table rows whole; a strategy
+    # the caller chose applies to every record (ADR-0019).
+    table_rows_single_chunk = bool(
+        collection is not None
+        and collection["kind"] == "multi_source"
+        and chunking_strategy is None
+        and has_documents
+        and has_tables
+    )
     config = {
         "ragsearch_version": _ragsearch_version(),
         "kind": kind,
@@ -609,20 +909,29 @@ def _index_cache_plan(data_path, collection, include_patterns, exclude_patterns,
         # Which parser would read the documents; tables do not use one.
         # The resolved lit executable (env override or PATH), so installing or
         # removing LiteParse invalidates a cached index instead of serving
-        # text parsed the other way.
-        "liteparse_cli": "" if is_structured else (LiteParseAdapter.resolve_cli() or ""),
+        # text parsed the other way. Tables do not use a parser.
+        "liteparse_cli": (LiteParseAdapter.resolve_cli() or "") if has_documents else "",
     }
     if collection is not None:
         config["on_error"] = on_error
-    if kind == "folder":
+    if kind == "folder" or (collection is not None and collection["explicit_folders"]):
         config["include"] = list(include_patterns)
         config["exclude"] = list(exclude_patterns)
+    if collection is not None and collection["kind"] == "multi_source":
+        # Source kinds and SQL table names decide what the restored index
+        # means; a naming change must rebuild, not serve stale names.
+        config["sources"] = [
+            [source["source"], source["kind"], source.get("table_name", "")]
+            for source in collection["sources"]
+        ]
+        config["table_rows_single_chunk"] = table_rows_single_chunk
     return {
         "stem": cache_key_stem(label, kind, identity_paths),
         "candidate_paths": candidate_paths,
         "skipped": skipped,
         "config": config,
         "is_structured": is_structured,
+        "table_rows_single_chunk": table_rows_single_chunk,
     }
 
 def _validate_setup_options(*, search_mode, on_error, max_embedding_tokens, embedding_provider,
@@ -720,11 +1029,22 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
       (ADR-0016). The folder is read recursively, hidden files are skipped, files are
       ordered by path, and every result names its file by a path relative to the folder.
       Tables and unsupported files in the folder are skipped and reported in
-      ``engine.ingestion_diagnostics["files"]``; a list that names a table raises instead.
+      ``engine.ingestion_diagnostics["files"]``.
+    - A list mixing documents, folders and tables (ADR-0019), or several tables:
+      one multi-source engine. Results name their file by a path relative to the
+      entries' common parent folder, citations carry ``source_kind`` and a table
+      row's ``table_name``, ``engine.sources`` lists every source with its kind and
+      record count, and ``engine.tables`` holds each table's own frame by its SQL
+      name (the file stem, sanitised, collisions numbered in list order; one table
+      beside documents also answers to ``data``, several tables have no ``data``
+      alias). ``as_tools(include_sql=True)`` then offers ``query_table`` over all
+      of them, joins included.
 
     Args:
         data_path: The path to one data file (structured or unstructured), a folder of
-            documents, or a list of document paths. A single path behaves exactly as before.
+            documents, a list of document paths, or a list mixing documents, folders
+            and tables. A single path, a folder and a document list behave exactly as
+            before.
         llm_api_key (str): API key for the LLM provider (Cohere by default). Required for cohere and
             openai; not needed for ollama or when llm_provider is None.
         use_chromadb (bool): Whether to use ChromaDB instead of FAISS (default: False). Needs the
@@ -739,7 +1059,9 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         embeddings_dir (str): Optional directory for local embedding manifest/cache files.
         chunking_strategy: Optional text chunking strategy for retrieval indexing. Defaults to
             overlapping word windows for unstructured files (PDF, DOCX, HTML, text) and to one chunk
-            per row for structured files (CSV, JSON, Parquet).
+            per row for structured files (CSV, JSON, Parquet). In a multi-source list the default
+            chunks documents and keeps table rows whole; a strategy given here applies to every
+            record.
         reranker: Optional result reranker applied after retrieval.
         candidate_k (Optional[int]): How many results the reranker is given per search. Default: ``top_k``
             without a reranker, ``max(4 * top_k, 20)`` with one. Never fewer than ``top_k``.
@@ -778,20 +1100,23 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
             chunk-only context. answer(whole_document_context=...) overrides it per call.
         include: Glob pattern(s) a file in a folder must match to be indexed, matched
             against its path relative to the folder (``include=["**/*.pdf"]``; a pattern
-            with no slash matches a file name at any depth). Folder only.
+            with no slash matches a file name at any depth). Folder entries only.
         exclude: Glob pattern(s) that remove files from a folder index, matched the same
-            way. Folder only.
-        on_error (str): For a folder or a list, what a file that fails to parse does:
+            way. Folder entries only.
+        on_error (str): For a folder or a list, what a file that fails to load does:
             "skip" (default) indexes the rest and reports the file in
             ``ingestion_diagnostics["files"]``; "raise" stops setup() with that error.
-            setup() raises either way when no file gave any text.
+            In a multi-source list a missing or unsupported explicit entry follows
+            on_error too; in a document-only list it raises either way, as before.
+            A duplicated file always raises. setup() raises either way when no file
+            gave any record.
         max_embedding_tokens (Optional[int]): Refuse to index when the estimated tokens
             of the text to embed exceed this, checked before any embedding request, so a
             folder cannot spend more than intended. None (default) sets no limit. The
             estimate counts the whole text, so a warm embedding cache can make the real
             spend lower.
         cache_dir (str or Path): Opt-in persistent index cache directory (ADR-0017). The
-            first setup() over a file, folder or list of documents builds the index as usual
+            first setup() over a file, folder or list builds the index as usual
             and saves it there (parsed and chunked records, keyword postings and, for an
             embedded engine, the vectors); a later setup() with the same cache_dir over
             unchanged sources reloads it, skipping parsing, chunking, tokenizing and
@@ -867,13 +1192,14 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
     exclude_patterns = _validate_glob_patterns(exclude, "exclude")
 
     # A path given as text (or any os.PathLike) is accepted as well as a Path.
-    # A list or tuple of paths, and a folder, are a document collection (ADR-0016).
+    # A list or tuple of paths, and a folder, are a collection (ADR-0016,
+    # ADR-0019): documents, or a multi-source mix with folders and tables.
     if isinstance(data_path, (str, os.PathLike)) and not isinstance(data_path, Path):
         data_path = Path(data_path)
     if not isinstance(data_path, (Path, list, tuple)):
         raise TypeError(
-            "data_path must be a path (str or pathlib.Path), a folder, or a list of document "
-            f"paths, got {type(data_path).__name__}"
+            "data_path must be a path (str or pathlib.Path), a folder, or a list of paths, "
+            f"got {type(data_path).__name__}"
         )
     if isinstance(data_path, Path) and not data_path.exists():
         raise FileNotFoundError(f"Data path does not exist: {data_path}")
@@ -881,12 +1207,15 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
     collection = _resolve_document_inputs(
         data_path, include_patterns, exclude_patterns,
         skip_dir=Path(cache_dir) if cache_dir is not None else None,
+        on_error=on_error,
     )
     if (
         cache_dir is not None
         and collection is not None
-        and collection["kind"] == "folder"
-        and Path(cache_dir).resolve() == data_path.resolve()
+        and any(
+            Path(cache_dir).resolve() == folder.resolve()
+            for folder in collection["explicit_folders"]
+        )
     ):
         raise ValueError(
             "cache_dir must not be the folder being indexed; put the index cache in a "
@@ -956,11 +1285,19 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
                 index_cache_diagnostics["reason"] = miss_reason
                 logger.info("Index cache miss: %s. Building the index.", miss_reason)
 
+    sources: list = []
+    tables: dict = {}
     if cached_entry is not None:
         data = cached_entry["data"]
         ingestion_diagnostics = dict(cached_entry["ingestion_diagnostics"])
         is_structured = cached_entry["is_structured"]
         file_name = cached_entry["file_name"]
+        sources = cached_entry.get("sources") or []
+        tables = dict(cached_entry.get("tables") or {})
+        if sources and len(tables) == 1:
+            tables["data"] = next(iter(tables.values()))
+        if is_structured and not tables:
+            tables = {"data": data}
     else:
         if collection is not None:
             ingestion_diagnostics = {
@@ -971,8 +1308,12 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
                 "kind": collection["kind"],
                 "files": [],
             }
-            data, file_diagnostics = _load_document_collection(collection, on_error)
+            data, file_diagnostics, tables, sources = _load_document_collection(
+                collection, on_error
+            )
             ingestion_diagnostics["files"] = file_diagnostics
+            if sources:
+                ingestion_diagnostics["sources"] = sources
             parsers = sorted({item["selected_parser"] for item in file_diagnostics if item["selected_parser"]})
             ingestion_diagnostics["selected_parser"] = ", ".join(parsers)
             skipped = [item for item in file_diagnostics if item["status"] == "skipped"]
@@ -1009,6 +1350,7 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
                 raise NoDataFoundError(f"No data found in input file: {data_path}")
             is_structured = data_path.suffix in STRUCTURED_EXTENSIONS
             file_name = data_path.name
+            tables = {"data": data} if is_structured else {}
 
     return _finish_setup(
         data,
@@ -1021,7 +1363,14 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         chromadb_sqlite_path=chromadb_sqlite_path,
         chromadb_collection_name=chromadb_collection_name,
         embeddings_dir=embeddings_dir,
-        chunking_strategy=chunking_strategy,
+        chunking_strategy=(
+            RowChunkingStrategy()
+            if chunking_strategy is None
+            and collection is not None
+            and collection["kind"] == "multi_source"
+            and not collection["has_documents"]
+            else chunking_strategy
+        ),
         reranker=reranker,
         candidate_k=candidate_k,
         observability_max_events=observability_max_events,
@@ -1043,6 +1392,17 @@ def setup(data_path: Union[PathInput, Sequence[PathInput]],
         cache_plan=cache_plan,
         cache_files=cache_files,
         index_cache_diagnostics=index_cache_diagnostics,
+        sources=sources,
+        tables=tables,
+        table_rows_single_chunk=bool(
+            cache_plan["table_rows_single_chunk"]
+            if cache_plan is not None
+            else collection is not None
+            and collection["kind"] == "multi_source"
+            and chunking_strategy is None
+            and collection["has_documents"]
+            and collection["has_tables"]
+        ),
     )
 
 
@@ -1057,7 +1417,8 @@ def _finish_setup(data, *, is_structured, file_name, ingestion_diagnostics, setu
                   whole_document_context=True, on_error="skip", max_embedding_tokens=None,
                   embedding_cache_id=None,
                   cached_entry=None, cache_path=None, cache_plan=None, cache_files=None,
-                  index_cache_diagnostics=None):
+                  index_cache_diagnostics=None, sources=None, tables=None,
+                  table_rows_single_chunk=False):
     """Build the engine over already-loaded ``data``; the tail of setup().
 
     Folder re-indexing (ragsearch.folder_reindex) assembles the document
@@ -1239,6 +1600,9 @@ def _finish_setup(data, *, is_structured, file_name, ingestion_diagnostics, setu
         prebuilt_index_data=cached_entry["index_data"] if cached_entry is not None else None,
         prebuilt_lexical_index=cached_entry["lexical_index"] if cached_entry is not None else None,
         prebuilt_embeddings=cached_entry["vectors"] if cached_entry is not None else None,
+        sources=sources,
+        tables=tables,
+        table_rows_single_chunk=table_rows_single_chunk,
         embedding_cache_id=embedding_cache_id,
     )
 
@@ -1288,6 +1652,12 @@ def _finish_setup(data, *, is_structured, file_name, ingestion_diagnostics, setu
                     index_data=engine.index_data,
                     lexical_index=engine.lexical_index,
                     vectors=vectors,
+                    sources=sources or [],
+                    tables={
+                        name: frame
+                        for name, frame in (tables or {}).items()
+                        if name != "data"
+                    } if sources else {},
                 )
                 index_cache_diagnostics["saved"] = True
                 index_cache_diagnostics["records"] = int(len(engine.index_data))

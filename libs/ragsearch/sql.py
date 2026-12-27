@@ -7,14 +7,16 @@ Read-only SQL over an engine's table (#148, ADR-0009).
     result = run_readonly_query(engine.data, "SELECT status, count(*) FROM data GROUP BY status")
     result.columns, result.rows
 
-The DataFrame is visible to the query as one table named ``data`` (``TABLE_NAME``). The query text
+A single DataFrame is visible to the query as one table named ``data`` (``TABLE_NAME``); a mapping
+of name to DataFrame registers each frame under its name, so one query can join several tables
+(ADR-0019). The query text
 is treated as untrusted: it usually comes from a model, which can be wrong or steered by text in
 the data. Every query runs in its own in-memory DuckDB database that is thrown away afterwards, and
 is checked and contained in layers:
 
 1. Statement check: exactly one statement, of DuckDB's statement type ``SELECT``, starting with
    ``SELECT``, ``WITH``, ``FROM``, ``VALUES``, ``DESCRIBE`` or ``SUMMARIZE``.
-2. Syntax-tree check: the only table is ``data`` (plus the query's own CTEs), the only table
+2. Syntax-tree check: the only tables are the registered ones (plus the query's own CTEs), the only table
    functions are the ones in ``ALLOWED_TABLE_FUNCTIONS``, and a few scalar functions are refused.
 3. Sandbox: external access is disabled, the local file system is disabled, there is no temporary
    directory, extensions cannot be installed or loaded, memory and threads are capped, and the
@@ -83,10 +85,21 @@ DENIED_SCALAR_FUNCTIONS = frozenset(
 _ALLOWED_FIRST_KEYWORDS = frozenset({"select", "with", "from", "values", "describe", "summarize"})
 _ALLOWED_SHOW_TYPES = frozenset({"DESCRIBE", "SUMMARY"})
 
-_ONLY_SELECT = (
-    f"Only one read-only SELECT statement over the table '{TABLE_NAME}' is allowed "
-    "(SELECT, WITH ... SELECT, DESCRIBE data, SUMMARIZE data)."
-)
+def _only_select(allowed_tables) -> str:
+    names = sorted(allowed_tables)
+    if names == [TABLE_NAME]:
+        return (
+            f"Only one read-only SELECT statement over the table '{TABLE_NAME}' is allowed "
+            "(SELECT, WITH ... SELECT, DESCRIBE data, SUMMARIZE data)."
+        )
+    shown = ", ".join(f"'{name}'" for name in names)
+    return (
+        f"Only one read-only SELECT statement over the tables {shown} is allowed "
+        "(SELECT, WITH ... SELECT, DESCRIBE <table>, SUMMARIZE <table>)."
+    )
+
+
+_ONLY_SELECT = _only_select({TABLE_NAME})
 
 # Applied when the database is created, before any query text is seen. Only settings that do not
 # depend on each other belong here: DuckDB applies them in an order that differs between platforms.
@@ -146,18 +159,46 @@ def import_duckdb():
     return duckdb
 
 
+def _as_tables(data) -> dict:
+    """``data`` as a ``{table name: DataFrame}`` mapping.
+
+    A plain DataFrame is the historical single table, named ``data``. A
+    mapping registers each frame under its key (ADR-0019); names must be
+    plain SQL identifiers, lower-cased here so the syntax-tree check and
+    DuckDB agree on them whatever case the query uses.
+    """
+    if isinstance(data, dict):
+        if not data:
+            raise SqlQueryError("No tables were given to query.", kind="rejected")
+        tables = {}
+        for name, frame in data.items():
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                raise SqlQueryError(
+                    f"Table name {name!r} is not a plain SQL identifier.", kind="rejected"
+                )
+            if name.lower() in tables:
+                raise SqlQueryError(f"Table name {name!r} is given twice.", kind="rejected")
+            tables[name.lower()] = frame
+        return tables
+    return {TABLE_NAME: data}
+
+
 def _connect(data, memory_limit: str, threads: int):
-    """Open a locked-down in-memory database with ``data`` registered as ``TABLE_NAME``."""
+    """Open a locked-down in-memory database with the table(s) registered."""
     duckdb = import_duckdb()
+    tables = _as_tables(data)
     connection = duckdb.connect(":memory:", config={**_CONNECT_CONFIG, "memory_limit": memory_limit, "threads": threads})
     try:
-        try:
-            # A scan over the caller's frame: DuckDB reads it and has no way to write to it.
-            connection.register(TABLE_NAME, data)
-        except duckdb.Error as error:
-            raise SqlQueryError(
-                f"The table cannot be queried with SQL: {_message(error)}", kind="failed", cause=error
-            ) from error
+        for name, frame in tables.items():
+            try:
+                # A scan over the caller's frame: DuckDB reads it and has no way to write to it.
+                connection.register(name, frame)
+            except duckdb.Error as error:
+                raise SqlQueryError(
+                    f"The table '{name}' cannot be queried with SQL: {_message(error)}",
+                    kind="failed",
+                    cause=error,
+                ) from error
         for statement in _LOCKDOWN_STATEMENTS:
             connection.execute(statement)
     except Exception:
@@ -207,7 +248,7 @@ def _short(name: str) -> str:
     return name if len(name) <= _MAX_NAME_CHARS else name[:_MAX_NAME_CHARS] + "..."
 
 
-def _check_tree(tree: Any, problems: List[str]) -> set:
+def _check_tree(tree: Any, problems: List[str], allowed_tables=frozenset({TABLE_NAME})) -> set:
     """Walk DuckDB's serialized syntax tree, record every reference that is not allowed, and return
     the lower-cased names of the query's CTEs.
 
@@ -258,18 +299,19 @@ def _check_tree(tree: Any, problems: List[str]) -> set:
             continue
         elif node_type == "SHOW_REF":
             if node.get("show_type") not in _ALLOWED_SHOW_TYPES or node.get("table_name") or node.get("schema_name"):
-                problems.append(f"SHOW is not available; use DESCRIBE {TABLE_NAME}")
+                target = TABLE_NAME if set(allowed_tables) == {TABLE_NAME} else "<table>"
+                problems.append(f"SHOW is not available; use DESCRIBE {target}")
         elif node.get("class") == "FUNCTION" and str(node.get("function_name") or "").lower() in DENIED_SCALAR_FUNCTIONS:
             problems.append(f"function '{node['function_name']}' is not allowed")
         stack.extend((value, depth + 1, nested) for value in node.values())
     # Tables are judged once every CTE name is known, wherever in the query the CTE is defined.
     for name in reversed(tables):
-        if name.lower() != TABLE_NAME and name.lower() not in cte_names:
+        if name.lower() not in allowed_tables and name.lower() not in cte_names:
             problems.append(f"table '{_short(name)}' cannot be queried")
     return cte_names
 
 
-def _validated_statement(connection, sql: str):
+def _validated_statement(connection, sql: str, allowed_tables=frozenset({TABLE_NAME})):
     """Return the single SELECT statement in ``sql`` as a DuckDB statement object, or raise ``SqlQueryError``.
 
     Parsing happens on the locked-down connection, because DuckDB's parser itself opens files for
@@ -277,7 +319,7 @@ def _validated_statement(connection, sql: str):
     """
     duckdb = import_duckdb()
     if not isinstance(sql, str) or not sql.strip():
-        raise SqlQueryError("The query is empty. " + _ONLY_SELECT, kind="rejected")
+        raise SqlQueryError("The query is empty. " + _only_select(allowed_tables), kind="rejected")
     if len(sql) > MAX_SQL_CHARS:
         raise SqlQueryError(
             f"The query is {len(sql)} characters long; the limit is {MAX_SQL_CHARS}. Write a shorter query.",
@@ -296,7 +338,7 @@ def _validated_statement(connection, sql: str):
     except duckdb.Error as error:
         raise SqlQueryError(_message(error), kind="failed", cause=error) from error
     except (TypeError, ValueError, RecursionError) as error:
-        raise SqlQueryError("The query could not be read. " + _ONLY_SELECT, kind="rejected", cause=error) from error
+        raise SqlQueryError("The query could not be read. " + _only_select(allowed_tables), kind="rejected", cause=error) from error
     if len(statements) != 1:
         pivot = (
             " DuckDB runs PIVOT without an IN (...) list as two statements; list the values with IN, "
@@ -305,14 +347,14 @@ def _validated_statement(connection, sql: str):
             else ""
         )
         raise SqlQueryError(
-            f"The query holds {len(statements)} statements. " + _ONLY_SELECT + pivot, kind="rejected"
+            f"The query holds {len(statements)} statements. " + _only_select(allowed_tables) + pivot, kind="rejected"
         )
     statement = statements[0]
     statement_type = str(statement.type).rsplit(".", 1)[-1]
     keyword = _first_keyword(sql)
     if statement_type != "SELECT" or keyword not in _ALLOWED_FIRST_KEYWORDS:
         raise SqlQueryError(
-            f"{keyword.upper() or statement_type} statements are not allowed. " + _ONLY_SELECT, kind="rejected"
+            f"{keyword.upper() or statement_type} statements are not allowed. " + _only_select(allowed_tables), kind="rejected"
         )
 
     try:
@@ -320,26 +362,30 @@ def _validated_statement(connection, sql: str):
         tree = json.loads(serialized)
     except (duckdb.Error, ValueError, TypeError, RecursionError) as error:
         raise SqlQueryError(
-            "The query could not be analysed (it may be nested too deeply). " + _ONLY_SELECT,
+            "The query could not be analysed (it may be nested too deeply). " + _only_select(allowed_tables),
             kind="rejected",
             cause=error,
         ) from error
     if not isinstance(tree, dict) or tree.get("error") or len(tree.get("statements") or []) != 1:
         detail = str(tree.get("error_message") or "") if isinstance(tree, dict) else ""
         raise SqlQueryError(
-            ("This form of query is not supported" + (f" ({detail})" if detail else "") + ". ") + _ONLY_SELECT,
+            ("This form of query is not supported" + (f" ({detail})" if detail else "") + ". ") + _only_select(allowed_tables),
             kind="rejected",
         )
     problems: List[str] = []
-    cte_names = _check_tree(tree, problems)
+    cte_names = _check_tree(tree, problems, allowed_tables)
     # A CTE may not take the name of a system view: outside the CTE's scope that name would
     # still reach the system view.
-    shadowing = sorted((cte_names & _catalog_relations(connection)) - {TABLE_NAME})
+    shadowing = sorted((cte_names & _catalog_relations(connection)) - set(allowed_tables))
     problems = [f"a CTE cannot be named '{_short(name)}'" for name in shadowing] + problems
     if problems:
         unique = list(dict.fromkeys(problems))
+        names = ", ".join(f"'{name}'" for name in sorted(allowed_tables))
+        only = f"Only the table {names} can be queried." if len(allowed_tables) == 1 else (
+            f"Only the tables {names} can be queried."
+        )
         raise SqlQueryError(
-            "Not allowed: " + "; ".join(unique[:5]) + f". Only the table '{TABLE_NAME}' can be queried.",
+            "Not allowed: " + "; ".join(unique[:5]) + ". " + only,
             kind="rejected",
         )
     return statement
@@ -376,17 +422,33 @@ def check_limits(max_rows: int, timeout_seconds: float) -> None:
 def describe_table(data, *, memory_limit: str = DEFAULT_MEMORY_LIMIT, threads: int = DEFAULT_THREADS) -> List[Tuple[str, str]]:
     """The ``(column name, DuckDB type)`` pairs of ``data`` as queries see them.
 
-    Raises ``SqlQueryError`` when DuckDB cannot read the frame (no columns, or a column type it
-    does not support).
+    ``data`` is one DataFrame (the table ``data``). For several tables use
+    ``describe_tables``. Raises ``SqlQueryError`` when DuckDB cannot read the
+    frame (no columns, or a column type it does not support).
     """
+    return describe_tables(data, memory_limit=memory_limit, threads=threads)[TABLE_NAME]
+
+
+def describe_tables(data, *, memory_limit: str = DEFAULT_MEMORY_LIMIT, threads: int = DEFAULT_THREADS) -> dict:
+    """``{table name: [(column name, DuckDB type), ...]}`` for one frame or a name-to-frame mapping."""
     duckdb = import_duckdb()
-    connection = _connect(data, memory_limit, threads)
+    tables = _as_tables(data)
+    connection = _connect(tables, memory_limit, threads)
     try:
-        return [(str(row[0]), str(row[1])) for row in connection.execute(f"DESCRIBE {TABLE_NAME}").fetchall()]
-    except duckdb.Error as error:
-        raise SqlQueryError(
-            f"The table cannot be queried with SQL: {_message(error)}", kind="failed", cause=error
-        ) from error
+        described = {}
+        for name in tables:
+            try:
+                described[name] = [
+                    (str(row[0]), str(row[1]))
+                    for row in connection.execute(f'DESCRIBE "{name}"').fetchall()
+                ]
+            except duckdb.Error as error:
+                raise SqlQueryError(
+                    f"The table '{name}' cannot be queried with SQL: {_message(error)}",
+                    kind="failed",
+                    cause=error,
+                ) from error
+        return described
     finally:
         connection.close()
 
@@ -410,10 +472,14 @@ def reserved_words() -> frozenset:
 
 
 def validate_query(data, sql: str, *, memory_limit: str = DEFAULT_MEMORY_LIMIT, threads: int = DEFAULT_THREADS) -> None:
-    """Raise ``SqlQueryError`` if ``sql`` is not a single allowed SELECT over ``data``. Does not run it."""
-    connection = _connect(data, memory_limit, threads)
+    """Raise ``SqlQueryError`` if ``sql`` is not a single allowed SELECT over ``data``. Does not run it.
+
+    ``data`` is one DataFrame (the table ``data``) or a name-to-frame mapping.
+    """
+    tables = _as_tables(data)
+    connection = _connect(tables, memory_limit, threads)
     try:
-        _validated_statement(connection, sql)
+        _validated_statement(connection, sql, frozenset(tables))
     finally:
         connection.close()
 
@@ -427,7 +493,8 @@ def run_readonly_query(
     memory_limit: str = DEFAULT_MEMORY_LIMIT,
     threads: int = DEFAULT_THREADS,
 ) -> SqlResult:
-    """Run one read-only SELECT against the DataFrame ``data``, visible as the table ``data``.
+    """Run one read-only SELECT against ``data``: one DataFrame as the table ``data``, or a
+    name-to-frame mapping registered under those names, so one query can join several tables.
 
     Returns at most ``max_rows`` rows; ``truncated`` tells whether there were more. The query is
     interrupted after ``timeout_seconds``. Raises ``SqlQueryError`` when the query is refused
@@ -437,7 +504,8 @@ def run_readonly_query(
     check_limits(max_rows, timeout_seconds)
     duckdb = import_duckdb()
     started = perf_counter()
-    connection = _connect(data, memory_limit, threads)
+    tables = _as_tables(data)
+    connection = _connect(tables, memory_limit, threads)
     timed_out = threading.Event()
 
     def interrupt() -> None:
@@ -451,7 +519,7 @@ def run_readonly_query(
     timer.daemon = True
     try:
         timer.start()  # the limit covers checking the query as well as running it
-        statement = _validated_statement(connection, sql)
+        statement = _validated_statement(connection, sql, frozenset(tables))
         if timed_out.is_set():
             raise SqlQueryError(
                 f"The query was stopped after the time limit of {timeout_seconds:g} seconds.", kind="timeout"
