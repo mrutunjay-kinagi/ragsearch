@@ -93,7 +93,10 @@ def test_finance_cookbook_example():
     # On a build without it the script must say so plainly (exit 2), not
     # fake a combined index; that state is a skip here, with the reason,
     # until the multi-source workstream lands. With it, the full cited
-    # search plus query_table aggregation must run offline.
+    # search plus query_table aggregation must run offline. The
+    # aggregation needs the sql extra, so jobs without duckdb skip here
+    # and the sql jobs (which assert duckdb is importable) run it.
+    pytest.importorskip("duckdb", reason="query_table needs ragsearch[sql]")
     env = {k: v for k, v in os.environ.items()
            if k not in {"COHERE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"}}
     env["PYTHONPATH"] = os.pathsep.join(
