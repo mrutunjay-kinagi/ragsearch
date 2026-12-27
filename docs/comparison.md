@@ -20,7 +20,7 @@ choice, it says so.
 | | ragsearch | LangChain | LlamaIndex | Vector database (Pinecone, Qdrant, Weaviate, pgvector, Chroma) |
 |---|---|---|---|---|
 | What it is | Agent search tools over your own files and tables | Framework for LLM apps: chains, agents, integrations | Data framework for LLM apps: ingestion, indexing, querying | Storage and similarity search over vectors |
-| Unit of work | One file, one table, or one folder of documents per engine | Whatever you compose | Indexes over data sources you connect | Collections of vectors with metadata |
+| Unit of work | One file, one table, a folder of documents, or a list mixing documents and tables per engine | Whatever you compose | Indexes over data sources you connect | Collections of vectors with metadata |
 | Tables and documents | Both, behind the same `setup()` and the same tools | Via loaders and retrievers you wire up | Via readers and indexes you wire up | Documents as vectors; tables are your problem |
 | Exact match and SQL | Built in: `grep` tool, opt-in read-only SQL over tables | Possible with extra components | Possible with extra components | Metadata filters; no grep or SQL over source tables |
 | Citations and budgets | Every result cited; per-call caps, session budgets, usage and cost tracking | Depends on what you build | Depends on what you build | Scores and metadata; the rest is yours |
@@ -72,7 +72,7 @@ readers for dozens of formats and services, index structures, query
 engines and agent tooling on top. Choose it when your problem is breadth
 of ingestion (many sources, kept in sync), when you want its index and
 query abstractions, or when its ecosystem already covers your stack.
-ragsearch reads one file or one folder of documents per engine and keeps
+ragsearch reads one file, a folder of documents, or a mixed list of documents and tables per engine and keeps
 the surface small on purpose; it is not trying to be a data platform.
 
 ## When a vector database is the better choice
@@ -91,8 +91,9 @@ can carry with you.
 ## Honest limits of ragsearch
 
 - Alpha software. The API works and is tested, but it is not frozen.
-- One engine covers one file or one folder of documents. Several tables,
-  or tables and documents together behind one tool set, are not there yet.
+- One engine covers one file, one folder of documents, or an explicit
+  list mixing documents, a folder and tables. Tables inside a folder join
+  only when named in the list, and there is no sync or hosted tier.
 - No hosted service, no accounts, no access control, no sync connectors
   today. Local-first is the design, not a missing tier.
 - No OCR: a scanned PDF with no text layer is reported as such, not read.

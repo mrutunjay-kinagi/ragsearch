@@ -148,6 +148,9 @@ class RagSearchEngine:
                  prebuilt_index_data: Optional[pd.DataFrame] = None,
                  prebuilt_lexical_index: Optional[BM25Index] = None,
                  prebuilt_embeddings: Any = None,
+                 sources: Optional[List[Dict[str, Any]]] = None,
+                 tables: Optional[Dict[str, pd.DataFrame]] = None,
+                 table_rows_single_chunk: bool = False,
                  embedding_cache_id: Optional[str] = None):
         """
         Initializes the RAG Search Engine with data, an LLM client, and a vector database.
@@ -184,6 +187,18 @@ class RagSearchEngine:
                 as given, so nothing is parsed, chunked, tokenized or embedded again. The
                 caller is responsible for them matching ``data``, the chunking strategy and
                 the embedding model; setup() checks that through the cache fingerprint.
+            sources: For a multi-source index (ADR-0019), one dict per source file with
+                ``source`` (display path), ``kind`` (``document`` or ``table``), ``records``
+                and, for a table, ``table_name`` and ``columns``. Empty for a single file,
+                a folder or a list of documents, whose behaviour is unchanged.
+            tables: The table frames behind the index, by SQL table name (ADR-0019):
+                ``{"data": frame}`` for one table, the named tables for several, empty
+                when the index holds documents only. ``query_table`` reads these, so a
+                join sees each table's own columns, not the unified search frame.
+            table_rows_single_chunk: In a multi-source index with the default chunking,
+                document records are chunked and table rows stay whole (one record per
+                row, as a single table behaves). A chunking strategy the caller chose
+                applies to every record instead, so setup() leaves this False then.
             embedding_cache_id (str): Explicit identity for the embedding cache, overriding
                 the one derived from the model (its class name plus a string ``model_name``
                 or ``model`` attribute). Pass it for a custom embedding model with neither
@@ -205,6 +220,10 @@ class RagSearchEngine:
         self.file_name = file_name
         self.chunking_strategy = chunking_strategy or RowChunkingStrategy()
         self.chunking_id = describe_chunking_strategy(self.chunking_strategy)
+        if table_rows_single_chunk:
+            # The same strategy chunks table rows differently, so the
+            # embedding manifest identity must say so (ADR-0019).
+            self.chunking_id += "+table_rows_single_chunk"
         if max_context_tokens is not None and max_context_tokens <= 0:
             raise ValueError("max_context_tokens must be > 0 when provided")
         self.max_context_tokens = max_context_tokens
@@ -229,6 +248,11 @@ class RagSearchEngine:
         if not isinstance(whole_document_context, bool):
             raise ValueError("whole_document_context must be a bool")
         self.whole_document_context = whole_document_context
+        # Multi-source index (ADR-0019): the source list and the table frames
+        # by SQL name. Both empty for the historical single-source engines.
+        self.sources: List[Dict[str, Any]] = [dict(source) for source in (sources or [])]
+        self.tables: Dict[str, pd.DataFrame] = dict(tables or {})
+        self.table_rows_single_chunk = bool(table_rows_single_chunk)
         # BM25 index over index_data["combined_text"]; built below when a backend indexes the data.
         self.lexical_index: Optional[BM25Index] = None
         if vector_db is None and not self.embedding_free and self.search_mode != "semantic":
@@ -613,7 +637,12 @@ class RagSearchEngine:
         # largest single cost of building the index on a 10,000-record table.
         for source_record_id, row in zip(self.data.index, self.data.to_dict("records")):
             combined_text = preprocess_text(row, textual_columns, numeric_columns)
-            chunks = self.chunking_strategy.chunk_text(combined_text)
+            if self.table_rows_single_chunk and row.get("source_kind") == "table":
+                # A table row is one record, as in a single-table index; the
+                # document chunking beside it must not split rows (ADR-0019).
+                chunks = [combined_text]
+            else:
+                chunks = self.chunking_strategy.chunk_text(combined_text)
             if not isinstance(chunks, list):
                 raise ValueError("chunking strategy must return a list of text chunks")
 
@@ -735,8 +764,10 @@ class RagSearchEngine:
         """The distinct source files in the index, in indexing order (ADR-0016).
 
         For a folder these are paths relative to the folder; for a list of
-        paths, the paths as given; for one document, that document. A table
-        has no per-record source, so the list is empty.
+        document paths, the paths as given; for one document, that document.
+        A multi-source list (ADR-0019) reports paths relative to the sources'
+        common parent folder, tables included. A single table has no
+        per-record source, so the list is empty.
         """
         frame = self.index_data if (self.vector_db is not None or self.embedding_free) else self.data
         if "source_path" not in frame.columns:
@@ -940,6 +971,16 @@ class RagSearchEngine:
                     "parser_name": parser_name,
                     "excerpt": excerpt,
                 }
+                if self.sources:
+                    # Multi-source (ADR-0019): say which kind of source, and
+                    # for a table row its SQL table name, so a citation is
+                    # unambiguous even when two files share a name.
+                    citation["source_kind"] = self._normalize_optional_text(
+                        metadata.get("source_kind", "")
+                    )
+                    table_name = self._normalize_optional_text(metadata.get("table_name", ""))
+                    if table_name:
+                        citation["table_name"] = table_name
                 # Page-level citations (#102): a parser that reads page by
                 # page (LiteParse) puts the 1-based page in the record
                 # metadata; surface it on the citation itself.

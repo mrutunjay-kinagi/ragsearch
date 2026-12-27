@@ -9,8 +9,12 @@ search only, no account, no key and no model download, and the cohere extra is n
 With COHERE_API_KEY set it uses Cohere embeddings as before; --embedding-provider picks a provider
 explicitly (none, cohere, openai, ollama or sentence_transformers).
 
-The path can also be a folder of documents, or several document paths, which
-are indexed as one engine (ADR-0016): ``ragsearch-mcp ./contracts/``.
+The path can also be a folder of documents, or several paths, which are
+indexed as one engine (ADR-0016, ADR-0019): ``ragsearch-mcp ./contracts/``
+or ``ragsearch-mcp ./contracts/ ./claims.csv ./regions.csv``, mixing
+documents, a folder and tables. With several paths including a table,
+``query_table`` is offered automatically when the sql extra is installed;
+a single path behaves exactly as before, with ``--sql`` opting in.
 
 The cohere extra is for the default Cohere embedding provider, whose SDK is not
 in the base install; with another embedding provider, or embedding-free, 'ragsearch[mcp]' is enough.
@@ -211,7 +215,8 @@ def _api_key(provider: Optional[str], env_name: Optional[str], role: str) -> Opt
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ragsearch-mcp",
-        description="Index a file, a folder of documents, or several documents with ragsearch and "
+        description="Index a file, a folder of documents, or several paths (documents, a folder "
+        "and tables mixed) with ragsearch and "
         "serve search tools to an MCP client over stdio. "
         "With no API key it serves keyword and grep search only (embedding-free); with COHERE_API_KEY "
         "set it uses Cohere embeddings. API keys are read from environment variables "
@@ -221,19 +226,20 @@ def _build_parser() -> argparse.ArgumentParser:
         "data_path",
         nargs="*",
         help="File to index (CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text), "
-        "a folder of documents, or several document paths indexed as one",
+        "a folder of documents, or several paths indexed as one: documents, a folder "
+        "and tables can mix, e.g. ragsearch-mcp ./contracts/ ./claims.csv",
     )
     parser.add_argument(
         "--include",
         action="append",
         metavar="GLOB",
-        help="Folder only: index only files matching this glob (repeatable), e.g. --include '**/*.pdf'",
+        help="Folder entries only: index only files matching this glob (repeatable), e.g. --include '**/*.pdf'",
     )
     parser.add_argument(
         "--exclude",
         action="append",
         metavar="GLOB",
-        help="Folder only: skip files matching this glob (repeatable)",
+        help="Folder entries only: skip files matching this glob (repeatable)",
     )
     parser.add_argument(
         "--max-embedding-tokens",
@@ -282,7 +288,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--sql",
         action="store_true",
-        help="Tables only: also offer query_table, a read-only SQL tool (needs pip install 'ragsearch[sql]')",
+        help="Also offer query_table, a read-only SQL tool over the table(s) "
+        "(needs pip install 'ragsearch[sql]'). With several paths including a table it is "
+        "offered automatically when the extra is installed; --sql makes it required, "
+        "so a missing extra is a startup error instead of a warning",
     )
     parser.add_argument("--server-name", default="ragsearch", help="MCP server name (default: ragsearch)")
     parser.add_argument("--verbose", action="store_true", help="Log progress to stderr")
@@ -379,6 +388,31 @@ def build_toolkit(args: argparse.Namespace):
         options["search_mode"] = args.search_mode
     if args.sql:
         options["include_sql"] = True
+        return engine.as_tools(**options)
+    # Several paths naming a table (ADR-0019): query_table is part of what
+    # the user asked for by naming tables beside documents, so offer it
+    # without needing --sql, when the sql extra is installed. A single path
+    # is unchanged: --sql still opts in there. A missing extra warns and
+    # serves the search tools rather than failing the whole server.
+    structured_suffixes = {".csv", ".json", ".parquet", ".pq"}
+    data_paths = [args.data_path] if isinstance(args.data_path, str) else list(args.data_path or [])
+    if (
+        not args.engine_factory
+        and len(data_paths) > 1
+        and any(Path(path).suffix.lower() in structured_suffixes for path in data_paths)
+    ):
+        try:
+            return engine.as_tools(**options, include_sql=True)
+        except ValueError as error:
+            # Missing extra, a named table that failed to load, or a table
+            # DuckDB cannot read: the search tools still serve. --sql above
+            # makes the same failures startup errors, as before.
+            if not str(error).startswith("include_sql=True"):
+                raise
+            logger.warning(
+                "query_table is not offered: %s The search tools are served without it.",
+                error,
+            )
     return engine.as_tools(**options)
 
 

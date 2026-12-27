@@ -119,11 +119,12 @@ Parser behavior:
 
 ## A folder of documents
 
-`setup()` takes a folder, or a list of document paths, and builds one engine over all of them ([ADR-0016](./adr/ADR-0016-document-folders.md)):
+`setup()` takes a folder, or a list of paths, and builds one engine over all of them ([ADR-0016](./adr/ADR-0016-document-folders.md), [ADR-0019](./adr/ADR-0019-multi-source-index.md)). The list can mix documents, a folder and tables:
 
 ```python
 engine = setup(Path("contracts/"), llm_api_key)
 # or a list: engine = setup([Path("a.pdf"), Path("b.docx")], llm_api_key)
+# or documents and tables: engine = setup(["contracts/", "claims.csv", "regions.csv"], llm_api_key)
 
 for result in engine.search("termination clause", top_k=3):
     print(result["citation"]["source_path"], result["citation"]["excerpt"][:60])
@@ -131,11 +132,13 @@ for result in engine.search("termination clause", top_k=3):
 
 How it behaves:
 
-- **Documents only.** PDF, DOCX, HTML, Markdown and text, plus images and `.doc` when LiteParse is installed (without it they are skipped with that reason). A CSV, JSON or Parquet file in the folder is skipped and reported; a list that names one raises an error that says to index a table on its own. Several tables, and tables with documents, are a later design.
+- **A folder alone holds documents only.** PDF, DOCX, HTML, Markdown and text, plus images and `.doc` when LiteParse is installed (without it they are skipped with that reason). A CSV, JSON or Parquet file in the folder is skipped and reported, and the report says how to include it: name it in a list with the folder, `setup(["contracts/", "contracts/claims.csv"])`. A list naming a folder or a table is a multi-source index: documents, folders and tables mix, and several tables sit behind one engine and tool set. A list of documents only, one folder and one file behave exactly as before.
 - **Recursive, in path order.** Subfolders are read, hidden files and directories are skipped, symlinked directories are not followed, and files are ordered by their path relative to the folder, so the same folder gives the same record ids. Record ids are positions in the whole index and change when a file is added or removed.
-- **Results name their file.** `citation["source_path"]` is relative to the folder, so two files with the same name in different subfolders can be told apart. For a list of paths it is the path as given. `engine.source_paths()` lists the files in indexing order.
-- **One bad file does not stop the rest.** A file that fails to parse, is empty, is a scan with no text, is a table or has an unsupported type is skipped. `engine.ingestion_diagnostics["files"]` lists every file with its status, parser, record count and the reason when skipped. `setup()` raises only when no file gave any text (an empty folder says so), or with `on_error="raise"`.
-- **Filters.** `include` and `exclude` take glob patterns matched against the path relative to the folder: `include=["**/*.pdf"]` indexes the PDFs at any depth, `exclude=["drafts/*"]` drops a subfolder, and a pattern with no slash matches a file name at any depth.
+- **Results name their file.** `citation["source_path"]` is relative to the folder, so two files with the same name in different subfolders can be told apart. For a list of document paths it is the path as given. For a multi-source list it is relative to the entries' common parent folder (`contracts/notes.txt` beside `claims.csv`, `a/claims.csv` beside `b/claims.csv`), and the citation also carries `source_kind` and, for a table row, `table_name`. `engine.source_paths()` lists the files in indexing order, and `engine.sources` lists every source with its kind and record count.
+- **Tables keep their own columns.** `engine.tables` holds each table's frame by its SQL name: the file stem, lower-cased and sanitised (`2024-sales.csv` becomes `t_2024_sales`, `order.csv` becomes `order_table`), with collisions numbered in list order (`claims`, `claims_2`). One table beside documents also answers to `data`, the single-table name; several tables have no `data` alias. `as_tools(include_sql=True)` offers `query_table` over all of them, joins included, and `describe_index` lists the names and columns. A table row searches by its rendered text, built as a single-table index builds it, and `get_record` returns its `fields`.
+- **Chunking follows the source.** By default documents get the overlapping windows and table rows stay whole, one record per row. A `chunking_strategy` you pass applies to every record.
+- **One bad file does not stop the rest.** A file that fails to parse, is empty, is a scan with no text, is a table inside a folder or has an unsupported type is skipped. In a multi-source list a missing or unsupported explicit entry and a table that fails to load follow `on_error` too. `engine.ingestion_diagnostics["files"]` lists every file with its status, parser, record count and the reason when skipped. `setup()` raises only when nothing could be indexed (an empty folder says so), with `on_error="raise"`, or when a file is listed twice, including through its folder.
+- **Filters.** `include` and `exclude` take glob patterns matched against the path relative to each folder entry: `include=["**/*.pdf"]` indexes the PDFs at any depth, `exclude=["drafts/*"]` drops a subfolder, and a pattern with no slash matches a file name at any depth.
 - **A limit before spending.** `max_embedding_tokens` estimates the tokens to embed and raises before the first embedding request when the estimate exceeds it. The estimate counts the whole text, so a warm cache can make the real spend lower.
 - **The cache is per folder.** The embedding manifest is named after the folder. Adding a file and calling `setup()` again embeds only that file; removing one drops its records from the index; an unchanged file costs nothing. Folder watch (below) automates calling `setup()` again when the folder changes.
 - **Narrowing a search.** `engine.search(query, source="contracts/a.pdf")` searches one file; `source` also takes a glob such as `"*.pdf"`. An unknown source raises `ValueError` listing the files. The agent tools expose the same argument on `search` and `grep`, and `describe_index` lists the files with their passage counts.
@@ -192,6 +195,7 @@ How it behaves:
 - **Failure keeps serving.** If a rebuild raises (for example every file was deleted), the previous engine keeps answering, `watcher.last_error` records the exception, `on_error` is called if given, and the retry waits for the next folder change. The initial build raises at startup, like `setup()`.
 - **Callbacks.** `on_rebuild(engine, changed_paths)` fires after each successful swap; point an agent toolkit at the new engine with `toolkit.engine = engine`. There is no MCP `--watch` flag yet.
 - **Signatures.** Change detection uses file size and modification time; pass `content_hash=True` to hash contents instead, catching same-size, same-mtime edits at the cost of reading every file on each poll. Keep `embeddings_dir` outside the watched folder.
+- **Tables beside the folder.** Re-indexing and watching stay folder-of-documents tools. To keep a multi-source engine current, give `FolderWatcher` a rebuild callable that rebuilds the whole mix, `FolderWatcher("contracts/", rebuild=lambda: setup(["contracts/", "claims.csv"], ...))`: a folder change rebuilds and picks up the table's current contents, but a table change alone does not trigger a rebuild.
 
 
 ## Use it as an agent tool
@@ -216,7 +220,7 @@ print(toolkit.usage["calls"], toolkit.usage["result_tokens"])
 - `toolkit.usage`, `toolkit.call_log` and `toolkit.estimated_cost(...)` report what the agent's calls consumed.
 - `toolkit.anthropic_tool_results(response.content)` and `toolkit.openai_tool_messages(message.tool_calls)` run a model's tool calls and build the messages to send back.
 
-For a table, `as_tools(include_sql=True)` adds `query_table`: one read-only SQL `SELECT` over the table, so the agent can filter, count and aggregate exactly ("how many open home claims?"). It needs `pip install 'ragsearch[sql]'` (DuckDB) and runs each query in a sandbox with no file or network access, a row limit and a timeout; see [the guide](./agent-tools.md#filters-counts-and-aggregates-with-sql).
+When the index holds a table, `as_tools(include_sql=True)` adds `query_table`: one read-only SQL `SELECT` over the table or tables, so the agent can filter, count, aggregate and join exactly ("how many open home claims per region?"). A single table is named `data`; in a multi-source index each table is named from its file (`claims`, `regions`), one table beside documents also answers to `data`, and `describe_index` lists the names. It needs `pip install 'ragsearch[sql]'` (DuckDB) and runs each query in a sandbox with no file or network access, a row limit and a timeout; see [the guide](./agent-tools.md#filters-counts-and-aggregates-with-sql).
 
 The [agent tools guide](./agent-tools.md) has complete tool loops for the Anthropic and OpenAI APIs, and the budget, usage and error reference.
 
@@ -227,7 +231,7 @@ pip install 'ragsearch[mcp,cohere]'
 COHERE_API_KEY=... ragsearch-mcp /data/claims.csv
 ```
 
-See [Serving an index over MCP](./mcp-server.md) for client configuration. `ragsearch-mcp /data/claims.csv --sql` also serves the SQL tool (`pip install 'ragsearch[mcp,sql,cohere]'` with the default Cohere embeddings).
+See [Serving an index over MCP](./mcp-server.md) for client configuration. `ragsearch-mcp /data/claims.csv --sql` also serves the SQL tool (`pip install 'ragsearch[mcp,sql,cohere]'` with the default Cohere embeddings), and several paths including a table, such as `ragsearch-mcp ./contracts/ ./claims.csv`, offer it automatically when the `sql` extra is installed.
 
 ## Diagnostics and incremental indexing
 
@@ -237,7 +241,7 @@ Ingestion diagnostics: after `setup()`, `rag_engine.ingestion_diagnostics` repor
 - `status`: `success` or `recovered_with_fallback`.
 - `failure_reason`: empty string on success; the primary parser's error message when fallback recovery was used.
 - `observability`: setup metrics (`stage`, `event`, and `metrics.setup_latency_ms`, `metrics.loaded_records`, `metrics.selected_parser`, `metrics.fallback_recovered`).
-- For a folder or a list of paths, also `kind` (`folder` or `list`) and `files`: one entry per file with `source_path` (relative to the folder), `status` (`success`, `recovered_with_fallback` or `skipped`), `selected_parser`, `records` and `failure_reason`. The top-level `status` is `success_with_skips` when any file was skipped. With `max_embedding_tokens` set, `estimated_embedding_tokens` reports the estimate that was checked.
+- For a folder or a list of paths, also `kind` (`folder`, `list` or `multi_source`) and `files`: one entry per file with `source_path` (relative to the folder), `status` (`success`, `recovered_with_fallback` or `skipped`), `selected_parser`, `records` and `failure_reason`. The top-level `status` is `success_with_skips` when any file was skipped. With `max_embedding_tokens` set, `estimated_embedding_tokens` reports the estimate that was checked.
 
 Incremental indexing (FAISS backend):
 - `setup()` persists an embedding manifest in the embeddings directory (`embeddings_dir`, default `embeddings/`) and reuses cached embeddings for unchanged records.
@@ -253,7 +257,7 @@ Incremental indexing (FAISS backend):
     - `changed_records`: previously-seen records with changed content hash.
     - `cache_invalidated_reason`: why the cache was discarded and everything re-embedded (empty when the cache was reusable).
 
-Persistent index cache (opt-in, ADR-0017): `setup(path, cache_dir=".ragsearch-cache", ...)` saves the built index (parsed and chunked records, keyword postings and, for an embedded engine, the vectors) and reloads it on a later `setup()` over unchanged sources, skipping parsing, chunking, tokenizing, embedding and the dimension probe. It works for one file, a folder, a list of documents and a table, embedding-free or embedded; `ragsearch-mcp --cache-dir` is the same option for the server, so a client restart starts from the saved index.
+Persistent index cache (opt-in, ADR-0017): `setup(path, cache_dir=".ragsearch-cache", ...)` saves the built index (parsed and chunked records, keyword postings and, for an embedded engine, the vectors) and reloads it on a later `setup()` over unchanged sources, skipping parsing, chunking, tokenizing, embedding and the dimension probe. It works for one file, a folder, a list of documents, a table and a multi-source list, embedding-free or embedded; a file added inside a listed folder or an edited table invalidates the entry, and the stored format is version 2, so an entry written before multi-source indexes is rebuilt once with the reason named; `ragsearch-mcp --cache-dir` is the same option for the server, so a client restart starts from the saved index.
 
 - Invalidation is by fingerprint: each candidate file's path, size and modification time, plus the indexing configuration (chunking, embedding provider and model, `embedding_cache_id` when set, `include`/`exclude`, `on_error`). Any change rebuilds and overwrites the entry. Serving options such as `search_mode` do not invalidate. An edit that preserves both a file's size and its modification time is not detected; delete the entry to force a rebuild.
 - `engine.ingestion_diagnostics["index_cache"]` reports `hit`, the miss `reason` when there is one, the entry `path`, `records`, and whether the entry was `saved`. A corrupt entry is rebuilt, never served and never an error.

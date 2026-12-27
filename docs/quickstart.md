@@ -130,7 +130,7 @@ The first run also creates an `embeddings/` folder: a cache that lets later runs
 
 ## Next Steps
 
-- **Your own data**: pass any CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text file to `setup()`.
+- **Your own data**: pass any CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text file to `setup()`, a folder of documents, or a list mixing documents, a folder and tables: `setup(["contracts/", "claims.csv", "regions.csv"], ...)`. Every result names its source file, and `engine.as_tools(include_sql=True)` (with the `sql` extra) can then join the tables by name in `query_table`.
 - **A longer walkthrough**: the [cookbook](./cookbook-dataset-analytics.md) covers keyword search, SQL over a table, weak results and evaluation, without an API key.
 - **Run it interactively**: open [notebook-dataset-analytics.ipynb](./notebook-dataset-analytics.ipynb).
 - **API reference**: see [reference-api-cheat-sheet.md](./reference-api-cheat-sheet.md).

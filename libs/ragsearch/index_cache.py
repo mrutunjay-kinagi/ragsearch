@@ -69,8 +69,12 @@ from .lexical import BM25Index
 logger = logging.getLogger(__name__)
 
 # Bump when the stored shape changes. An entry written by another version is
-# a miss with a named reason, never a best-effort read.
-INDEX_CACHE_FORMAT_VERSION = 1
+# a miss with a named reason, never a best-effort read. Version 2 adds the
+# multi-source source list and each named table's own frame (ADR-0019), so a
+# cache hit restores query_table's tables with their columns and dtypes, not
+# a reconstruction from the unified search frame. Version 1 entries are a
+# named miss and are rebuilt and overwritten in place.
+INDEX_CACHE_FORMAT_VERSION = 2
 
 
 class IndexCacheError(Exception):
@@ -308,6 +312,8 @@ def save_index_cache(
     index_data: pd.DataFrame,
     lexical_index: BM25Index,
     vectors: Optional[Any],
+    sources: Optional[List[Dict[str, Any]]] = None,
+    tables: Optional[Dict[str, pd.DataFrame]] = None,
 ) -> Tuple[Path, int]:
     """Write one cache entry; return ``(manifest_path, total_bytes)``.
 
@@ -324,6 +330,10 @@ def save_index_cache(
         "index_data": encode_frame(stored_index_data),
         "index_text_position": text_position,
         "bm25": lexical_index.to_state(),
+        "sources": sources or [],
+        "tables": {
+            name: encode_frame(frame) for name, frame in (tables or {}).items()
+        },
         "embedding_dim": None,
         "vectors_file": None,
         "vectors_sha256": None,
@@ -499,6 +509,16 @@ def load_index_cache(
         diagnostics = payload.get("ingestion_diagnostics")
         if not isinstance(diagnostics, dict):
             raise IndexCacheError("the cached ingestion diagnostics are missing")
+        sources = payload.get("sources") or []
+        if not isinstance(sources, list) or not all(isinstance(item, dict) for item in sources):
+            raise IndexCacheError("the cached source list is malformed")
+        stored_tables = payload.get("tables") or {}
+        if not isinstance(stored_tables, dict):
+            raise IndexCacheError("the cached tables are malformed")
+        tables = {
+            str(name): decode_frame(frame, f"table {name}")
+            for name, frame in stored_tables.items()
+        }
     except IndexCacheError as exc:
         return None, f"the cache entry is corrupt ({exc})", manifest_path
     except Exception as exc:  # a malformed entry must rebuild, never fail setup()
@@ -512,6 +532,8 @@ def load_index_cache(
         "file_name": payload.get("file_name") or "",
         "is_structured": bool(payload.get("is_structured")),
         "ingestion_diagnostics": diagnostics,
+        "sources": sources,
+        "tables": tables,
         "fingerprint_digest": fingerprint.get("digest", ""),
     }
     return entry, "", manifest_path

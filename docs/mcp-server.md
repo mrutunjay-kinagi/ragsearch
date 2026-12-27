@@ -1,6 +1,6 @@
 # Serving an index over MCP
 
-`ragsearch-mcp` indexes one file, a folder of documents, or several documents as one index, and serves search tools to any [Model Context Protocol](https://modelcontextprotocol.io) client, such as Claude Code or Claude Desktop. Use it when the agent is a program you do not write yourself. If your own code calls a model API, use the [agent toolkit](./agent-tools.md) directly; the MCP server is a thin layer over it and offers the same tools.
+`ragsearch-mcp` indexes one file, a folder of documents, or several paths (documents, a folder and tables mixed) as one index, and serves search tools to any [Model Context Protocol](https://modelcontextprotocol.io) client, such as Claude Code or Claude Desktop. Use it when the agent is a program you do not write yourself. If your own code calls a model API, use the [agent toolkit](./agent-tools.md) directly; the MCP server is a thin layer over it and offers the same tools.
 
 ## Install
 
@@ -41,14 +41,14 @@ naming the install command.
 ragsearch-mcp /data/claims.csv
 ```
 
-The command indexes the file, then speaks MCP on stdin and stdout until the client disconnects. A folder of documents works the same way, read recursively with every result naming its file relative to the folder, and several document paths can be listed to index them as one:
+The command indexes the file, then speaks MCP on stdin and stdout until the client disconnects. A folder of documents works the same way, read recursively with every result naming its file relative to the folder, and several paths can be listed to index them as one, mixing documents, a folder and tables:
 
 ```bash
 COHERE_API_KEY=... ragsearch-mcp /data/contracts/
 COHERE_API_KEY=... ragsearch-mcp /data/a.pdf /data/b.docx
 ```
 
-`--include` and `--exclude` filter a folder by glob (repeatable), and `--max-embedding-tokens` refuses to index, before spending, when the estimated embedding tokens exceed the limit. Tables in a folder are skipped and reported at startup in the engine diagnostics; index a table on its own. A client normally starts it for you (see below). Logs and errors go to stderr.
+`--include` and `--exclude` filter folder entries by glob (repeatable), and `--max-embedding-tokens` refuses to index, before spending, when the estimated embedding tokens exceed the limit. Tables inside a folder are skipped and reported at startup in the engine diagnostics; name the table as its own path to index it beside the folder, as in `ragsearch-mcp ./contracts/ ./claims.csv ./regions.csv`. With several paths including a table, `query_table` is offered automatically when the `sql` extra is installed (a missing extra warns on stderr and serves the search tools); `--sql` makes it required. A single path is unchanged: `query_table` only with `--sql`. A path that does not exist is a startup error. A client normally starts it for you (see below). Logs and errors go to stderr.
 
 With no API key in the environment, that first session is embedding-free: keyword and grep search only, with no account, no key and no model download, and a warning on stderr saying so. With `COHERE_API_KEY` set, it uses Cohere embeddings instead, as before. `--embedding-provider` picks a provider explicitly (`none`, `cohere`, `openai`, `ollama` or `sentence_transformers`); an explicit provider without its key is a startup error naming the variable to set.
 
@@ -110,7 +110,8 @@ Two variants are given per client:
 
 To serve several unrelated files or tables as separate indexes, add one
 server entry per file, each with its own name and `--name-prefix`. A folder,
-or a list of documents, is one index and needs one entry. After connecting,
+or a list of paths mixing documents and tables, is one index and needs one
+entry. After connecting,
 check that the server lists the `search`, `get_record`, `describe_index`
 and `grep` tools, then ask the client to describe the index.
 
@@ -321,8 +322,8 @@ Pass `--cache-dir /data/.ragsearch-cache` to save the built index and reload it 
 
 | Option | Default | Meaning |
 |--------|---------|---------|
-| `data_path` | | File to index (CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text), a folder of documents, or several document paths |
-| `--include GLOB`, `--exclude GLOB` | | Folder only: index only, or skip, files matching the glob (repeatable) |
+| `data_path` | | File to index (CSV, JSON, Parquet, PDF, DOCX, HTML, Markdown or text), a folder of documents, or several paths mixing documents, a folder and tables |
+| `--include GLOB`, `--exclude GLOB` | | Folder entries only: index only, or skip, files matching the glob (repeatable) |
 | `--max-embedding-tokens N` | | Refuse to index when the estimated embedding tokens exceed N |
 | `--engine-factory module.function` | | Instead of `data_path`: a function that returns a ready engine |
 | `--embedding-provider` | `cohere` when `COHERE_API_KEY` is set, otherwise `none` | `none` (keyword and grep only), `cohere` (needs `pip install 'ragsearch[cohere]'`), `openai`, `ollama` or `sentence_transformers` |
@@ -339,7 +340,7 @@ Pass `--cache-dir /data/.ragsearch-cache` to save the built index and reload it 
 | `--max-top-k` | 20 | Largest `top_k` a search may use |
 | `--full-source-paths` | off | Report full source paths; by default a folder reports paths relative to the folder and an absolute path collapses to the file name |
 | `--no-grep` | off | Do not offer the `grep` tool |
-| `--sql` | off | Tables only: also offer `query_table`, a read-only SQL tool. Needs `pip install 'ragsearch[sql]'` |
+| `--sql` | off | Also offer `query_table`, a read-only SQL tool over the table(s). Needs `pip install 'ragsearch[sql]'`. With several paths including a table it is offered automatically when the extra is installed; `--sql` makes it required |
 | `--server-name` | `ragsearch` | Name the server reports to the client |
 | `--verbose` | off | Log progress, and usage totals on exit, to stderr |
 
@@ -353,16 +354,16 @@ Keys are read from environment variables only, so they do not appear in process 
 
 ### The `query_table` tool (SQL)
 
-For a CSV, JSON or Parquet file, `--sql` adds `query_table(sql)`, which runs one read-only SQL query over the table so the agent can filter, count, sort and aggregate exactly:
+For a CSV, JSON or Parquet file, `--sql` adds `query_table(sql)`, which runs one read-only SQL query over the table so the agent can filter, count, sort and aggregate exactly. Several paths including tables offer it automatically, and one query can join the tables:
 
 ```bash
 pip install 'ragsearch[mcp,sql,cohere]'
 COHERE_API_KEY=... ragsearch-mcp /data/claims.csv --sql
 ```
 
-The table is named `data`; the tool description lists its columns and types. Only a single `SELECT` over that table is accepted, and it runs in a sandbox with no file or network access, a row limit and a 10 second timeout. The model can read every column of the table through this tool, so leave it off if the file holds data the agent's user must not see. The checks are described in the [agent tools guide](./agent-tools.md).
+A single table is named `data`. In a multi-source index each table is named from its file (`claims.csv` becomes `claims`, collisions are numbered in path order), one table beside documents also answers to `data`, and several tables have no `data` alias; the tool description and `describe_index` list the names, columns and types. Only a single `SELECT` over those tables is accepted, and it runs in a sandbox with no file or network access, a row limit and a 10 second timeout. The model can read every column of every table through this tool, so leave it off if a file holds data the agent's user must not see. The checks are described in the [agent tools guide](./agent-tools.md).
 
-`--sql` with a document (PDF, DOCX, HTML, Markdown, text), or without the extra installed, is a startup error.
+`--sql` with documents only, or without the extra installed, is a startup error.
 
 ## A custom engine
 

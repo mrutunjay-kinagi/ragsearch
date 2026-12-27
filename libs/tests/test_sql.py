@@ -72,7 +72,7 @@ def claims(tmp_path, frame):
 def unchecked(monkeypatch):
     """Skip the statement and syntax-tree checks, so a query reaches the sandbox whatever it is."""
 
-    def first_statement(connection, sql):
+    def first_statement(connection, sql, allowed_tables=None):
         return connection.extract_statements(sql)[0]
 
     monkeypatch.setattr(sql_module, "_validated_statement", first_statement)
@@ -871,9 +871,9 @@ def test_a_table_duckdb_cannot_read_is_reported_not_raised_raw(tmp_path):
 def test_the_time_limit_covers_checking_the_query(frame, monkeypatch):
     real = sql_module._validated_statement
 
-    def slow_check(connection, sql):
+    def slow_check(connection, sql, allowed_tables=None):
         time.sleep(0.4)
-        return real(connection, sql)
+        return real(connection, sql, allowed_tables or frozenset({sql_module.TABLE_NAME}))
 
     monkeypatch.setattr(sql_module, "_validated_statement", slow_check)
 

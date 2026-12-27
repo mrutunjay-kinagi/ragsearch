@@ -48,6 +48,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   default where they bind, and keep the no-authentication warning when binding
   beyond localhost.
 
+
+- **A multi-source index: documents and tables behind one engine** (ADR-0019).
+  `setup(["contracts/", "claims.csv", "regions.csv"])` mixes document paths,
+  folder(s) and tables (CSV, JSON, Parquet) in one explicit list, and several
+  tables sit behind one engine and tool set. Every result names its source
+  file by a path relative to the entries' common parent, citations carry
+  `source_kind` and a table row's `table_name`, `engine.sources` lists every
+  source with its kind and record count, and `describe_index` does the same
+  with each table's SQL name and columns. SQL table names come from the file
+  stem, sanitised, with collisions numbered in list order (`claims`,
+  `claims_2`, `order_table`); one table beside documents also answers to
+  `data`, several tables have no `data` alias, and `query_table` joins them
+  under the same read-only sandbox. Documents chunk by default and table
+  rows stay whole. A missing or unsupported explicit entry follows
+  `on_error`; a duplicated file always raises. One file, a folder of
+  documents (tables inside still skipped and reported, with the list form
+  named as the fix) and a list of document paths behave exactly as before.
+  `ragsearch-mcp ./contracts/ ./claims.csv` serves the mix and offers
+  `query_table` automatically when the `sql` extra is installed (`--sql`
+  makes it required); a single path is unchanged. Embedding-free mode works
+  end to end. The persistent index cache covers the mix; its stored format
+  is now version 2 (the source list and each named table's frame), so a
+  version 1 entry is rebuilt once with the reason named. Folder re-index
+  and watch stay folder-of-documents tools; the watcher's rebuild callable
+  can rebuild the whole mix when the folder changes.
 - **LiteParse support: scanned PDFs and images, with page-level citations**
   (#102, #83). When the official LiteParse `lit` CLI is installed
   (`npm i -g @llamaindex/liteparse@2.15.0`, the version verified against;

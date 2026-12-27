@@ -11,7 +11,8 @@ Search tools for LLM agents over your own CSVs and documents: agent toolkit,
 MCP server, cited RAG answers, built-in evaluation.
 
 Point ragsearch at one file, a table (CSV, JSON, Parquet) or a document (PDF,
-DOCX, HTML, Markdown, text), or at a whole folder of documents. It indexes
+DOCX, HTML, Markdown, text), at a whole folder of documents, or at a list
+mixing documents, a folder and several tables. It indexes
 the content, with embeddings or keyword-only with no key at all, and an agent
 can then search it, read records in full and cite what it found. It also works
 as a classic Retrieval-Augmented Generation (RAG) library: `answer()`
@@ -174,14 +175,15 @@ pip install 'ragsearch[mcp,cohere]'
 COHERE_API_KEY=your-key ragsearch-mcp /data/claims.csv
 ```
 
-## A folder of documents
+## A folder of documents, or documents and tables together
 
-`setup()` also takes a folder, or a list of document paths, and builds one
-engine over all of them:
+`setup()` also takes a folder, or a list of paths, and builds one engine
+over all of them. The list can mix documents, a folder and tables:
 
 ```python
 engine = setup(Path("contracts/"), os.environ["COHERE_API_KEY"])
 # or: engine = setup([Path("a.pdf"), Path("b.docx")], os.environ["COHERE_API_KEY"])
+# or: engine = setup(["contracts/", "claims.csv", "regions.csv"], os.environ["COHERE_API_KEY"])
 
 for result in engine.search("termination clause", top_k=3):
     print(result["citation"]["source_path"], result["citation"]["excerpt"][:60])
@@ -193,8 +195,15 @@ files are skipped) and every result names its file by a path relative to the
 folder, so two files with the same name in different subfolders stay
 distinct. One bad file does not stop the rest: corrupt, empty, scanned,
 unsupported and table files are skipped and listed, with the reason, in
-`engine.ingestion_diagnostics["files"]`. Tables are not part of a folder
-index yet; index a table on its own. `include` and `exclude` take glob
+`engine.ingestion_diagnostics["files"]`. A table inside the folder joins
+the index only when named in the list, as in the third example above; then
+every result names its source file, `describe_index` lists every source
+with its kind and record count, and `query_table` (with
+`as_tools(include_sql=True)` and the `sql` extra) can join the tables by
+name: `claims` and `regions`, from their file names, with collisions
+numbered in list order. One table beside documents also answers to `data`,
+the single-table name; several tables have no `data` alias, because it
+would be ambiguous. `include` and `exclude` take glob
 patterns (`include=["**/*.pdf"]`), `on_error="raise"` stops at the first bad
 file, and `max_embedding_tokens` refuses to index, before any embedding
 request, when the estimated tokens to embed exceed a limit you set. Adding a
@@ -220,10 +229,13 @@ and [ADR-0017](./docs/adr/ADR-0017-persistent-index-cache.md).
 
 The agent tools get the same view: `describe_index` lists the files, and
 `search` and `grep` take an optional `source` (a file path or a glob) to
-narrow to part of the folder. The MCP server takes a folder too:
-`ragsearch-mcp ./contracts/`. See
-[advanced usage](./docs/advanced-usage.md#a-folder-of-documents) and
-[ADR-0016](./docs/adr/ADR-0016-document-folders.md).
+narrow to part of the index. The MCP server takes the same paths:
+`ragsearch-mcp ./contracts/ ./claims.csv ./regions.csv` serves the mix and
+offers `query_table` automatically when the `sql` extra is installed; a
+single path is unchanged, with `--sql` opting in. See
+[advanced usage](./docs/advanced-usage.md#a-folder-of-documents),
+[ADR-0016](./docs/adr/ADR-0016-document-folders.md) and
+[ADR-0019](./docs/adr/ADR-0019-multi-source-index.md).
 
 ## A retrieval evaluation report
 
@@ -261,7 +273,7 @@ The same works on a CSV. With an embedding provider (Cohere by default, so `COHE
   scripted model with spending guards, and answers can be gated in CI.
 - **Small.** No server to run and no framework to adopt: an in-memory FAISS
   index, an embedding cache on disk, and your choice of provider. One engine
-  covers one file, or one folder of documents.
+  covers one file, a folder of documents, or a list mixing documents and tables.
 
 ## Documentation
 
