@@ -10,6 +10,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **LangChain and OpenAI Agents SDK examples, plus a synthetic finance cookbook** (#9).
+  `examples/langchain_tools.py` wraps `engine.as_tools()` as LangChain `StructuredTool` objects and
+  `examples/openai_agents_tools.py` wraps `toolkit.openai_tools()` as Agents SDK `FunctionTool`
+  objects; both run offline in embedding-free mode with no key (and say so plainly when the
+  framework is not installed, dispatching through the toolkit instead), and the live agent in each
+  is opt-in behind `--live`, clearly marked as the part that needs a provider key. Neither framework
+  becomes a dependency. `examples/finance_cookbook.py` and `docs/cookbook-finance.md` convert #9 to
+  synthetic, publishable data: three fictional annual reports and an invented prices table,
+  generated in code, indexed together with multi-source `setup([folder, table])` for cited search
+  plus `query_table` aggregation, with no real filing or market data.
 - **An explicit embedding cache identity** (#96, #97).
   `setup(..., embedding_cache_id="acme:embed-v1")`, and the same keyword on
   `RagSearchEngine`, name the vector space the embedding cache is validated

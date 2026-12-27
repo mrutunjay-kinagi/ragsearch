@@ -21,6 +21,7 @@ Coding agents should start from `llms.txt <llms.txt>`_.
 
    quickstart
    cookbook-dataset-analytics
+   cookbook-finance
 
 .. toctree::
    :maxdepth: 2
