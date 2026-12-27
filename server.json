@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "description": "Search files, folders and tables with citations. Hybrid search with embeddings, keyword and grep with no API key.",
+  "description": "Hybrid search over files, folders and tables, with citations. Keyword and grep, no API key.",
   "name": "io.github.mrutunjay-kinagi/ragsearch",
   "packages": [
     {
