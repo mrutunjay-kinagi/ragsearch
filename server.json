@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "description": "Search a file or folder of documents with citations, keyword and grep, no API key needed.",
+  "description": "Search files, folders and tables with citations. Hybrid search with embeddings, keyword and grep with no API key.",
   "name": "io.github.mrutunjay-kinagi/ragsearch",
   "packages": [
     {
@@ -18,7 +18,7 @@
       "registryType": "pypi",
       "runtimeArguments": [
         {
-          "description": "The PyPI package with its mcp extra, which holds the MCP SDK. The mcp extra alone is the no-API-key install: keyword and grep search over the path below, with no account and no model download. For Cohere embeddings instead, install ragsearch[mcp,cohere] and set COHERE_API_KEY; see the MCP server guide.",
+          "description": "The PyPI package with its mcp extra, which holds the MCP SDK. The mcp extra alone is the no-API-key install: keyword and grep search over the path below, with no account and no model download. For hybrid search with Cohere embeddings instead, install ragsearch[mcp,cohere] and set COHERE_API_KEY; see the MCP server guide.",
           "name": "--from",
           "type": "named",
           "value": "ragsearch[mcp]==0.4.0"
